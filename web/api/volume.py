@@ -42,6 +42,22 @@ def set_level(percent):
     os.replace(tmp, VOLUME_FILE)
 
 
+# /run is cleared at boot, so this marker is missing only on the first start of the web service after a boot.
+BOOT_MARK = Path(os.environ.get("SPOTIFY_DAC_BOOT_MARK", "/run/spotify-dac-volume-started"))
+
+
+def first_start_since_boot():
+    """True the first time it is asked after a boot. A restart of the web service does not count."""
+    if BOOT_MARK.exists():
+        return False
+    try:
+        BOOT_MARK.parent.mkdir(parents=True, exist_ok=True)
+        BOOT_MARK.touch()
+    except OSError:
+        pass  # no marker: the default is applied again on the next start, which is the safe side
+    return True
+
+
 def spotify_volume():
     """Soloist's current volume (what the phone slider sets), or None when Soloist doesn't answer."""
     rc, out, _ = run(SOLOIST_CTL + ["now", "--json"], timeout=5)
@@ -82,3 +98,36 @@ def post_volume(req):
         from .airplay import set_volume as apply_to_airplay  # local import, same as radio
         apply_to_airplay(value)
     return 200, {"percent": value, "spotify_applied": applied}
+
+
+# ---- keeping Soloist at the saved level ----
+# The saved level is sent to Soloist when it starts answering. A level the phone or the page changes
+# is accepted at once and kept. A refused saved level is sent again up to MAX_APPLY_TRIES times, then
+# left alone until Soloist stops answering and comes back.
+MAX_APPLY_TRIES = 5
+
+
+def new_sync():
+    return {"synced": False, "tries": 0}
+
+
+def next_sync(sync, spotify_now, last_spotify, saved):
+    """What to do about Soloist's level on this tick. Returns (action, new_sync).
+
+    action: ("set", percent) when Soloist's level was changed by the phone or the page (that change wins),
+    ("apply", percent) when the saved level should be sent to Soloist, or None for nothing to do."""
+    if spotify_now is None:
+        return None, new_sync()  # Soloist is not answering: start over when it is back
+    if last_spotify is not None and spotify_now != last_spotify:
+        return ("set", spotify_now), {"synced": True, "tries": 0}
+    if sync["synced"] or sync["tries"] >= MAX_APPLY_TRIES:
+        return None, sync
+    return ("apply", saved), sync
+
+
+def record_apply(sync, ok):
+    """The result of sending the saved level: accepted, or refused (which counts as one try)."""
+    if ok:
+        return {"synced": True, "tries": 0}
+    return {"synced": False, "tries": sync["tries"] + 1}
+

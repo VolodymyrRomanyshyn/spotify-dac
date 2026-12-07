@@ -1,4 +1,5 @@
 """Tests for the Wi-Fi settings backend, with a fake Wi-Fi (no Pi needed): python3 -m unittest discover -s tests"""
+import json
 import os
 import sys
 import tempfile
@@ -530,6 +531,43 @@ class BootMarkTests(unittest.TestCase):
         self.v.first_start_since_boot()
         self.mark.unlink()  # /run is cleared at boot
         self.assertTrue(self.v.first_start_since_boot())
+
+
+class RadioPlayingProcessTests(unittest.TestCase):
+    """An mpv that exited is seen as stopped even before its runuser parent is reaped (poll reaps it)."""
+
+    def setUp(self):
+        import subprocess
+        from api import radio
+        self.r = radio
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self.tmp.name) / "radio.json"
+        self.patch = unittest.mock.patch.object(radio, "STATE_FILE", self.state)
+        self.patch.start()
+        self.child = subprocess.Popen(["sh", "-c", "exit 0"], start_new_session=True)
+        self.child.wait()  # exited, not yet reaped by poll()
+        self.state.write_text(json.dumps({"pid": self.child.pid, "station": "rmf", "url": "http://a"}))
+        self.r._playing_proc = self.child
+
+    def tearDown(self):
+        self.r._playing_proc = None
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def test_exited_mpv_is_not_playing(self):
+        self.assertIsNone(self.r._current())
+        self.assertFalse(self.state.exists())  # the stale state is removed
+
+    def test_running_mpv_is_playing(self):
+        import subprocess
+        sleeper = subprocess.Popen(["sleep", "5"], start_new_session=True)
+        try:
+            self.state.write_text(json.dumps({"pid": sleeper.pid, "station": "rmf", "url": "http://a"}))
+            self.r._playing_proc = sleeper
+            self.assertIsNotNone(self.r._current())
+        finally:
+            sleeper.kill()
+            sleeper.wait()
 
 
 class RadioFailbackTests(unittest.TestCase):

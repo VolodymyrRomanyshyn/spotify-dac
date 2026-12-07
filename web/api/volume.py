@@ -42,6 +42,22 @@ def set_level(percent):
     os.replace(tmp, VOLUME_FILE)
 
 
+# /run is cleared at boot, so this marker is missing only on the first start of the web service after a boot.
+BOOT_MARK = Path(os.environ.get("SPOTIFY_DAC_BOOT_MARK", "/run/spotify-dac-volume-started"))
+
+
+def first_start_since_boot():
+    """True the first time it is asked after a boot. A restart of the web service does not count."""
+    if BOOT_MARK.exists():
+        return False
+    try:
+        BOOT_MARK.parent.mkdir(parents=True, exist_ok=True)
+        BOOT_MARK.touch()
+    except OSError:
+        pass  # no marker: the default is applied again on the next start, which is the safe side
+    return True
+
+
 def spotify_volume():
     """Soloist's current volume (what the phone slider sets), or None when Soloist doesn't answer."""
     rc, out, _ = run(SOLOIST_CTL + ["now", "--json"], timeout=5)

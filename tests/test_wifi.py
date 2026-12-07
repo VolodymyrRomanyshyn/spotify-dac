@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
@@ -506,6 +507,29 @@ class SoloistSyncTests(unittest.TestCase):
         self.assertIsNone(action)
         action, _ = self.v.next_sync(sync, 40, None, 25)
         self.assertEqual(action, ("apply", 25))
+
+
+class BootMarkTests(unittest.TestCase):
+    def setUp(self):
+        from api import volume
+        self.v = volume
+        self.tmp = tempfile.TemporaryDirectory()
+        self.mark = Path(self.tmp.name) / "started"
+        self.patch = unittest.mock.patch.object(volume, "BOOT_MARK", self.mark)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def test_first_start_after_boot_is_true_once(self):
+        self.assertTrue(self.v.first_start_since_boot())
+        self.assertFalse(self.v.first_start_since_boot())  # a restart of the service in the same boot
+
+    def test_marker_missing_again_means_a_new_boot(self):
+        self.v.first_start_since_boot()
+        self.mark.unlink()  # /run is cleared at boot
+        self.assertTrue(self.v.first_start_since_boot())
 
 
 if __name__ == "__main__":

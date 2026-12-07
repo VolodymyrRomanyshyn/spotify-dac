@@ -218,7 +218,7 @@ def watch_sources(interval=2):
     - Volume changed on Spotify (phone or page): the shared level follows it, and the radio gets it.
     - Volume changed on the radio: the shared level follows it, and Spotify gets it.
     The first pass only records the current values, so starting the service doesn't change them."""
-    from .volume import apply_to_spotify, default_level, effective_level, new_sync, next_sync, record_apply, set_level, spotify_volume
+    from .volume import apply_to_spotify, default_level, effective_level, first_start_since_boot, get_level, new_sync, next_sync, record_apply, set_level, spotify_volume
     was_playing = None
     last_spotify = None
     last_radio = None
@@ -239,10 +239,11 @@ def watch_sources(interval=2):
                         print("radio stopped: AirPlay started playing", flush=True)
             if was_playing is None:  # first pass: record only
                 was_playing, last_spotify, last_radio = now_playing, spotify_now, radio_now
-                # every start begins at the default volume (Settings: DEFAULT_VOLUME); changes last until shutdown
-                set_level(default_level())
+                # every boot begins at the default volume (Settings: DEFAULT_VOLUME); a restart of this service keeps the level
+                if first_start_since_boot() or get_level() is None:
+                    set_level(default_level())
                 if spotify_now is not None:
-                    sync = record_apply(sync, apply_to_spotify(default_level()))
+                    sync = record_apply(sync, apply_to_spotify(effective_level()))
                 continue
             with _lock:
                 if now_playing and not was_playing:

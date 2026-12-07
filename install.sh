@@ -60,7 +60,7 @@ WIFI_POWERSAVE_OFF="yes"
 GPIO_CHIP="/dev/gpiochip0"
 POWER_PIN="3"; RESET_PIN="2"; LED_PIN="14"; POWER_EN_PIN="4"
 SAFE_SHUTDOWN="yes"                # yes: power switch and buttons work | no: case stays powered, switch ignored
-DEFAULT_VOLUME="25"               # 0-100: shared volume until the volume is first changed
+DEFAULT_VOLUME="20"               # 0-100: shared volume until the volume is first changed
 WEB_UI="yes"                      # web interface (HTTPS) on WEB_PORT
 WEB_PORT="8443"
 WEB_USE_PASSWORD="yes"            # no: anyone on the LAN can open the config page

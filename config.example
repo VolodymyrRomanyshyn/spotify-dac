@@ -34,7 +34,7 @@ APT_UPGRADE="yes"
 APT_UPGRADE_AFTER_DAYS="0"          # 0 = every time the update runs
 
 # Shared volume used until a level is first set (0-100)
-DEFAULT_VOLUME="25"
+DEFAULT_VOLUME="20"
 
 # Web interface: HTTPS on WEB_PORT, for the Home, Radio, Status and Settings pages
 WEB_UI="yes"

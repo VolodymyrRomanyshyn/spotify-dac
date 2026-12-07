@@ -240,6 +240,8 @@ def watch_sources(interval=2):
                 was_playing, last_spotify, last_radio = now_playing, spotify_now, radio_now
                 if get_level() is None:
                     set_level(effective_level())  # no level stored yet: start at the default
+                if spotify_now is not None:
+                    apply_to_spotify(effective_level())  # the box starts at the saved level, not at Soloist's own 40
                 continue
             with _lock:
                 if now_playing and not was_playing:
@@ -248,8 +250,11 @@ def watch_sources(interval=2):
                         _stop_current()
                         print("radio stopped: Spotify started playing", flush=True)
                     apply_to_spotify(effective_level())
-                if spotify_now is not None and spotify_now != last_spotify:
-                    set_level(spotify_now)
+                if spotify_now is not None and last_spotify is None:
+                    # Soloist is back after a restart: its own default is not a choice; bring back the saved level
+                    apply_to_spotify(effective_level())
+                elif spotify_now is not None and spotify_now != last_spotify:
+                    set_level(spotify_now)  # a change made while the box was running: the new level is kept
                     if _current():
                         _mpv_set_volume(spotify_now)
                 if radio_now is not None and radio_now != last_radio:

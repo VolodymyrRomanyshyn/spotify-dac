@@ -465,5 +465,14 @@ class ScanModeTests(unittest.TestCase):
         self.assertEqual(backend.calls, ["cached", "rescan"])
 
 
+class SoloistCheckTests(unittest.TestCase):
+    def test_check_result(self):
+        from api import soloist
+        self.assertEqual(soloist.parse_check("newer\n"), "newer")
+        self.assertEqual(soloist.parse_check("up-to-date"), "up-to-date")
+        self.assertIsNone(soloist.parse_check(""))
+        self.assertIsNone(soloist.parse_check("garbage"))
+
+
 if __name__ == "__main__":
     unittest.main()

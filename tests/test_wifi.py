@@ -624,6 +624,14 @@ class RadioReconnectTests(unittest.TestCase):
         self.assertGreater(self.r._wanted["next"], 0.0)
         self.assertFalse(self.state.exists())
 
+    def test_missing_soloist_user_does_not_use_up_a_try(self):
+        with unittest.mock.patch.object(self.r, "_soloist_user", side_effect=ApiError(503, "no user")), \
+                unittest.mock.patch.object(self.r, "_start_mpv") as start:
+            self.r._reconnect_tick()
+        start.assert_not_called()
+        self.assertEqual(self.r._wanted["tries"], 0)
+        self.assertGreater(self.r._wanted["next"], 0.0)
+
     def test_nothing_happens_while_the_station_plays_or_is_stopped(self):
         with unittest.mock.patch.object(self.r, "_current", return_value={"pid": 1}), \
                 unittest.mock.patch.object(self.r, "_start_mpv") as start:

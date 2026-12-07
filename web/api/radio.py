@@ -261,10 +261,16 @@ def _reconnect_tick():
             print("radio gave up: mpv is not installed", flush=True)
             _wanted = None
             return
+        try:
+            user = _soloist_user()
+        except ApiError as err:  # not a try at the stream: wait and check again
+            _wanted["next"] = time.monotonic() + RECONNECT_WAIT
+            print(f"radio: cannot reconnect {station}: {err}", flush=True)
+            return
         _wanted["tries"] += 1
         print(f"radio dropped: {station} reconnecting to {url} (try {_wanted['tries']})", flush=True)
         _mpv_socket().unlink(missing_ok=True)  # a socket left by the mpv that stopped
-        proc = _start_mpv(mpv, url, _soloist_user(), effective_level())
+        proc = _start_mpv(mpv, url, user, effective_level())
         time.sleep(4)  # as at the start: mpv exits quickly when the address does not answer
         if proc.poll() is None:
             STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station, "url": url}), encoding="utf-8")

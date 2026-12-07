@@ -50,16 +50,17 @@ def stop_playback() -> None:
         run_cmd(SOLOIST_CTL + ["pause"], timeout=5)
         stopped.append("Spotify")
     radio_pid = radio_playing_pid()
+    # the state file goes first: the web service reads a missing file as "stopped on purpose", not as a drop
+    try:
+        os.remove(RADIO_STATE)
+    except OSError:
+        pass
     if radio_pid:
         try:
             os.kill(radio_pid, signal.SIGTERM)
         except OSError:
             pass
         stopped.append("radio")
-    try:
-        os.remove(RADIO_STATE)
-    except OSError:
-        pass
     if airplay_active():
         run_cmd(["systemctl", "stop", "spotify-dac-airplay.service"], timeout=20)
         stopped.append("AirPlay")

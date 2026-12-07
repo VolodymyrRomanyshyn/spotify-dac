@@ -73,7 +73,8 @@ def _current():
             os.kill(state["pid"], 0)
         return state
     except (OSError, KeyError, ValueError, json.JSONDecodeError):
-        STATE_FILE.unlink(missing_ok=True)
+        if _wanted is None:  # while the station should play, the file is kept: it says where a drop reconnects
+            STATE_FILE.unlink(missing_ok=True)
         return None
 
 
@@ -264,6 +265,9 @@ def _reconnect_tick():
     from .volume import effective_level
     with _lock:
         _restore_wanted()
+        if _wanted is not None and not STATE_FILE.exists():
+            # the state file was removed from outside (the power script): stopped on purpose, not a drop
+            _wanted = None
         action, url = failback_action(_wanted, time.monotonic(), _current() is not None)
         if action == "none" or action == "wait":
             return

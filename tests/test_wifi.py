@@ -558,6 +558,14 @@ class RadioPlayingProcessTests(unittest.TestCase):
         self.assertIsNone(self.r._current())
         self.assertFalse(self.state.exists())  # the stale state is removed
 
+    def test_dead_mpv_keeps_the_state_file_while_the_station_should_play(self):
+        self.r._wanted = {"station": "rmf", "addresses": ["http://a"], "tries": 0, "next": 0.0}
+        try:
+            self.assertIsNone(self.r._current())
+            self.assertTrue(self.state.exists())  # kept for the reconnect
+        finally:
+            self.r._wanted = None
+
     def test_running_mpv_is_playing(self):
         import subprocess
         sleeper = subprocess.Popen(["sleep", "5"], start_new_session=True)
@@ -590,6 +598,9 @@ class RadioReconnectTests(unittest.TestCase):
         for p in self.patches:
             p.start()
         self.started = []
+        # a station that was playing and dropped: its state file is still there
+        self.state.write_text(json.dumps({"pid": 1, "station": "rmf", "url": "http://a",
+                                          "addresses": ["http://a", "http://b"]}))
         radio._wanted = {"station": "rmf", "addresses": ["http://a", "http://b"], "tries": 0, "next": 0.0}
         radio._playing_proc = None
 
@@ -622,7 +633,7 @@ class RadioReconnectTests(unittest.TestCase):
             self.r._reconnect_tick()
         self.assertEqual(self.r._wanted["tries"], 1)
         self.assertGreater(self.r._wanted["next"], 0.0)
-        self.assertFalse(self.state.exists())
+        self.assertTrue(self.state.exists())  # kept for the next try
 
     def test_missing_soloist_user_does_not_use_up_a_try(self):
         with unittest.mock.patch.object(self.r, "_soloist_user", side_effect=ApiError(503, "no user")), \
@@ -650,12 +661,21 @@ class RadioReconnectTests(unittest.TestCase):
         start.assert_not_called()
         self.assertIsNone(self.r._wanted)
 
+    def test_stop_from_outside_is_not_a_drop(self):
+        self.r._wanted = {"station": "rmf", "addresses": ["http://a"], "tries": 0, "next": 0.0}
+        self.state.unlink()  # the power script removed it
+        with unittest.mock.patch.object(self.r, "_start_mpv") as start:
+            self.r._reconnect_tick()
+        start.assert_not_called()
+        self.assertIsNone(self.r._wanted)
+
     def test_nothing_happens_while_the_station_plays_or_is_stopped(self):
         with unittest.mock.patch.object(self.r, "_current", return_value={"pid": 1}), \
                 unittest.mock.patch.object(self.r, "_start_mpv") as start:
             self.r._reconnect_tick()
         start.assert_not_called()
         self.r._wanted = None
+        self.state.unlink()  # stopped on purpose: the state file is gone
         with unittest.mock.patch.object(self.r, "_start_mpv") as start:
             self.r._reconnect_tick()
         start.assert_not_called()

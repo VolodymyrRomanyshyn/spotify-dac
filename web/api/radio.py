@@ -25,7 +25,6 @@ AIRPLAY_UNIT = "spotify-dac-airplay.service"
 STATIONS_FILE = Path(os.environ.get("SPOTIFY_DAC_RADIO", "/etc/spotify-dac/radio.json"))
 DEFAULT_STATIONS = Path(__file__).resolve().parents[2] / "radio" / "stations.default.json"
 STATE_FILE = Path(os.environ.get("SPOTIFY_DAC_RADIO_STATE", "/run/spotify-dac-radio.json"))
-RADIO_START_VOLUME = 50  # a station always starts at this level, whatever the shared level is
 # mpv runs as the soloist user, so its control socket lives in that user's runtime folder
 _lock = threading.Lock()
 
@@ -183,7 +182,7 @@ def post_play(req):
         _airplay_pause()
         played = None
         from .volume import effective_level
-        level = RADIO_START_VOLUME
+        level = effective_level()  # a station starts at the shared level (the one set on Spotify or the radio)
         for url in addresses:
             proc = _start_mpv(mpv, url, user, level)
             time.sleep(4)  # mpv exits quickly when the address does not answer
@@ -195,7 +194,7 @@ def post_play(req):
         proc, url = played
         STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station_id, "url": url}), encoding="utf-8")
     for _ in range(20):  # mpv opens its socket a moment after it starts
-        if _mpv_set_volume(RADIO_START_VOLUME):
+        if _mpv_set_volume(effective_level()):
             break
         time.sleep(0.25)
     return 200, {"playing": station_id, "address": url}

@@ -507,10 +507,6 @@ class SoloistSyncTests(unittest.TestCase):
         action, _ = self.v.next_sync(sync, 40, None, 25)
         self.assertEqual(action, ("apply", 25))
 
-    def test_radio_starts_at_fifty_percent(self):
-        from api import radio
-        self.assertEqual(radio.RADIO_START_VOLUME, 50)
-
 
 if __name__ == "__main__":
     unittest.main()

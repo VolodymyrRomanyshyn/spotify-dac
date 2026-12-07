@@ -78,6 +78,11 @@ def _current():
         return None
 
 
+def _radio_active():
+    """True while a station plays or is waiting to reconnect after a drop (then _current() is None)."""
+    return _current() is not None or _wanted is not None
+
+
 def _stop_current():
     global _wanted, _playing_proc
     _wanted = None  # stopped on purpose (by the user, Spotify or AirPlay): no reconnecting
@@ -329,9 +334,9 @@ def watch_sources(interval=2):
             spotify_now = spotify_volume() if spotify_on else None
             radio_now = _mpv_get_volume() if _current() else None
             # AirPlay takes the DAC: when an Apple device starts streaming, the radio stops
-            if _current() and feature_on("airplay") and airplay.playing():
+            if _radio_active() and feature_on("airplay") and airplay.playing():
                 with _lock:
-                    if _current():
+                    if _radio_active():
                         _stop_current()
                         print("radio stopped: AirPlay started playing", flush=True)
             if was_playing is None:  # first pass: record only
@@ -345,7 +350,7 @@ def watch_sources(interval=2):
             with _lock:
                 if now_playing and not was_playing:
                     _airplay_pause()  # Spotify takes the DAC: AirPlay turns off
-                    if _current():
+                    if _radio_active():
                         _stop_current()
                         print("radio stopped: Spotify started playing", flush=True)
                     apply_to_spotify(effective_level())

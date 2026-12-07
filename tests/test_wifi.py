@@ -661,6 +661,15 @@ class RadioReconnectTests(unittest.TestCase):
         start.assert_not_called()
         self.assertIsNone(self.r._wanted)
 
+    def test_radio_waiting_to_reconnect_counts_as_active_and_is_cleared_by_a_stop(self):
+        # Spotify or AirPlay starting during a reconnect must stop it, not let it restart on top
+        self.r._wanted = {"station": "rmf", "addresses": ["http://a"], "tries": 0, "next": 0.0}
+        self.assertIsNone(self.r._current())
+        self.assertTrue(self.r._radio_active())
+        self.r._stop_current()
+        self.assertIsNone(self.r._wanted)
+        self.assertFalse(self.r._radio_active())
+
     def test_stop_from_outside_is_not_a_drop(self):
         self.r._wanted = {"station": "rmf", "addresses": ["http://a"], "tries": 0, "next": 0.0}
         self.state.unlink()  # the power script removed it

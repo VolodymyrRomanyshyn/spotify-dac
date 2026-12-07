@@ -12,7 +12,7 @@ from pathlib import Path
 from .common import SOLOIST_CTL, ApiError, feature_on, read_config, run
 
 VOLUME_FILE = Path(os.environ.get("SPOTIFY_DAC_VOLUME", "/var/lib/spotify-dac/volume.json"))
-FALLBACK_DEFAULT = 20  # used when DEFAULT_VOLUME is not set in the config
+FALLBACK_DEFAULT = 25  # used when DEFAULT_VOLUME is not set in the config
 
 
 def default_level():

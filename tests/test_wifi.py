@@ -532,5 +532,32 @@ class BootMarkTests(unittest.TestCase):
         self.assertTrue(self.v.first_start_since_boot())
 
 
+class RadioFailbackTests(unittest.TestCase):
+    def setUp(self):
+        from api import radio
+        self.r = radio
+        self.wanted = {"station": "rmf", "addresses": ["http://a", "http://b"], "tries": 0, "next": 0.0}
+
+    def test_nothing_to_do_when_not_wanted_or_still_playing(self):
+        self.assertEqual(self.r.failback_action(None, 100.0, False), ("none", None))
+        self.assertEqual(self.r.failback_action(self.wanted, 100.0, True), ("none", None))
+
+    def test_first_try_is_immediate_then_waits_after_a_failure(self):
+        self.assertEqual(self.r.failback_action(self.wanted, 100.0, False), ("try", "http://a"))
+        self.wanted["next"] = 100.0 + self.r.RECONNECT_WAIT
+        self.assertEqual(self.r.failback_action(self.wanted, 105.0, False), ("wait", None))
+        self.assertEqual(self.r.failback_action(self.wanted, 115.0, False), ("try", "http://a"))
+
+    def test_tries_alternate_between_the_addresses(self):
+        self.wanted["tries"] = 1
+        self.assertEqual(self.r.failback_action(self.wanted, 0.0, False), ("try", "http://b"))
+        self.wanted["tries"] = 2
+        self.assertEqual(self.r.failback_action(self.wanted, 0.0, False), ("try", "http://a"))
+
+    def test_gives_up_after_the_last_try(self):
+        self.wanted["tries"] = self.r.RECONNECT_TRIES
+        self.assertEqual(self.r.failback_action(self.wanted, 0.0, False), ("give_up", None))
+
+
 if __name__ == "__main__":
     unittest.main()

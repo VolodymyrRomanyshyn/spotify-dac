@@ -27,6 +27,10 @@ DEFAULT_STATIONS = Path(__file__).resolve().parents[2] / "radio" / "stations.def
 STATE_FILE = Path(os.environ.get("SPOTIFY_DAC_RADIO_STATE", "/run/spotify-dac-radio.json"))
 # mpv runs as the soloist user, so its control socket lives in that user's runtime folder
 _lock = threading.Lock()
+# The station the user chose, while it should be playing. Cleared when the user, Spotify or AirPlay stops it.
+_wanted = None
+RECONNECT_TRIES = 6  # attempts after the stream drops, before the radio gives up
+RECONNECT_WAIT = 15  # seconds between attempts
 
 
 def _mpv_socket():
@@ -66,6 +70,8 @@ def _current():
 
 
 def _stop_current():
+    global _wanted
+    _wanted = None  # stopped on purpose (by the user, Spotify or AirPlay): no reconnecting
     state = _current()
     if state:
         try:
@@ -164,6 +170,7 @@ def _start_mpv(mpv, url, user, level):
 
 
 def post_play(req):
+    global _wanted
     station_id = req.json().get("id")
     if not isinstance(station_id, str):
         raise ApiError(400, "id is required")
@@ -193,6 +200,7 @@ def post_play(req):
             raise ApiError(502, "no address of this station answers; try again later")
         proc, url = played
         STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station_id, "url": url}), encoding="utf-8")
+        _wanted = {"station": station_id, "addresses": addresses, "tries": 0, "next": 0.0}
     for _ in range(20):  # mpv opens its socket a moment after it starts
         if _mpv_set_volume(effective_level()):
             break
@@ -212,6 +220,55 @@ def _spotify_playing():
     return rc == 0 and '"status":"playing"' in out.replace(" ", "")
 
 
+def failback_action(wanted, now, alive):
+    """What the watcher does this tick for the station the user chose. Returns (action, address):
+    ("none", None) nothing to do, ("wait", None) before the next try, ("try", address) or ("give_up", None)."""
+    if wanted is None or alive:
+        return "none", None
+    if now < wanted["next"]:
+        return "wait", None
+    if wanted["tries"] >= RECONNECT_TRIES:
+        return "give_up", None
+    addresses = wanted["addresses"]
+    return "try", addresses[wanted["tries"] % len(addresses)]
+
+
+def _reconnect_tick():
+    """The stream stopped without the user stopping it: start the station again, trying its addresses in turn."""
+    global _wanted
+    with _lock:
+        action, url = failback_action(_wanted, time.monotonic(), _current() is not None)
+        if action == "none" or action == "wait":
+            return
+        station = _wanted["station"]
+        if action == "give_up":
+            print(f"radio gave up on {station} after {RECONNECT_TRIES} tries", flush=True)
+            _wanted = None
+            return
+        mpv = shutil.which("mpv")
+        if not mpv:
+            print("radio gave up: mpv is not installed", flush=True)
+            _wanted = None
+            return
+        _wanted["tries"] += 1
+        print(f"radio dropped: {station} reconnecting to {url} (try {_wanted['tries']})", flush=True)
+        _mpv_socket().unlink(missing_ok=True)  # a socket left by the mpv that stopped
+        proc = _start_mpv(mpv, url, _soloist_user(), effective_level())
+        time.sleep(4)  # as at the start: mpv exits quickly when the address does not answer
+        if proc.poll() is None:
+            STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station, "url": url}), encoding="utf-8")
+            _wanted["tries"] = 0
+            _wanted["next"] = 0.0
+            print(f"radio back on {station} at {url}", flush=True)
+            for _ in range(20):  # mpv opens its socket a moment after it starts
+                if _mpv_set_volume(effective_level()):
+                    break
+                time.sleep(0.25)
+        else:
+            _wanted["next"] = time.monotonic() + RECONNECT_WAIT
+            print(f"radio: {url} did not answer", flush=True)
+
+
 def watch_sources(interval=2):
     """Background loop, every few seconds:
     - Spotify starts playing: the radio stops and the shared volume is applied to Spotify.
@@ -227,6 +284,7 @@ def watch_sources(interval=2):
     while True:
         time.sleep(interval)
         try:
+            _reconnect_tick()
             spotify_on = feature_on("spotify")
             now_playing = _spotify_playing() if spotify_on else False
             spotify_now = spotify_volume() if spotify_on else None

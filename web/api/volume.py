@@ -82,3 +82,36 @@ def post_volume(req):
         from .airplay import set_volume as apply_to_airplay  # local import, same as radio
         apply_to_airplay(value)
     return 200, {"percent": value, "spotify_applied": applied}
+
+
+# ---- keeping Soloist at the saved level ----
+# The saved level is sent to Soloist when it starts answering. A level the phone or the page changes
+# is accepted at once and kept. A refused saved level is sent again up to MAX_APPLY_TRIES times, then
+# left alone until Soloist stops answering and comes back.
+MAX_APPLY_TRIES = 5
+
+
+def new_sync():
+    return {"synced": False, "tries": 0}
+
+
+def next_sync(sync, spotify_now, last_spotify, saved):
+    """What to do about Soloist's level on this tick. Returns (action, new_sync).
+
+    action: ("set", percent) when Soloist's level was changed by the phone or the page (that change wins),
+    ("apply", percent) when the saved level should be sent to Soloist, or None for nothing to do."""
+    if spotify_now is None:
+        return None, new_sync()  # Soloist is not answering: start over when it is back
+    if last_spotify is not None and spotify_now != last_spotify:
+        return ("set", spotify_now), {"synced": True, "tries": 0}
+    if sync["synced"] or sync["tries"] >= MAX_APPLY_TRIES:
+        return None, sync
+    return ("apply", saved), sync
+
+
+def record_apply(sync, ok):
+    """The result of sending the saved level: accepted, or refused (which counts as one try)."""
+    if ok:
+        return {"synced": True, "tries": 0}
+    return {"synced": False, "tries": sync["tries"] + 1}
+

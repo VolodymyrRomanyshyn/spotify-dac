@@ -465,5 +465,52 @@ class ScanModeTests(unittest.TestCase):
         self.assertEqual(backend.calls, ["cached", "rescan"])
 
 
+class SoloistSyncTests(unittest.TestCase):
+    def setUp(self):
+        from api import volume
+        self.v = volume
+
+    def test_saved_level_is_applied_when_soloist_first_answers(self):
+        sync = self.v.new_sync()
+        action, sync = self.v.next_sync(sync, 40, None, 25)
+        self.assertEqual(action, ("apply", 25))
+        sync = self.v.record_apply(sync, True)
+        self.assertEqual(self.v.next_sync(sync, 25, 25, 25), (None, sync))
+
+    def test_phone_change_wins_over_the_saved_level(self):
+        sync = self.v.record_apply(self.v.new_sync(), False)  # one refused try
+        action, sync = self.v.next_sync(sync, 60, 40, 25)
+        self.assertEqual(action, ("set", 60))
+        self.assertTrue(sync["synced"])
+
+    def test_gives_up_after_five_refusals(self):
+        sync = self.v.new_sync()
+        for _ in range(self.v.MAX_APPLY_TRIES):
+            action, sync = self.v.next_sync(sync, 40, 40, 25)
+            self.assertEqual(action, ("apply", 25))
+            sync = self.v.record_apply(sync, False)
+        self.assertEqual(self.v.next_sync(sync, 40, 40, 25), (None, sync))
+
+    def test_phone_is_still_accepted_after_giving_up(self):
+        sync = self.v.new_sync()
+        for _ in range(self.v.MAX_APPLY_TRIES):
+            sync = self.v.record_apply(sync, False)
+        action, _ = self.v.next_sync(sync, 55, 40, 25)
+        self.assertEqual(action, ("set", 55))
+
+    def test_soloist_going_away_starts_over(self):
+        sync = self.v.new_sync()
+        for _ in range(self.v.MAX_APPLY_TRIES):
+            sync = self.v.record_apply(sync, False)
+        action, sync = self.v.next_sync(sync, None, 40, 25)
+        self.assertIsNone(action)
+        action, _ = self.v.next_sync(sync, 40, None, 25)
+        self.assertEqual(action, ("apply", 25))
+
+    def test_radio_starts_at_fifty_percent(self):
+        from api import radio
+        self.assertEqual(radio.RADIO_START_VOLUME, 50)
+
+
 if __name__ == "__main__":
     unittest.main()

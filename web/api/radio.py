@@ -25,6 +25,7 @@ AIRPLAY_UNIT = "spotify-dac-airplay.service"
 STATIONS_FILE = Path(os.environ.get("SPOTIFY_DAC_RADIO", "/etc/spotify-dac/radio.json"))
 DEFAULT_STATIONS = Path(__file__).resolve().parents[2] / "radio" / "stations.default.json"
 STATE_FILE = Path(os.environ.get("SPOTIFY_DAC_RADIO_STATE", "/run/spotify-dac-radio.json"))
+RADIO_START_VOLUME = 50  # a station always starts at this level, whatever the shared level is
 # mpv runs as the soloist user, so its control socket lives in that user's runtime folder
 _lock = threading.Lock()
 
@@ -182,7 +183,7 @@ def post_play(req):
         _airplay_pause()
         played = None
         from .volume import effective_level
-        level = effective_level()
+        level = RADIO_START_VOLUME
         for url in addresses:
             proc = _start_mpv(mpv, url, user, level)
             time.sleep(4)  # mpv exits quickly when the address does not answer
@@ -194,7 +195,7 @@ def post_play(req):
         proc, url = played
         STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station_id, "url": url}), encoding="utf-8")
     for _ in range(20):  # mpv opens its socket a moment after it starts
-        if _mpv_set_volume(effective_level()):
+        if _mpv_set_volume(RADIO_START_VOLUME):
             break
         time.sleep(0.25)
     return 200, {"playing": station_id, "address": url}
@@ -218,11 +219,11 @@ def watch_sources(interval=2):
     - Volume changed on Spotify (phone or page): the shared level follows it, and the radio gets it.
     - Volume changed on the radio: the shared level follows it, and Spotify gets it.
     The first pass only records the current values, so starting the service doesn't change them."""
-    from .volume import apply_to_spotify, default_level, effective_level, get_level, set_level, spotify_volume
+    from .volume import apply_to_spotify, default_level, effective_level, new_sync, next_sync, record_apply, set_level, spotify_volume
     was_playing = None
     last_spotify = None
     last_radio = None
-    synced = False  # True once Soloist has accepted the saved level; cleared when Soloist stops answering
+    sync = new_sync()  # Soloist's level: see volume.next_sync
     last_error = None  # the message of the last failed pass, so a repeating error is logged once
     while True:
         time.sleep(interval)
@@ -242,7 +243,7 @@ def watch_sources(interval=2):
                 # every start begins at the default volume (Settings: DEFAULT_VOLUME); changes last until shutdown
                 set_level(default_level())
                 if spotify_now is not None:
-                    synced = apply_to_spotify(default_level())
+                    sync = record_apply(sync, apply_to_spotify(default_level()))
                 continue
             with _lock:
                 if now_playing and not was_playing:
@@ -251,16 +252,14 @@ def watch_sources(interval=2):
                         _stop_current()
                         print("radio stopped: Spotify started playing", flush=True)
                     apply_to_spotify(effective_level())
-                if spotify_now is None:
-                    synced = False  # Soloist is not answering: the saved level must be applied again when it is back
-                elif not synced:
-                    # Soloist's own default is not a choice; keep trying until it accepts the saved level
-                    synced = apply_to_spotify(effective_level())
-                elif spotify_now != last_spotify:
-                    set_level(spotify_now)  # a change made while the box was running: the new level is kept
+                action, sync = next_sync(sync, spotify_now, last_spotify, effective_level())
+                if action and action[0] == "set":
+                    set_level(action[1])  # the phone or the page changed the level: that level is kept
                     if _current():
-                        _mpv_set_volume(spotify_now)
-                if radio_now is not None and radio_now != last_radio:
+                        _mpv_set_volume(action[1])
+                elif action and action[0] == "apply":
+                    sync = record_apply(sync, apply_to_spotify(action[1]))
+                if radio_now is not None and last_radio is not None and radio_now != last_radio:  # a change, not the start
                     set_level(radio_now)
                     if spotify_now is not None and spotify_now != radio_now:
                         apply_to_spotify(radio_now)

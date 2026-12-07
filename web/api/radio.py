@@ -208,7 +208,8 @@ def post_play(req):
         if played is None:
             raise ApiError(502, "no address of this station answers; try again later")
         proc, url = played
-        STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station_id, "url": url}), encoding="utf-8")
+        STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station_id, "url": url, "addresses": addresses}),
+                              encoding="utf-8")
         _playing_proc = proc
         _wanted = {"station": station_id, "addresses": addresses, "tries": 0, "next": 0.0}
     for _ in range(20):  # mpv opens its socket a moment after it starts
@@ -243,11 +244,26 @@ def failback_action(wanted, now, alive):
     return "try", addresses[wanted["tries"] % len(addresses)]
 
 
+def _restore_wanted():
+    """After a restart of this service the state file still says what should be playing (it is removed on every stop)."""
+    global _wanted
+    if _wanted is not None:
+        return
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    addresses = state.get("addresses")
+    if isinstance(addresses, list) and addresses and isinstance(state.get("station"), str):
+        _wanted = {"station": state["station"], "addresses": addresses, "tries": 0, "next": 0.0}
+
+
 def _reconnect_tick():
     """The stream stopped without the user stopping it: start the station again, trying its addresses in turn."""
     global _wanted, _playing_proc
     from .volume import effective_level
     with _lock:
+        _restore_wanted()
         action, url = failback_action(_wanted, time.monotonic(), _current() is not None)
         if action == "none" or action == "wait":
             return
@@ -273,7 +289,8 @@ def _reconnect_tick():
         proc = _start_mpv(mpv, url, user, effective_level())
         time.sleep(4)  # as at the start: mpv exits quickly when the address does not answer
         if proc.poll() is None:
-            STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station, "url": url}), encoding="utf-8")
+            STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station, "url": url,
+                                              "addresses": _wanted["addresses"]}), encoding="utf-8")
             _playing_proc = proc
             _wanted["tries"] = 0
             _wanted["next"] = 0.0

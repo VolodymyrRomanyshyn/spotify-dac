@@ -632,6 +632,24 @@ class RadioReconnectTests(unittest.TestCase):
         self.assertEqual(self.r._wanted["tries"], 0)
         self.assertGreater(self.r._wanted["next"], 0.0)
 
+    def test_restarted_service_keeps_the_station_from_the_state_file(self):
+        self.r._wanted = None  # a new process: nothing in memory
+        self.state.write_text(json.dumps({"pid": 1, "station": "rmf", "url": "http://a",
+                                          "addresses": ["http://a", "http://b"]}))
+        proc = self.fake_mpv(None)
+        with unittest.mock.patch.object(self.r, "_start_mpv", return_value=proc) as start:
+            self.r._reconnect_tick()
+        self.assertEqual(start.call_args[0][1], "http://a")
+        self.assertEqual(self.r._wanted["station"], "rmf")
+
+    def test_state_without_addresses_is_not_restored(self):
+        self.r._wanted = None
+        self.state.write_text(json.dumps({"pid": 1, "station": "rmf", "url": "http://a"}))
+        with unittest.mock.patch.object(self.r, "_start_mpv") as start:
+            self.r._reconnect_tick()
+        start.assert_not_called()
+        self.assertIsNone(self.r._wanted)
+
     def test_nothing_happens_while_the_station_plays_or_is_stopped(self):
         with unittest.mock.patch.object(self.r, "_current", return_value={"pid": 1}), \
                 unittest.mock.patch.object(self.r, "_start_mpv") as start:

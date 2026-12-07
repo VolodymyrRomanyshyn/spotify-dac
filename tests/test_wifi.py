@@ -570,6 +570,71 @@ class RadioPlayingProcessTests(unittest.TestCase):
             sleeper.wait()
 
 
+class RadioReconnectTests(unittest.TestCase):
+    """The reconnect step itself: starts mpv on the next address, records success or a failed try."""
+
+    def setUp(self):
+        from api import radio
+        self.r = radio
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self.tmp.name) / "radio.json"
+        self.patches = [
+            unittest.mock.patch.object(radio, "STATE_FILE", self.state),
+            unittest.mock.patch.object(radio, "_current", return_value=None),
+            unittest.mock.patch.object(radio, "_soloist_user", return_value=None),
+            unittest.mock.patch.object(radio, "_mpv_set_volume", return_value=True),
+            unittest.mock.patch("api.volume.effective_level", return_value=51),
+            unittest.mock.patch.object(radio.shutil, "which", return_value="/usr/bin/mpv"),
+            unittest.mock.patch.object(radio.time, "sleep"),
+        ]
+        for p in self.patches:
+            p.start()
+        self.started = []
+        radio._wanted = {"station": "rmf", "addresses": ["http://a", "http://b"], "tries": 0, "next": 0.0}
+        radio._playing_proc = None
+
+    def tearDown(self):
+        self.r._wanted = None
+        self.r._playing_proc = None
+        for p in reversed(self.patches):
+            p.stop()
+        self.tmp.cleanup()
+
+    def fake_mpv(self, exit_code):
+        class Proc:
+            pid = 4242
+            def poll(self_inner):
+                return exit_code  # None while running
+        return Proc()
+
+    def test_success_records_the_station_and_resets_the_tries(self):
+        proc = self.fake_mpv(None)
+        with unittest.mock.patch.object(self.r, "_start_mpv", return_value=proc) as start:
+            self.r._reconnect_tick()
+        self.assertEqual(start.call_args[0][1], "http://a")
+        self.assertEqual(json.loads(self.state.read_text())["url"], "http://a")
+        self.assertEqual(self.r._wanted["tries"], 0)
+        self.assertIs(self.r._playing_proc, proc)
+
+    def test_failed_try_waits_and_counts_one_try(self):
+        proc = self.fake_mpv(1)  # mpv exited: the address did not answer
+        with unittest.mock.patch.object(self.r, "_start_mpv", return_value=proc):
+            self.r._reconnect_tick()
+        self.assertEqual(self.r._wanted["tries"], 1)
+        self.assertGreater(self.r._wanted["next"], 0.0)
+        self.assertFalse(self.state.exists())
+
+    def test_nothing_happens_while_the_station_plays_or_is_stopped(self):
+        with unittest.mock.patch.object(self.r, "_current", return_value={"pid": 1}), \
+                unittest.mock.patch.object(self.r, "_start_mpv") as start:
+            self.r._reconnect_tick()
+        start.assert_not_called()
+        self.r._wanted = None
+        with unittest.mock.patch.object(self.r, "_start_mpv") as start:
+            self.r._reconnect_tick()
+        start.assert_not_called()
+
+
 class RadioFailbackTests(unittest.TestCase):
     def setUp(self):
         from api import radio

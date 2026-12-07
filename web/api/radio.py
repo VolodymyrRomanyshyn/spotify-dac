@@ -246,6 +246,7 @@ def failback_action(wanted, now, alive):
 def _reconnect_tick():
     """The stream stopped without the user stopping it: start the station again, trying its addresses in turn."""
     global _wanted, _playing_proc
+    from .volume import effective_level
     with _lock:
         action, url = failback_action(_wanted, time.monotonic(), _current() is not None)
         if action == "none" or action == "wait":

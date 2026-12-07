@@ -19,6 +19,7 @@ EXPIRY_DAYS=90
 TRIGGER=manual
 ONLY=all
 FORCE=0
+CHECK=0
 MODE=normal
 
 while [ $# -gt 0 ]; do
@@ -26,6 +27,7 @@ while [ $# -gt 0 ]; do
     --trigger)      TRIGGER="$2"; shift ;;
     --only)         ONLY="$2"; shift ;;
     --force)        FORCE=1 ;;
+    --check)        CHECK=1 ;;
     --if-missing)   MODE=if-missing; ONLY=soloist ;;
     --expired-hook) MODE=expired-hook; ONLY=soloist ;;
     -h|--help)      sed -n '2,10p' "$0"; exit 0 ;;
@@ -113,6 +115,17 @@ update_soloist() {
   fi
 
   sha="$(sha256sum "$tmp/soloist.tar.gz" | cut -d' ' -f1)"
+  if [ "$CHECK" -eq 1 ]; then
+    # report only: the state file tells the web page whether a newer build than the installed one exists
+    if [ -x "$BIN" ] && [ "$sha" = "$(cat "$STATE_DIR/soloist.sha256" 2>/dev/null)" ]; then
+      echo "up-to-date" > "$STATE_DIR/soloist.check"
+      log "Soloist is up to date"
+    else
+      echo "newer" > "$STATE_DIR/soloist.check"
+      log "A newer Soloist build is available"
+    fi
+    return 0
+  fi
   if [ -x "$BIN" ] && [ "$sha" = "$(cat "$STATE_DIR/soloist.sha256" 2>/dev/null)" ]; then
     age="$(age_days "$BIN")"
     log "No newer build published yet (installed build ${age}d old)"
@@ -135,6 +148,8 @@ update_soloist() {
   echo "$sha" > "$STATE_DIR/soloist.sha256"
   now > "$STATE_DIR/soloist.installed"
   log "Installed: $("$BIN" --version 2>&1 | head -n1)"
+  # the restart starts soloist, whose start step takes the same lock: release it first
+  exec 9>&-
   restart_if_running
 }
 
@@ -163,6 +178,9 @@ update_apt() {
 }
 
 # --- main ---------------------------------------------------------------------
+
+# the start step (--if-missing) needs no lock when the binary is already there
+if [ "$MODE" = if-missing ] && [ -x "$BIN" ]; then exit 0; fi
 
 exec 9>/run/spotify-dac-update.lock
 flock -w 900 9 || { log "Another update is running; giving up"; exit 1; }

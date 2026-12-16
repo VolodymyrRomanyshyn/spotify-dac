@@ -6,7 +6,7 @@ download. A check downloads the archive and compares it with the installed one, 
 import subprocess
 from pathlib import Path
 
-from .common import ApiError, run
+from .common import ApiError, installed, read_config, run
 
 UPDATER = "/usr/local/sbin/dac-update"
 STATE_DIR = Path("/var/lib/spotify-dac")
@@ -31,6 +31,11 @@ def update_running():
     return out.strip() == "activating" or out.strip() == "active"
 
 
+def available():
+    """The Soloist section shows only when Spotify is turned on and Soloist is installed."""
+    return read_config().get("SPOTIFY_ENABLED") == "yes" and installed("spotify")
+
+
 def get_soloist(req):
     try:
         check = parse_check(CHECK_FILE.read_text(encoding="utf-8"))
@@ -40,8 +45,8 @@ def get_soloist(req):
         checked_at = int(LAST_CHECK.read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         checked_at = None
-    return 200, {"installed": installed_version(), "check": check, "checked_at": checked_at,
-                 "updating": update_running()}
+    return 200, {"available": available(), "installed": installed_version(), "check": check,
+                 "checked_at": checked_at, "updating": update_running()}
 
 
 def post_check(req):

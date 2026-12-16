@@ -474,5 +474,25 @@ class SoloistCheckTests(unittest.TestCase):
         self.assertIsNone(soloist.parse_check("garbage"))
 
 
+class SoloistSectionTests(unittest.TestCase):
+    """The Settings section shows only when Spotify is on and Soloist is installed."""
+
+    def check(self, spotify, installed_ok):
+        from api import soloist
+        cfg = {"SPOTIFY_ENABLED": spotify}
+        with unittest.mock.patch.object(soloist, "read_config", return_value=cfg), \
+                unittest.mock.patch.object(soloist, "installed", return_value=installed_ok):
+            return soloist.available()
+
+    def test_shown_when_spotify_on_and_installed(self):
+        self.assertTrue(self.check("yes", True))
+
+    def test_hidden_when_spotify_off(self):
+        self.assertFalse(self.check("no", True))
+
+    def test_hidden_when_soloist_not_installed(self):
+        self.assertFalse(self.check("yes", False))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -136,6 +136,56 @@
     void soloist;
   }
 
+  // ---- Soloist: installed build, check for a newer one, update it ----
+  function soloistCard(info) {
+    const newer = info.check === "newer";
+    const mark = info.updating || newer ? "warning" : "ok";
+    const status = info.updating ? "installing..."
+      : newer ? "a newer build is available"
+      : info.check === "up-to-date" ? "up to date"
+      : "not checked yet";
+    const rows = [row("Installed", info.installed), row("Update", status)];
+    if (info.checked_at) rows.push(row("Last checked", new Date(info.checked_at * 1000).toLocaleString()));
+    const check = document.createElement("button");
+    check.type = "button";
+    check.className = "ctl small";
+    check.textContent = "Check for update";
+    check.disabled = info.updating;
+    check.addEventListener("click", function () { soloistAction("/api/soloist/check", check, null); });
+    const update = document.createElement("button");
+    update.type = "button";
+    update.className = "ctl small main";
+    update.textContent = "Update Soloist";
+    update.disabled = info.updating || !newer;
+    update.addEventListener("click", function () {
+      soloistAction("/api/soloist/update", update, "Update Soloist now? Music stops for about a minute while it restarts.");
+    });
+    const bar = document.createElement("div");
+    bar.className = "actions";
+    bar.append(check, update);
+    rows.push(bar);
+    return card("Soloist", mark, rows);
+  }
+  async function soloistAction(path, button, question) {
+    if (question && !window.confirm(question)) return;
+    button.disabled = true;
+    try {
+      await api(path, { method: "POST" });
+    } catch (err) {
+      window.alert(err.message);
+    }
+    loadSoloist();
+  }
+  async function loadSoloist() {
+    try {
+      const info = await api("/api/soloist");
+      cards.append(soloistCard(info));
+      if (info.updating) setTimeout(loadSoloist, 5000);  // follow the update until it finishes
+    } catch (err) {
+      /* the other cards still show; the Soloist card appears on the next refresh */
+    }
+  }
+
   // ---- loading ----
   async function load() {
     try {
@@ -148,6 +198,7 @@
       if (!body.ok) throw new Error(body.error || "request failed");
       banner.hidden = true;
       draw(body.data);
+      loadSoloist();
       updated.textContent = "Updated " + new Date().toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
     } catch (err) {
       showBanner("Cannot reach the Pi (" + err.message + "). Showing the last values.");

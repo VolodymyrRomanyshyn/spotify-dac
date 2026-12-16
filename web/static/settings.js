@@ -215,6 +215,62 @@
   }
 
   // ---- Code from GitHub ----
+  // ---- Soloist: shown only when Spotify is on and Soloist is installed ----
+  function showSoloist(info) {
+    $("soloist-block").hidden = !info.available;
+    if (!info.available) return;
+    const status = $("soloist-status");
+    const newer = info.check === "newer";
+    if (info.updating) status.textContent = "Updating Soloist...";
+    else if (newer) status.textContent = "A newer Soloist is available. Installed: " + info.installed + ".";
+    else if (info.check === "up-to-date") status.textContent = "Up to date (" + info.installed + ").";
+    else status.textContent = "Installed: " + info.installed + ". Not checked yet.";
+    $("soloist-check").disabled = info.updating;
+    $("soloist-update").disabled = info.updating || !newer;
+    followSoloist(info.updating);
+  }
+
+  // one refresh timer at a time: while an update runs, the page asks again every 5 seconds
+  let soloistTimer = null;
+  function followSoloist(updating) {
+    clearTimeout(soloistTimer);
+    soloistTimer = updating ? setTimeout(loadSoloist, 5000) : null;
+  }
+
+  async function loadSoloist() {
+    try {
+      showSoloist(await api("/api/soloist"));
+    } catch (err) {
+      $("soloist-block").hidden = true;  // the section stays hidden when Soloist cannot be asked
+    }
+  }
+
+  async function checkSoloist() {
+    $("soloist-check").disabled = true;
+    $("soloist-update").disabled = true;
+    $("soloist-status").textContent = "Checking Soloist (downloads the archive, may take a minute)...";
+    try {
+      showSoloist(await api("/api/soloist/check", { body: {} }));
+    } catch (err) {
+      showError($("soloist-status"), err);
+      $("soloist-check").disabled = false;
+    }
+  }
+
+  async function updateSoloist() {
+    if (!window.confirm("Update Soloist now? Music stops for about a minute while it restarts.")) return;
+    $("soloist-update").disabled = true;
+    $("soloist-check").disabled = true;
+    try {
+      await api("/api/soloist/update", { body: {} });
+      $("soloist-status").textContent = "Updating Soloist...";
+      followSoloist(true);
+    } catch (err) {
+      showError($("soloist-status"), err);
+      $("soloist-check").disabled = false;
+    }
+  }
+
   async function checkCode() {
     const status = $("code-status");
     const list = $("code-commits");
@@ -291,10 +347,13 @@
   $("save-updates").addEventListener("click", function () { saveUpdates(); });
   $("check").addEventListener("click", checkCode);
   $("update").addEventListener("click", updateCode);
+  $("soloist-check").addEventListener("click", checkSoloist);
+  $("soloist-update").addEventListener("click", updateSoloist);
 
   loadConfig().catch(function (err) { showError($("general-status"), err); });
   loadHardware().catch(function (err) { showError($("gpio-status"), err); });
   setInterval(refreshSpotifyStatus, 15000);
   setInterval(refreshAirplayStatus, 15000);
   checkCode();
+  loadSoloist();
 })();

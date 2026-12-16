@@ -298,15 +298,25 @@ confirm() {
   local hw="USB DAC"; [ "$AUDIO_OUTPUT" = hat ] && hw="HAT ($AUDIO_HAT_OVERLAY)"
   local cs="none"; [ "$CASE" = nespi ] && cs="NESPi Case+ (power-off: $POWEROFF_MODE)"
   [ "$FAN_ENABLED" = yes ] && cs="$cs, fan on GPIO $FAN_PIN"
-  local features="Spotify $([ "$SPOTIFY_ENABLED" = yes ] && echo on || echo off), radio $([ "$RADIO_ENABLED" = yes ] && echo on || echo off), AirPlay $([ "$AIRPLAY_ENABLED" = yes ] && echo on || echo off)"
+  local onoff; onoff() { [ "$1" = yes ] && echo on || echo off; }
+  local features="Spotify $(onoff "$SPOTIFY_ENABLED"), radio $(onoff "$RADIO_ENABLED"), AirPlay $(onoff "$AIRPLAY_ENABLED")"
+  local updates="$UPDATE_TRIGGER (Soloist after ${SOLOIST_UPDATE_AFTER_DAYS}d"
+  if [ "$APT_UPGRADE" = yes ]; then updates="$updates, OS upgrade every ${APT_UPGRADE_AFTER_DAYS}d)"; else updates="$updates, no OS upgrade)"; fi
+  local web="off"; [ "$WEB_UI" = yes ] && web="on, port $WEB_PORT, password $(onoff "$WEB_USE_PASSWORD")"
+  local hotspot="off"; [ "$HOTSPOT_ENABLED" = yes ] && hotspot="on after ${HOTSPOT_FALLBACK_SECONDS}s without a network"
   whiptail --title "$WT_TITLE" --yesno "Install with these settings?
 
   Device name : $DEVICE_NAME
   Features    : $features
   Sound card  : $hw
   Case        : $cs
-  Updates     : $UPDATE_TRIGGER (Soloist after ${SOLOIST_UPDATE_AFTER_DAYS}d, apt: $APT_UPGRADE every ${APT_UPGRADE_AFTER_DAYS}d)
-  API key     : $([ -n "$SOLOIST_API_KEY" ] && echo set || echo 'NOT SET')" 17 78 || die "Cancelled"
+  Power switch: $(onoff "$SAFE_SHUTDOWN") (safe shutdown)
+  Reset button: $(onoff "$ENABLE_RESET") (hold 5 s: hotspot)
+  Default vol : ${DEFAULT_VOLUME}
+  Updates     : $updates
+  Web page    : $web
+  Hotspot     : $hotspot
+  API key     : $([ -n "$SOLOIST_API_KEY" ] && echo set || echo 'NOT SET')" 24 78 || die "Cancelled"
 }
 
 # --- install steps ------------------------------------------------------------

@@ -227,7 +227,14 @@
     else status.textContent = "Installed: " + info.installed + ". Not checked yet.";
     $("soloist-check").disabled = info.updating;
     $("soloist-update").disabled = info.updating || !newer;
-    if (info.updating) setTimeout(loadSoloist, 5000);  // follow the update until it finishes
+    followSoloist(info.updating);
+  }
+
+  // one refresh timer at a time: while an update runs, the page asks again every 5 seconds
+  let soloistTimer = null;
+  function followSoloist(updating) {
+    clearTimeout(soloistTimer);
+    soloistTimer = updating ? setTimeout(loadSoloist, 5000) : null;
   }
 
   async function loadSoloist() {
@@ -257,7 +264,7 @@
     try {
       await api("/api/soloist/update", { body: {} });
       $("soloist-status").textContent = "Updating Soloist...";
-      setTimeout(loadSoloist, 5000);
+      followSoloist(true);
     } catch (err) {
       showError($("soloist-status"), err);
       $("soloist-check").disabled = false;

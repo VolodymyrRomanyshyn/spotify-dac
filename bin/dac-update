@@ -92,7 +92,8 @@ update_soloist() {
       fi
       log "Soloist exited with code 10 (build expired) -> fetching a new build" ;;
     *)
-      if [ -x "$BIN" ] && [ "$FORCE" -ne 1 ]; then
+      # a check always runs: the age rule only decides whether an update is due
+      if [ -x "$BIN" ] && [ "$FORCE" -ne 1 ] && [ "$CHECK" -ne 1 ]; then
         age="$(age_days "$BIN")"
         if [ "$age" -lt "$SOLOIST_UPDATE_AFTER_DAYS" ]; then
           log "Soloist build is ${age}d old (update after ${SOLOIST_UPDATE_AFTER_DAYS}d) -> skip"

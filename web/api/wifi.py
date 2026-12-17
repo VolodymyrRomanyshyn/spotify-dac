@@ -435,7 +435,7 @@ class WifiService:
             "current": self.backend.current,
             "ethernet": self.backend.ethernet,
             "hotspot": self.hotspot_status(),
-            "saved": sorted(self.backend.saved),
+            "saved": list(self.backend.saved),  # highest priority first, the order the box joins them
         }
 
     def nearby(self, rescan=True):

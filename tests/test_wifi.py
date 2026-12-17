@@ -608,5 +608,14 @@ class NmcliSwitchAndPriorityTests(unittest.TestCase):
                 self.backend.move("iPhone (Volodymyr )", -1)
 
 
+class SavedOrderTests(unittest.TestCase):
+    def test_state_lists_saved_networks_in_priority_order(self):
+        service = wifi.WifiService.__new__(wifi.WifiService)
+        service.backend = unittest.mock.Mock(current=None, ethernet=False, hotspot=False,
+                                             saved={"toya": "pw", "iPhone (Volodymyr )": "pw2"})
+        service.hotspot_status = lambda: {}
+        self.assertEqual(service.state()["saved"], ["toya", "iPhone (Volodymyr )"])
+
+
 if __name__ == "__main__":
     unittest.main()

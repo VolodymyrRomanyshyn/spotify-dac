@@ -610,6 +610,21 @@ class NmcliSwitchAndPriorityTests(unittest.TestCase):
                 self.backend.move("iPhone (Volodymyr )", -1)
 
 
+    def test_refused_change_puts_back_the_profiles_already_changed(self):
+        calls = []
+
+        def refuse_home(args, timeout=60):
+            calls.append(args)
+            if args[:3] == ["connection", "modify", "netplan-home"] and "connection.autoconnect-priority" in args:
+                return 8, "refused"
+            return 0, ""
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=refuse_home):
+            with self.assertRaises(ApiError):
+                self.backend.move("iPhone (Volodymyr )", -1)
+        # iPhone moves up first (written as 100), then home is refused; iPhone is put back to its old 90
+        self.assertIn(["connection", "modify", "iPhone (Volodymyr )", "connection.autoconnect-priority", "90"], calls)
+
 class SavedOrderTests(unittest.TestCase):
     def test_state_lists_saved_networks_in_priority_order(self):
         service = wifi.WifiService.__new__(wifi.WifiService)

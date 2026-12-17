@@ -316,6 +316,7 @@ class NmcliWifi:
             return
         order[index], order[target] = order[target], order[index]
         found = {c["ssid"]: c for c in self._connections()}
+        plan = []
         for position, ssid in enumerate(order):
             connection = found.get(ssid)
             if not connection:
@@ -325,9 +326,16 @@ class NmcliWifi:
                 # a secured profile saved without its key management makes NetworkManager refuse every change
                 args += ["802-11-wireless-security.key-mgmt", "wpa-psk"]
             args += ["connection.autoconnect-priority", str(100 - 10 * position)]
+            plan.append((connection, ssid, args))
+        changed = []
+        for connection, ssid, args in plan:
             rc, out = self._run(args)
             if rc != 0:
+                # put back the profiles already changed, so the order is either all new or all old
+                for done in changed:
+                    self._run(["connection", "modify", done["name"], "connection.autoconnect-priority", str(done["priority"])])
                 raise ApiError(502, "Could not change the priority of " + ssid + ": " + (out or "NetworkManager refused"))
+            changed.append(connection)
 
 
 # ---------- hotspot settings store ----------

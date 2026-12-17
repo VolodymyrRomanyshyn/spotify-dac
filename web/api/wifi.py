@@ -226,6 +226,11 @@ class NmcliWifi:
         return parse_scan(out) if rc == 0 else []
 
     def connect(self, name, password):
+        connection = self._connection_for(name)
+        if connection:
+            # a saved network: activate its own profile. "device wifi connect" would try to change the profile.
+            rc, _ = self._run(["connection", "up", connection], timeout=CONNECT_TIMEOUT)
+            return rc == 0
         args = ["device", "wifi", "connect", name]
         if password:
             args += ["password", password]
@@ -262,11 +267,13 @@ class NmcliWifi:
             return []
         result = []
         for item in parse_wifi_names(out):
-            rc, detail = self._run(["-s", "-g", "802-11-wireless.ssid,802-11-wireless-security.psk", "connection", "show", item["name"]])
+            rc, detail = self._run(["-s", "-g", "802-11-wireless.ssid,802-11-wireless-security.psk,802-11-wireless-security.key-mgmt",
+                                    "connection", "show", item["name"]])
             lines = detail.splitlines() if rc == 0 else []
             ssid = lines[0].strip() if lines and lines[0].strip() else item["name"]
             psk = lines[1].strip() if len(lines) > 1 and lines[1].strip() else None
-            result.append({"name": item["name"], "ssid": ssid, "psk": psk, "priority": item["priority"]})
+            key_mgmt = lines[2].strip() if len(lines) > 2 and lines[2].strip() else None
+            result.append({"name": item["name"], "ssid": ssid, "psk": psk, "key_mgmt": key_mgmt, "priority": item["priority"]})
         return result
 
     def _connection_for(self, ssid):
@@ -310,10 +317,28 @@ class NmcliWifi:
         if not 0 <= target < len(order):
             return
         order[index], order[target] = order[target], order[index]
+        found = {c["ssid"]: c for c in self._connections()}
+        plan = []
         for position, ssid in enumerate(order):
-            connection = self._connection_for(ssid)
-            if connection:
-                self._run(["connection", "modify", connection, "connection.autoconnect-priority", str(100 - 10 * position)])
+            connection = found.get(ssid)
+            if not connection:
+                continue
+            args = ["connection", "modify", connection["name"]]
+            if connection["psk"] and not connection.get("key_mgmt"):
+                # a secured profile saved without its key management makes NetworkManager refuse every change;
+                # only a profile that has none gets one, so a WPA3 or other setting is left alone
+                args += ["802-11-wireless-security.key-mgmt", "wpa-psk"]
+            args += ["connection.autoconnect-priority", str(100 - 10 * position)]
+            plan.append((connection, ssid, args))
+        changed = []
+        for connection, ssid, args in plan:
+            rc, out = self._run(args)
+            if rc != 0:
+                # put back the profiles already changed, so the order is either all new or all old
+                for done in changed:
+                    self._run(["connection", "modify", done["name"], "connection.autoconnect-priority", str(done["priority"])])
+                raise ApiError(502, "Could not change the priority of " + ssid + ": " + (out or "NetworkManager refused"))
+            changed.append(connection)
 
 
 # ---------- hotspot settings store ----------
@@ -421,7 +446,7 @@ class WifiService:
             "current": self.backend.current,
             "ethernet": self.backend.ethernet,
             "hotspot": self.hotspot_status(),
-            "saved": sorted(self.backend.saved),
+            "saved": list(self.backend.saved),  # highest priority first, the order the box joins them
         }
 
     def nearby(self, rescan=True):
@@ -462,8 +487,14 @@ class WifiService:
         """Priority: "up" makes a saved network more preferred, "down" less preferred."""
         if direction not in ("up", "down"):
             raise ApiError(400, "direction must be up or down")
-        if name not in self.backend.saved:
+        order = list(self.backend.saved)
+        if name not in order:
             raise ApiError(404, "That network is not saved")
+        index = order.index(name)
+        if direction == "up" and index == 0:
+            raise ApiError(409, name + " is already the first choice")
+        if direction == "down" and index == len(order) - 1:
+            raise ApiError(409, name + " is already the last choice")
         self.backend.move(name, -1 if direction == "up" else 1)
         return {"saved": list(self.backend.saved)}
 

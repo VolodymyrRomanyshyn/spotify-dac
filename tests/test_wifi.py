@@ -561,5 +561,52 @@ class BootMarkTests(unittest.TestCase):
         self.assertTrue(self.v.first_start_since_boot())
 
 
+class NmcliSwitchAndPriorityTests(unittest.TestCase):
+    """The Pi's nmcli calls: a saved network is activated by its profile; priorities keep the profile valid."""
+
+    def setUp(self):
+        self.backend = wifi.NmcliWifi()
+        self.profiles = [
+            {"name": "netplan-home", "ssid": "home", "psk": "pw1", "priority": 100},
+            {"name": "iPhone (Volodymyr )", "ssid": "iPhone (Volodymyr )", "psk": "pw2", "priority": 90},
+        ]
+        self.calls = []
+
+    def fake_run(self, args, timeout=60):
+        self.calls.append(args)
+        return 0, ""
+
+    def test_saved_network_is_activated_by_its_profile(self):
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
+            self.assertTrue(self.backend.connect("home", "pw1"))
+        self.assertEqual(self.calls, [["connection", "up", "netplan-home"]])
+
+    def test_new_network_is_joined_with_its_password(self):
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
+            self.assertTrue(self.backend.connect("cafe", "secret"))
+        self.assertEqual(self.calls, [["device", "wifi", "connect", "cafe", "password", "secret"]])
+
+    def test_priority_change_sets_key_management_and_priorities(self):
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
+            self.backend.move("iPhone (Volodymyr )", -1)
+        self.assertEqual(self.calls, [
+            ["connection", "modify", "iPhone (Volodymyr )", "802-11-wireless-security.key-mgmt", "wpa-psk",
+             "connection.autoconnect-priority", "100"],
+            ["connection", "modify", "netplan-home", "802-11-wireless-security.key-mgmt", "wpa-psk",
+             "connection.autoconnect-priority", "90"],
+        ])
+
+    def test_refused_priority_change_is_reported(self):
+        def refuse(args, timeout=60):
+            return 8, "802-11-wireless-security.key-mgmt: property is missing"
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=refuse):
+            with self.assertRaises(ApiError):
+                self.backend.move("iPhone (Volodymyr )", -1)
+
+
 if __name__ == "__main__":
     unittest.main()

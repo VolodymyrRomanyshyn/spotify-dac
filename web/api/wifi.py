@@ -226,6 +226,11 @@ class NmcliWifi:
         return parse_scan(out) if rc == 0 else []
 
     def connect(self, name, password):
+        connection = self._connection_for(name)
+        if connection:
+            # a saved network: activate its own profile. "device wifi connect" would try to change the profile.
+            rc, _ = self._run(["connection", "up", connection], timeout=CONNECT_TIMEOUT)
+            return rc == 0
         args = ["device", "wifi", "connect", name]
         if password:
             args += ["password", password]
@@ -310,10 +315,19 @@ class NmcliWifi:
         if not 0 <= target < len(order):
             return
         order[index], order[target] = order[target], order[index]
+        found = {c["ssid"]: c for c in self._connections()}
         for position, ssid in enumerate(order):
-            connection = self._connection_for(ssid)
-            if connection:
-                self._run(["connection", "modify", connection, "connection.autoconnect-priority", str(100 - 10 * position)])
+            connection = found.get(ssid)
+            if not connection:
+                continue
+            args = ["connection", "modify", connection["name"]]
+            if connection["psk"]:
+                # a secured profile saved without its key management makes NetworkManager refuse every change
+                args += ["802-11-wireless-security.key-mgmt", "wpa-psk"]
+            args += ["connection.autoconnect-priority", str(100 - 10 * position)]
+            rc, out = self._run(args)
+            if rc != 0:
+                raise ApiError(502, "Could not change the priority of " + ssid + ": " + (out or "NetworkManager refused"))
 
 
 # ---------- hotspot settings store ----------

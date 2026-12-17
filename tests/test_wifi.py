@@ -625,6 +625,15 @@ class NmcliSwitchAndPriorityTests(unittest.TestCase):
         # iPhone moves up first (written as 100), then home is refused; iPhone is put back to its old 90
         self.assertIn(["connection", "modify", "iPhone (Volodymyr )", "connection.autoconnect-priority", "90"], calls)
 
+    def test_profile_with_its_own_key_management_is_not_changed(self):
+        profiles = [dict(p, key_mgmt="sae") for p in self.profiles]
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
+            self.backend.move("iPhone (Volodymyr )", -1)
+        for call in self.calls:
+            self.assertNotIn("802-11-wireless-security.key-mgmt", call)
+
+
 class SavedOrderTests(unittest.TestCase):
     def test_state_lists_saved_networks_in_priority_order(self):
         service = wifi.WifiService.__new__(wifi.WifiService)

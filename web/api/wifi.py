@@ -267,11 +267,13 @@ class NmcliWifi:
             return []
         result = []
         for item in parse_wifi_names(out):
-            rc, detail = self._run(["-s", "-g", "802-11-wireless.ssid,802-11-wireless-security.psk", "connection", "show", item["name"]])
+            rc, detail = self._run(["-s", "-g", "802-11-wireless.ssid,802-11-wireless-security.psk,802-11-wireless-security.key-mgmt",
+                                    "connection", "show", item["name"]])
             lines = detail.splitlines() if rc == 0 else []
             ssid = lines[0].strip() if lines and lines[0].strip() else item["name"]
             psk = lines[1].strip() if len(lines) > 1 and lines[1].strip() else None
-            result.append({"name": item["name"], "ssid": ssid, "psk": psk, "priority": item["priority"]})
+            key_mgmt = lines[2].strip() if len(lines) > 2 and lines[2].strip() else None
+            result.append({"name": item["name"], "ssid": ssid, "psk": psk, "key_mgmt": key_mgmt, "priority": item["priority"]})
         return result
 
     def _connection_for(self, ssid):
@@ -322,8 +324,9 @@ class NmcliWifi:
             if not connection:
                 continue
             args = ["connection", "modify", connection["name"]]
-            if connection["psk"]:
-                # a secured profile saved without its key management makes NetworkManager refuse every change
+            if connection["psk"] and not connection.get("key_mgmt"):
+                # a secured profile saved without its key management makes NetworkManager refuse every change;
+                # only a profile that has none gets one, so a WPA3 or other setting is left alone
                 args += ["802-11-wireless-security.key-mgmt", "wpa-psk"]
             args += ["connection.autoconnect-priority", str(100 - 10 * position)]
             plan.append((connection, ssid, args))

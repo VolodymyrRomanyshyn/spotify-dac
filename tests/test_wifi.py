@@ -396,9 +396,11 @@ class PriorityAndSwitchTests(unittest.TestCase):
         svc.move("Home-WiFi", "down")
         self.assertEqual(list(svc.backend.saved), ["Office", "Home-WiFi"])
 
-    def test_move_at_the_edge_changes_nothing(self):
+    def test_move_at_the_edge_is_refused_and_changes_nothing(self):
         svc = self.service()
-        svc.move("Home-WiFi", "up")
+        with self.assertRaises(ApiError) as failed:
+            svc.move("Home-WiFi", "up")
+        self.assertEqual(failed.exception.status, 409)
         self.assertEqual(list(svc.backend.saved), ["Home-WiFi", "Office"])
 
     def test_move_rejects_bad_direction_and_unknown_network(self):

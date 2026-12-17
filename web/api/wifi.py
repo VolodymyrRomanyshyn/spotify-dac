@@ -476,8 +476,14 @@ class WifiService:
         """Priority: "up" makes a saved network more preferred, "down" less preferred."""
         if direction not in ("up", "down"):
             raise ApiError(400, "direction must be up or down")
-        if name not in self.backend.saved:
+        order = list(self.backend.saved)
+        if name not in order:
             raise ApiError(404, "That network is not saved")
+        index = order.index(name)
+        if direction == "up" and index == 0:
+            raise ApiError(409, name + " is already the first choice")
+        if direction == "down" and index == len(order) - 1:
+            raise ApiError(409, name + " is already the last choice")
         self.backend.move(name, -1 if direction == "up" else 1)
         return {"saved": list(self.backend.saved)}
 

@@ -86,9 +86,10 @@ def _radio_active():
 
 def _stop_current():
     global _wanted, _playing_proc
+    # asked first: without _playing_proc, the number of an mpv that ended could by now belong to another process
+    state = _current()
     _wanted = None  # stopped on purpose (by the user, Spotify or AirPlay): no reconnecting
     _playing_proc = None
-    state = _current()
     if state:
         try:
             os.killpg(state["pid"], signal.SIGTERM)

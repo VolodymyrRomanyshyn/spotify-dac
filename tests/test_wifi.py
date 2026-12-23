@@ -597,6 +597,15 @@ class RadioPlayingProcessTests(unittest.TestCase):
         finally:
             self.r._wanted = None
 
+    def test_stop_while_waiting_does_not_signal_the_old_process_number(self):
+        self.r._wanted = {"station": "rmf", "addresses": ["http://a"], "tries": 0, "next": 0.0}
+        # another process has the number of the mpv that ended
+        with unittest.mock.patch.object(self.r.os, "kill"), unittest.mock.patch.object(self.r.os, "killpg") as killpg:
+            self.r._stop_current()
+        killpg.assert_not_called()
+        self.assertIsNone(self.r._wanted)
+        self.assertFalse(self.state.exists())
+
     def test_running_mpv_is_playing(self):
         import subprocess
         sleeper = subprocess.Popen(["sleep", "5"], start_new_session=True)

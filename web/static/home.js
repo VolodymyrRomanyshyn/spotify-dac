@@ -125,8 +125,8 @@
     controlsKey = key;
     controls.replaceChildren(...nodes);
   }
-  function drawStations(playingId) {
-    const key = JSON.stringify([stations, playingId]);
+  function drawStations(playingId, reconnecting) {
+    const key = JSON.stringify([stations, playingId, reconnecting]);
     if (key === stationsKey) return;
     stationsKey = key;
     stationsBox.replaceChildren(...stations.map(function (s) {
@@ -134,7 +134,7 @@
       const row = el("button", "station" + (playing ? " playing" : ""));
       row.type = "button";
       row.setAttribute("aria-pressed", String(playing));
-      const badge = el("span", "badge", "Playing");
+      const badge = el("span", "badge", playing && reconnecting ? "Reconnecting" : "Playing");
       badge.classList.toggle("off", !playing);  // always present, so the row does not move
       const info = el("div", "info");
       info.append(el("span", "name", s.name), el("span", "muted small genre", s.genre || ""));
@@ -345,7 +345,7 @@
         subtitle.textContent = "";
         setControls("none", []);
       }
-      drawStations(radio.playing);
+      drawStations(radio.playing, !!radio.reconnecting);
       if (!volumeDirty) drawVolume(volumeNow.percent);
       clearError();
     } catch (err) {

@@ -457,6 +457,7 @@ install_web() {
   log "Installing the web interface on port $WEB_PORT"
   install -d -m 755 "$WEB_DIR" "$CONF_DIR/web"
   cp -r "$REPO_DIR/web/." "$WEB_DIR/"
+  rm -f /var/lib/spotify-dac/code.update   # the web page's "run the installer" reminder is settled by this run
   # station catalogs (RMF ON, Eska) and the starter list sit next to the web folder
   rm -rf "$(dirname "$WEB_DIR")/radio"
   if [ "$RADIO_ENABLED" = yes ]; then cp -r "$REPO_DIR/radio" "$(dirname "$WEB_DIR")/"; fi

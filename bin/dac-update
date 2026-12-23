@@ -46,6 +46,18 @@ mkdir -p "$STATE_DIR"
 log() { printf '%s [dac-update:%s] %s\n' "$(date -u +%FT%TZ)" "$TRIGGER" "$*" | tee -a "$LOG_FILE" >&2; }
 now() { date +%s; }
 
+# What the last install run did, for the web page: running (with its stage), installed, unchanged or failed.
+RESULT_FILE="$STATE_DIR/soloist.update"
+FROM=""
+TO=""
+record() {
+  [ "$CHECK" -ne 1 ] || return 0
+  printf 'state=%s\nstage=%s\nreason=%s\nfrom=%s\nto=%s\npid=%s\nat=%s\n' \
+    "$1" "${2:-}" "${3:-}" "$FROM" "$TO" "$$" "$(now)" > "$RESULT_FILE.new" && mv -f "$RESULT_FILE.new" "$RESULT_FILE"
+}
+# fail "message for the log" "message for the web page"
+fail() { log "$1"; record failed "" "$2"; return 1; }
+
 # --- Soloist ------------------------------------------------------------------
 
 soloist_archive_url() {
@@ -68,12 +80,26 @@ build_epoch() {
 
 age_days() { echo $(( ( $(now) - $(build_epoch "$1") ) / 86400 )); }
 
+version_of() { "$1" --version 2>/dev/null | head -n1; }
+
+# Unpacks the downloaded archive in $1 and prints the path of the program in it.
+unpack_soloist() {
+  mkdir -p "$1/x"
+  tar -xzf "$1/soloist.tar.gz" -C "$1/x" || return 1
+  find "$1/x" -type f -name soloist | head -n1
+}
+
+# Fails only when the service was restarted and is not running a few seconds later.
 restart_if_running() {
   # boot: runs before soloist.service; poweroff: about to cut; expired-hook: systemd restarts it.
   if [ "$TRIGGER" = manual ] && [ "$MODE" = normal ] && systemctl is-active --quiet soloist.service; then
     log "Restarting soloist.service"
+    record running restart
     systemctl restart soloist.service
+    sleep 5   # a build that cannot run stops again right after its start
+    systemctl is-active --quiet soloist.service || return 1
   fi
+  return 0
 }
 
 update_soloist() {
@@ -103,15 +129,17 @@ update_soloist() {
       fi ;;
   esac
 
-  url="$(soloist_archive_url)" || { log "Unsupported architecture $(uname -m)"; return 1; }
+  [ -x "$BIN" ] && FROM="$(version_of "$BIN")"
+  url="$(soloist_archive_url)" || { fail "Unsupported architecture $(uname -m)" "There is no Soloist build for this device."; return 1; }
   now > "$STATE_DIR/soloist.last-check"
+  record running download
   tmp="$(mktemp -d)"
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
 
   if ! curl --fail --location --silent --show-error --connect-timeout 15 \
         --retry 3 --retry-delay 5 -o "$tmp/soloist.tar.gz" "$url"; then
-    log "Download failed ($url); keeping current build"
+    fail "Download failed ($url); keeping current build" "The download failed. Check the internet connection."
     return 1
   fi
 
@@ -122,36 +150,50 @@ update_soloist() {
       echo "up-to-date" > "$STATE_DIR/soloist.check"
       log "Soloist is up to date"
     else
-      echo "newer" > "$STATE_DIR/soloist.check"
-      log "A newer Soloist build is available"
+      # the second line is the version on offer; it stays empty when the build cannot tell it
+      f="$(unpack_soloist "$tmp")"
+      [ -n "$f" ] && chmod 755 "$f" && TO="$(version_of "$f")"
+      printf 'newer\n%s\n' "$TO" > "$STATE_DIR/soloist.check"
+      log "A newer Soloist build is available${TO:+: $TO}"
     fi
     return 0
   fi
   if [ -x "$BIN" ] && [ "$sha" = "$(cat "$STATE_DIR/soloist.sha256" 2>/dev/null)" ]; then
     age="$(age_days "$BIN")"
     log "No newer build published yet (installed build ${age}d old)"
+    echo "up-to-date" > "$STATE_DIR/soloist.check"
+    TO="$FROM"
+    record unchanged
     [ "$age" -ge $(( EXPIRY_DAYS - 10 )) ] && log "WARNING: build expires in ~$(( EXPIRY_DAYS - age ))d"
     return 0
   fi
 
-  mkdir -p "$tmp/x"
-  tar -xzf "$tmp/soloist.tar.gz" -C "$tmp/x" || { log "Archive extract failed"; return 1; }
-  f="$(find "$tmp/x" -type f -name soloist | head -n1)"
-  [ -n "$f" ] || { log "No 'soloist' executable in archive"; return 1; }
+  record running install
+  f="$(unpack_soloist "$tmp")" || { fail "Archive extract failed" "The downloaded file is damaged."; return 1; }
+  [ -n "$f" ] || { fail "No 'soloist' executable in archive" "The downloaded file has no Soloist in it."; return 1; }
   chmod 755 "$f"
   if ! "$f" --version >/dev/null 2>&1; then
-    log "New binary failed '--version' (missing libs? run: ldd $BIN); keeping current build"
+    fail "New binary failed '--version' (missing libs? run: ldd $BIN); keeping current build" "The new version does not run on this device."
     return 1
   fi
 
   [ -x "$BIN" ] && cp -p "$BIN" "$BIN.prev"
-  install -m 755 "$f" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+  TO="$(version_of "$f")"
+  if ! { install -m 755 "$f" "$BIN.new" && mv -f "$BIN.new" "$BIN"; }; then
+    fail "Could not write $BIN; keeping current build" "The new version could not be saved. Check the free disk space."
+    return 1
+  fi
   echo "$sha" > "$STATE_DIR/soloist.sha256"
   now > "$STATE_DIR/soloist.installed"
+  echo "up-to-date" > "$STATE_DIR/soloist.check"   # otherwise the web page keeps offering this build
   log "Installed: $("$BIN" --version 2>&1 | head -n1)"
   # the restart starts soloist, whose start step takes the same lock: release it first
   exec 9>&-
-  restart_if_running
+  if ! restart_if_running; then
+    fail "Soloist is not running after the update" "The new version was installed, but Soloist did not start."
+    return 1
+  fi
+  record installed
 }
 
 # --- OS packages --------------------------------------------------------------

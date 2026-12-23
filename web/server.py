@@ -56,6 +56,7 @@ ROUTES = {
     ("GET", "/api/hardware"): hardware.get_hardware,
     ("POST", "/api/hardware"): hardware.post_hardware,
     ("GET", "/api/code/update"): update.get_update,
+    ("GET", "/api/code/status"): update.get_status,
     ("POST", "/api/code/update"): update.post_update,
     ("GET", "/api/config"): config.get_config,
     ("POST", "/api/config"): config.post_config,
@@ -144,6 +145,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self._common_headers()
         self.send_header("Content-Type", mimetypes.guess_type(str(target))[0] or "application/octet-stream")
+        self.send_header("Cache-Control", "no-cache")  # after an update the browser must not mix old and new files
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

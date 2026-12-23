@@ -135,7 +135,7 @@
     </section>
 
     <!-- ===== Updates ===== -->
-    <section class="card">
+    <section id="updates" class="card">
       <h2>Updates</h2>
       <form id="updates-form" class="form">
         <label class="field" data-feature="spotify">
@@ -155,22 +155,28 @@
       </div>
 
       <h3>Code from GitHub</h3>
-      <p id="code-status" class="muted">Checking GitHub...</p>
-      <ul id="code-commits" class="commits"></ul>
+      <p id="code-status" class="update-state" role="status">Reading the installed version...</p>
+      <progress id="code-progress" class="update-progress" aria-label="Update from GitHub" hidden></progress>
+      <p id="code-detail" class="muted"></p>
+      <details id="code-changes" class="changes" hidden>
+        <summary id="code-changes-title">Show changes</summary>
+        <ul id="code-commits" class="commits"></ul>
+      </details>
+      <p id="code-installer" class="muted" hidden>Some audio or system changes are not installed yet. To finish, run this on the Pi: <code id="code-command"></code></p>
       <div class="actions">
-        <button id="check" class="ctl" type="button">Check for updates</button>
-        <button id="update" class="ctl main" type="button" disabled>Update from GitHub</button>
+        <button id="code-check" class="ctl" type="button">Check for updates</button>
+        <button id="code-update" class="ctl main" type="button" hidden>Update from GitHub</button>
       </div>
-      <p class="muted">Updates the web interface and radio files and restarts the web service. Audio and boot changes still need <code>sudo bash install.sh</code>.</p>
 
       <div id="soloist-block" hidden>
         <h3>Soloist (Spotify)</h3>
-        <p id="soloist-status" class="muted">Checking Soloist...</p>
+        <p id="soloist-status" class="update-state" role="status">Reading the Soloist version...</p>
+        <progress id="soloist-progress" class="update-progress" aria-label="Soloist update" hidden></progress>
+        <p id="soloist-detail" class="muted"></p>
         <div class="actions">
           <button id="soloist-check" class="ctl" type="button">Check for updates</button>
-          <button id="soloist-update" class="ctl main" type="button" disabled>Update Soloist</button>
+          <button id="soloist-update" class="ctl main" type="button" hidden>Update Soloist</button>
         </div>
-        <p class="muted">Music stops for about a minute while Soloist restarts.</p>
       </div>
     </section>
   </main>

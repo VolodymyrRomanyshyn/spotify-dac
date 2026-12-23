@@ -63,7 +63,8 @@ The backend is a small set of JSON endpoints, one per job.
 | GET, POST | `/api/airplay` | AirPlay state; start (stops radio, pauses Spotify) or stop the receiver |
 | GET, POST | `/api/hardware` | Case, power-switch and fan pins (saved, then the services restarted) |
 | GET | `/api/features`, `/api/device` | Which sources are on and installed; device name and accent colour |
-| GET, POST | `/api/code/update` | Check GitHub for a newer version of the web interface, and update |
+| GET, POST | `/api/code/update` | Check GitHub for a newer version of the web interface, and start an update |
+| GET | `/api/code/status` | The step and the result of an update, without asking GitHub |
 | GET | `/api/radio/stations` | Station list |
 | PUT | `/api/radio/stations` | Add, edit, delete and reorder stations (whole list, validated) |
 | PUT | `/api/source` | Switch the active source (`spotify` or `radio`) |

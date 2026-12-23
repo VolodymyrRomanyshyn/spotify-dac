@@ -82,11 +82,12 @@
     const tmp = list[index]; list[index] = list[target]; list[target] = tmp;
     return save(list);
   }
-  function remove(index) {
-    if (!window.confirm("Delete station \"" + stations[index].name + "\"?")) return Promise.resolve();
-    const list = stations.slice();
-    list.splice(index, 1);
-    return save(list);
+  async function remove(index) {
+    const station = stations[index];
+    if (!await confirmAction("Delete this station?", "\"" + station.name + "\" is removed from your station list.", "Delete", true)) return;
+    // the list can have been refreshed while the question was open
+    const list = stations.filter(function (s) { return s.id !== station.id; });
+    if (list.length < stations.length) await save(list);
   }
   let stationsKey = null;
   function drawStations() {

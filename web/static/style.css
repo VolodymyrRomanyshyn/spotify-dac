@@ -51,7 +51,10 @@ body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 17px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none;
+  /* an app, not a page: holding a finger on it selects nothing and opens no menu */
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
+input, textarea { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 body:has(dialog[open]) { overflow: hidden; }
 h1, h2, p { margin: 0; }
 button, input, textarea { font: inherit; color: inherit; }
@@ -71,7 +74,7 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 .tabs {
   position: fixed; inset: auto 0 0 0; z-index: 5; display: flex; height: calc(var(--tabs) + var(--bottom)); padding-bottom: var(--bottom);
   background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6);
-  border-top: 1px solid var(--line); -webkit-user-select: none; user-select: none; touch-action: none;
+  border-top: 1px solid var(--line); touch-action: none;
 }
 .brand { display: none; }
 .tab {
@@ -244,7 +247,7 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 .station.on { background: var(--surface); }
 .station-main { flex: 1; min-width: 0; min-height: 68px; display: flex; align-items: center; gap: 12px; }
 .station > .icon-btn { color: var(--muted); }
-.handle { touch-action: none; cursor: grab; }
+.station > .handle { width: 72px; height: 68px; justify-content: flex-end; padding-right: 10px; border-radius: 14px; touch-action: none; cursor: grab; }
 .station.dragging { z-index: 2; background: var(--surface); box-shadow: var(--shadow); }
 .search { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 0 12px; border-radius: 12px; background: var(--raised); color: var(--muted); }
 .search input { flex: 1; min-width: 0; height: 46px; border: 0; background: none; color: var(--text); outline: 0; }

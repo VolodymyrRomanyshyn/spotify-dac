@@ -40,8 +40,16 @@ window.addEventListener("keydown", function (event) {
 window.addEventListener("pointerdown", function () { document.documentElement.removeAttribute("data-keys"); }, true);
 
 // ---- API: resolves with the "data" part, rejects with a readable message (and err.status) ----
+// timeout: give up after this many milliseconds. Without it a request to a Pi that lost its power can wait for minutes.
 async function api(path, options) {
-  const opts = Object.assign({ cache: "no-store", credentials: "same-origin" }, options || {});
+  const { timeout, ...rest } = options || {};
+  const opts = Object.assign({ cache: "no-store", credentials: "same-origin" }, rest);
+  if (!timeout) return request(path, opts);
+  const stopper = new AbortController();
+  const timer = setTimeout(function () { stopper.abort(); }, timeout);
+  try { return await request(path, Object.assign(opts, { signal: stopper.signal })); } finally { clearTimeout(timer); }
+}
+async function request(path, opts) {
   if (opts.body !== undefined) {
     opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
     opts.body = JSON.stringify(opts.body);

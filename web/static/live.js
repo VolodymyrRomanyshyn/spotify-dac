@@ -2,7 +2,7 @@
 // One request (/api/now) is asked every 2 seconds on the Playing screen, every 5 seconds on the others,
 // and not at all while the page is hidden.
 const live = (function () {
-  const FAST_MS = 2000, SLOW_MS = 5000, STATUS_MS = 30000;
+  const FAST_MS = 2000, SLOW_MS = 5000, STATUS_MS = 30000, ANSWER_MS = 20000;
   const SOURCES = ["spotify", "radio", "airplay"];
   const state = {
     ready: false,       // the first answer has arrived
@@ -19,6 +19,7 @@ const live = (function () {
   const listeners = [];
   let spotifyAt = 0;            // when the track position was read; it moves on by itself between answers
   let timer = null, fast = true, stopped = false;
+  let turn = 0;                 // counts the requests: only the newest one may change the page
   let busy = 0, changes = 0;    // an answer that was asked before a change must not undo what the page shows
   let volumeTimer = null, volumeHeld = false;
   let lastStation = store.get("lastStation");
@@ -33,9 +34,10 @@ const live = (function () {
   }
   async function refresh() {
     clearTimeout(timer);
-    const asked = changes;
+    const asked = changes, mine = ++turn;
     try {
-      const now = await api("/api/now");
+      const now = await api("/api/now", { timeout: ANSWER_MS });
+      if (mine !== turn) return;
       state.online = true;
       if (busy || asked !== changes) { schedule(500); changed(); return; }
       state.features = now.features;
@@ -54,6 +56,7 @@ const live = (function () {
       state.ready = true;
     } catch (err) {
       if (err.status === 401) return;  // the sign-in screen is shown; the app starts again after it
+      if (mine !== turn) return;
       state.online = false;
     }
     changed();

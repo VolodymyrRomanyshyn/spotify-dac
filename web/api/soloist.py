@@ -12,7 +12,6 @@ from .common import ApiError, installed, read_config, run
 UPDATER = "/usr/local/sbin/dac-update"
 STATE_DIR = Path("/var/lib/spotify-dac")
 CHECK_FILE = STATE_DIR / "soloist.check"
-LAST_CHECK = STATE_DIR / "soloist.last-check"
 RESULT_FILE = STATE_DIR / "soloist.update"
 PROC = Path("/proc")
 UPDATE_UNIT = "spotify-dac-soloist-update"
@@ -55,6 +54,15 @@ def read_text(path):
         return ""
 
 
+def checked_at():
+    """When a check or an update last compared the builds. The updater writes CHECK_FILE only then, while its
+    own soloist.last-check is the time of the last try, also of one that failed."""
+    try:
+        return int(CHECK_FILE.stat().st_mtime)
+    except OSError:
+        return None
+
+
 def update_state():
     """(updating, stage, last result). A run that ended without a result, such as a power cut, is a failure."""
     # the unit is asked first: a run that ends in between has then already written its result
@@ -88,12 +96,11 @@ def available():
 def get_soloist(req):
     check_text = read_text(CHECK_FILE)
     check = parse_check(check_text)
-    checked_at = read_text(LAST_CHECK).strip()
     updating, stage, last_update = update_state()
     version = installed_version()
     return 200, {"available": available(), "installed": version, "version": short_version(version),
                  "check": check, "latest": short_version(check_text.partition("\n")[2]) if check == "newer" else None,
-                 "checked_at": int(checked_at) if checked_at.isdigit() else None,
+                 "checked_at": checked_at(),
                  "updating": updating, "stage": stage, "last_update": last_update}
 
 

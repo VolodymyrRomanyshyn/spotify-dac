@@ -55,7 +55,6 @@ class Sandbox(unittest.TestCase):
         self.script = self.dir / "dac-update"
         self.script.write_text(text, encoding="utf-8")
         for name, value in (("STATE_DIR", self.state), ("CHECK_FILE", self.state / "soloist.check"),
-                            ("LAST_CHECK", self.state / "soloist.last-check"),
                             ("RESULT_FILE", self.state / "soloist.update")):
             patch = unittest.mock.patch.object(soloist, name, value)
             patch.start()
@@ -127,6 +126,18 @@ class UpdaterTests(Sandbox):
         info = self.page()
         self.assertEqual((info["check"], info["version"], info["last_update"]["state"]), ("newer", "2.0.0.40", "failed"))
         self.assertIn("download failed", info["last_update"]["reason"])
+
+    def test_failed_check_is_not_remembered_as_a_check(self):
+        self.install("2.0.0.40")
+        self.assertEqual(self.update("--check").returncode, 1)
+        self.assertIsNone(self.page()["checked_at"])
+        self.publish("2.0.0.41")
+        self.update("--check")
+        os.utime(soloist.CHECK_FILE, (1000, 1000))
+        (self.dir / "remote.tar.gz").unlink()
+        self.assertEqual(self.update("--check").returncode, 1)
+        info = self.page()
+        self.assertEqual((info["check"], info["checked_at"]), ("newer", 1000))
 
     def test_damaged_download_is_a_failure(self):
         self.install("2.0.0.40")

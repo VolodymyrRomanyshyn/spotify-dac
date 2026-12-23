@@ -422,7 +422,9 @@
     window.location.reload();
   }
 
+  // runs each time the page opens; the button is there only to repeat a check that failed
   async function checkCode() {
+    $("code-check").hidden = true;
     drawCommits({});
     drawUpdate("code", { text: "Checking GitHub...", tone: "", busy: true, update: null, detail: "" });
     try {
@@ -438,6 +440,7 @@
       $("code-installer").hidden = !info.installer;
     } catch (err) {
       drawUpdate("code", { text: err.message || String(err), tone: "bad", busy: false, update: null, detail: "" });
+      $("code-check").hidden = false;
     }
   }
 

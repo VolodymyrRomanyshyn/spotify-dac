@@ -33,6 +33,7 @@ const stationsScreen = (function () {
   // ---- my stations ----
   let order = null;     // the list while it is being reordered, saved once with Done
   let mineKey = null;
+  function showReorder() { reorderButton.hidden = mine.hidden || live.state.stations.length < 2; }
   function drawMine(state) {
     if (order) return;
     const radio = state.radio || {};
@@ -40,7 +41,7 @@ const stationsScreen = (function () {
     const key = JSON.stringify([state.stations, chosen, state.connecting, radio.reconnecting]);
     if (key === mineKey) return;
     mineKey = key;
-    reorderButton.hidden = state.stations.length < 2;
+    showReorder();
     if (!state.stations.length) {
       const empty = el("div", "empty");
       empty.append(el("p", "", "No stations yet."), textButton("Find stations", function () { app.go("stations/find"); }, "btn main"));
@@ -251,7 +252,7 @@ const stationsScreen = (function () {
       mine.hidden = finding;
       find.hidden = !finding;
       drawMine(live.state);
-      reorderButton.hidden = finding || live.state.stations.length < 2;
+      showReorder();
       if (finding) runSearch(); else live.loadStations();
     },
     hide() { if (order) stopReorder(); },

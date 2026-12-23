@@ -207,6 +207,13 @@ const live = (function () {
       return api("/api/spotify/control", { body: action === "seek" ? { action, position_ms: positionMs } : { action } });
     });
   }
+  // a song of the queue; the box skips the songs before it, which takes a moment
+  function playFromQueue(song) {
+    const { uid, ...shown } = song;
+    state.spotify = Object.assign({}, state.spotify, shown, { position_ms: 0, status: "playing" });
+    spotifyAt = Date.now();
+    return act(function () { return api("/api/spotify/jump", { body: { uid } }); });
+  }
   async function playStation(id) {
     state.connecting = id;
     state.lastActive = "radio";
@@ -259,7 +266,7 @@ const live = (function () {
 
   return {
     state, refresh, refreshStatus, loadStations, saveStations, playingSource, enabledSources, setSource, showWhatPlays, describe, position,
-    spotifyControl, playStation, stopRadio, mainAction, setVolume,
+    spotifyControl, playFromQueue, playStation, stopRadio, mainAction, setVolume,
     onChange(listener) { listeners.push(listener); },
     setFast(on) { const was = fast; fast = on; if (on && !was) refresh(); },
     stop() { stopped = true; clearTimeout(timer); },

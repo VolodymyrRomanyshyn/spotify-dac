@@ -4,6 +4,8 @@ import json
 import os
 import re
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from .common import SOLOIST_CTL, ApiError, run
@@ -12,8 +14,8 @@ CONTROLS = {"play", "pause", "next", "prev", "seek"}
 _URI = re.compile(r"^spotify:(track|album|playlist|episode):[A-Za-z0-9]{1,64}$")
 
 
-def _soloist_now():
-    rc, out, err = run(SOLOIST_CTL + ["now", "--json"])
+def _ask(*args):
+    rc, out, err = run(SOLOIST_CTL + list(args) + ["--json"])
     if rc != 0:
         raise ApiError(502, "Soloist is not reachable: " + (err.strip() or "no response"))
     try:
@@ -22,35 +24,107 @@ def _soloist_now():
         raise ApiError(502, "Soloist sent an unexpected answer")
 
 
-def get_now(req):
-    data = _soloist_now()
-    item = data.get("item") or {}
+def _name(entity):
+    return ((entity.get("decorations") or {}).get("identity") or {}).get("name")
+
+
+def _song(item):
+    """What the page shows of a song, from Soloist's description of it."""
+    item = item or {}
     decorations = item.get("decorations") or {}
-    name = (decorations.get("identity") or {}).get("name")
-    artists = [c.get("name") for c in (decorations.get("creators") or []) if c.get("name")]
+    creators = [_name(c.get("entity") or {}) for c in decorations.get("creators") or []]
     covers = (decorations.get("visual_identity") or {}).get("cover") or []
     by_size = {c.get("size"): c.get("url") for c in covers}
-    cover = by_size.get("xlarge") or by_size.get("large") or by_size.get("default") or by_size.get("small")
-    duration = (decorations.get("playback") or {}).get("duration_ms")
-    position = (data.get("position") or {}).get("position_ms")
-    volume = data.get("volume")
-    return 200, {
-        "status": data.get("status"),
-        "name": name,
-        "artists": artists,
+    return {
+        "name": _name(item),
+        "artists": [name for name in creators if name],
         "uri": item.get("uri"),
-        "cover": cover,
-        "position_ms": position,
-        "duration_ms": duration,
-        "volume": int(round(volume)) if isinstance(volume, (int, float)) else None,
+        "cover": by_size.get("xlarge") or by_size.get("large") or by_size.get("default") or by_size.get("small"),
+        "duration_ms": (decorations.get("playback") or {}).get("duration_ms"),
     }
 
 
+def get_now(req):
+    data = _ask("now")
+    volume = data.get("volume")
+    return 200, dict(
+        _song(data.get("item")),
+        status=data.get("status"),
+        position_ms=(data.get("position") or {}).get("position_ms"),
+        volume=int(round(volume)) if isinstance(volume, (int, float)) else None,
+    )
+
+
+QUEUE_LENGTH = 10  # songs in Up next
+
+
+def _upcoming():
+    return _ask("queue", str(QUEUE_LENGTH)).get("upcoming") or []
+
+
 def get_queue(req):
-    rc, out, err = run(SOLOIST_CTL + ["queue", "10"])
+    return 200, {"songs": [dict(_song(entry.get("item")), uid=entry.get("uid")) for entry in _upcoming()]}
+
+
+# Soloist cannot jump to a song of the queue, and playing the song itself would leave the playlist. So the songs
+# before it are skipped one by one. The queue is read again after every skip: a skip that is still on its way
+# is not sent twice, and a queue that changes meanwhile (the phone) does not lead to another song.
+JUMP_SECONDS = 15       # for the whole way
+SKIP_SECONDS = 4        # until the queue has moved after one skip
+SKIP_POLL = 0.1
+_jump_lock = threading.Lock()
+
+
+def _place(entries, uid):
+    return next((i for i, entry in enumerate(entries) if entry.get("uid") == uid), None)
+
+
+def _skip(entries):
+    """Skip to the next song. Returns the queue after it."""
+    before = [entry.get("uid") for entry in entries]
+    rc, out, err = run(SOLOIST_CTL + ["next"])
     if rc != 0:
-        raise ApiError(502, "Soloist is not reachable: " + (err.strip() or "no response"))
-    return 200, {"lines": [line for line in out.splitlines() if line.strip()]}
+        raise ApiError(502, "Soloist did not accept 'next': " + (err.strip() or out.strip()))
+    end = time.monotonic() + SKIP_SECONDS
+    while time.monotonic() < end:
+        after = _upcoming()
+        if [entry.get("uid") for entry in after] != before:
+            return after
+        time.sleep(SKIP_POLL)
+    raise ApiError(502, "Spotify did not go to the next song")
+
+
+def post_jump(req):
+    """Play a song of the queue, given by its uid. The songs before it are skipped."""
+    uid = req.json().get("uid")
+    if not isinstance(uid, str) or not uid:
+        raise ApiError(400, "uid must be the uid of a song in the queue")
+    if not _jump_lock.acquire(blocking=False):
+        raise ApiError(409, "Another song is being started")
+    try:
+        started = time.monotonic()
+        entries = _upcoming()
+        place = _place(entries, uid)
+        if place is None:
+            raise ApiError(409, "This song is no longer in the queue")
+        uri, skips = (entries[place].get("item") or {}).get("uri"), 0
+        while True:
+            if time.monotonic() - started > JUMP_SECONDS:
+                raise ApiError(504, "Spotify takes too long to reach this song")
+            entries = _skip(entries)
+            skips += 1
+            before, place = place, _place(entries, uid)
+            if place is None or place >= before:  # it plays; a playlist on repeat shows it again further down
+                break
+        now = _ask("now")
+        if (now.get("item") or {}).get("uri") != uri:
+            raise ApiError(409, "The queue has changed. Choose the song again.")
+        if now.get("status") == "paused":
+            run(SOLOIST_CTL + ["play"])
+        print(f"queue: {skips} skips in {time.monotonic() - started:.1f} s", flush=True)
+    finally:
+        _jump_lock.release()
+    return 200, {"uid": uid}
 
 
 def post_control(req):

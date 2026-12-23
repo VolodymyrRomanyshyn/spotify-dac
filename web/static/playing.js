@@ -309,26 +309,28 @@ const playingScreen = (function () {
       if (on) requestAnimationFrame(function () { row.scrollIntoView({ block: "center" }); });
     });
   }
-  // resolves with the songs as [title, artist], and puts the first one on the shelf
+  // resolves with the songs, and puts the first one on the shelf
   async function loadQueue() {
-    const data = await api("/api/spotify/queue");
-    const songs = data.lines.map(function (line) {
-      const text = line.replace(/^\s*\d+\.\s*/, "");
-      const cut = text.lastIndexOf(" - ");  // "Title - 2004 Remaster - Artist"
-      return cut > 0 ? [text.slice(0, cut), text.slice(cut + 3)] : [text, null];
-    });
-    setText(upNextSong, songs.length ? songs[0].filter(Boolean).join(" · ") : "");
+    const songs = (await api("/api/spotify/queue")).songs;
+    setText(upNextSong, songs.length ? [songs[0].name, songs[0].artists.join(", ")].filter(Boolean).join(" · ") : "");
     upNext.hidden = !songs.length || live.state.source !== "spotify";
     return songs;
   }
   function showQueue() {
     const list = el("div", "queue");
     list.append(el("p", "empty", "Loading..."));
-    openSheet("Up next", list);
+    const dialog = openSheet("Up next", list);
     loadQueue().then(function (songs) {
       const rows = songs.map(function (song) {
-        const row = el("div", "row");
-        row.append(rowText(song[0], song[1]));
+        const row = el("button", "row");
+        row.type = "button";
+        row.append(rowText(song.name || "Unknown song", song.artists.join(", ")));
+        row.addEventListener("click", function () {
+          dialog.close();
+          upNext.hidden = true;  // the next song is known when the box has arrived at this one
+          nextFor = song.uri;
+          live.playFromQueue(song).then(function () { nextFor = null; });
+        });
         return row;
       });
       const box = el("div", "group-rows");

@@ -39,8 +39,11 @@ Desktop: section list on the left, the open section on the right.
 - **Update after (days)** (`SOLOIST_UPDATE_AFTER_DAYS`, 1–89): automatic Soloist updates happen only when
   the installed build is at least this old. Builds expire after 90 days.
 - **Soloist version:** shows the installed version and a **Check for update** button. The check compares
-  the latest archive on Spotify's server with the installed one. If a newer build exists, **Update now**
-  appears (asks to confirm, then installs and restarts Soloist).
+  the latest archive on Spotify's server with the installed one. If a newer build exists, **Update to
+  (version)** appears (asks to confirm, then installs and restarts Soloist). While it runs, the page shows
+  the step (download, install, restart). It ends with "Updated to (version)", or with the reason it failed
+  and **Try again**. The result stays until the next check. An update counts as done only when Soloist runs
+  again. The updater records it in `/var/lib/spotify-dac/soloist.update`.
 
 ### Internet radio
 - Enabled: on or off. When off, the radio is hidden from Home.
@@ -69,6 +72,15 @@ Desktop: section list on the left, the open section on the right.
 ### Updates
 - Update trigger (`poweroff`, `boot`, `none`), Soloist update days, APT upgrade and its days.
 - Changes are applied at the next update run.
+- **Code from GitHub:** **Check for updates** asks GitHub; opening the page does not, it shows the installed
+  version and the last known answer. When the branch on GitHub is ahead, the page offers **Update to
+  (commit)**; **Show changes** opens the list of changes, which is folded by default. The page shows each step: download, check that the new version starts, copy the files, restart.
+  It reloads when the restarted web service answers, and then shows "Updated to (commit)". A failed update
+  shows the reason and **Try again**; a version that cannot start is not installed.
+- The update copies only `web/` and `radio/`. When it also changes `install.sh`, `bin/`, `files/` or `lib/`,
+  the page shows the installer command until the installer has run.
+- The result is kept in `/var/lib/spotify-dac/code.update`, and the time of the last check that GitHub
+  answered in `/var/lib/spotify-dac/code.check`.
 
 ### Web interface
 - Port, and the web password (change; needs the current password).

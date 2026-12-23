@@ -114,6 +114,35 @@ function stationThumb(s) {
   return thumb;
 }
 
+// A yes/no question in a dialog. Resolves true only when the user presses the confirm button.
+// The dialog is new each time: a closed one keeps its last answer, and Esc would then repeat it.
+function confirmAction(title, text, okLabel, danger) {
+  return new Promise(function (resolve) {
+    const dialog = el("dialog", "modal confirm");
+    const heading = el("h2", "", title);
+    heading.id = "confirm-title";
+    const message = el("p", "muted", text);
+    message.id = "confirm-text";
+    dialog.setAttribute("aria-labelledby", heading.id);
+    dialog.setAttribute("aria-describedby", message.id);
+    const actions = el("form", "actions");
+    actions.method = "dialog";
+    const cancel = el("button", "ctl", "Cancel");
+    cancel.value = "cancel";
+    const ok = el("button", danger ? "ctl main danger" : "ctl main", okLabel);
+    ok.value = "ok";
+    (danger ? cancel : ok).autofocus = true;  // Enter must not delete anything by accident
+    actions.append(cancel, ok);
+    dialog.append(heading, message, actions);
+    dialog.addEventListener("close", function () {
+      dialog.remove();
+      resolve(dialog.returnValue === "ok");
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 // Calls the JSON API. Resolves with the "data" part, rejects with a readable message.
 async function api(path, options) {
   const opts = Object.assign({ cache: "no-store", credentials: "same-origin" }, options || {});

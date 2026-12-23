@@ -240,21 +240,6 @@
     $("hotspot-message").textContent = text;
   }
 
-  // a yes/no question in a dialog; resolves true when the user continues
-  function confirmAction(title, text, okLabel) {
-    return new Promise(function (resolve) {
-      const dialog = $("confirm-dialog");
-      $("confirm-title").textContent = title;
-      $("confirm-text").textContent = text;
-      $("confirm-ok").textContent = okLabel;
-      dialog.addEventListener("close", function onClose() {
-        dialog.removeEventListener("close", onClose);
-        resolve(dialog.returnValue === "ok");
-      });
-      dialog.showModal();
-    });
-  }
-
   async function setAllowed(allowed) {
     if (!allowed) {
       const sure = await confirmAction(

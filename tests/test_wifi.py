@@ -397,9 +397,11 @@ class PriorityAndSwitchTests(unittest.TestCase):
         svc.move("Home-WiFi", "down")
         self.assertEqual(list(svc.backend.saved), ["Office", "Home-WiFi"])
 
-    def test_move_at_the_edge_changes_nothing(self):
+    def test_move_at_the_edge_is_refused_and_changes_nothing(self):
         svc = self.service()
-        svc.move("Home-WiFi", "up")
+        with self.assertRaises(ApiError) as failed:
+            svc.move("Home-WiFi", "up")
+        self.assertEqual(failed.exception.status, 409)
         self.assertEqual(list(svc.backend.saved), ["Home-WiFi", "Office"])
 
     def test_move_rejects_bad_direction_and_unknown_network(self):
@@ -465,6 +467,35 @@ class ScanModeTests(unittest.TestCase):
         self.assertEqual(backend.calls, ["cached"])
         service.nearby()
         self.assertEqual(backend.calls, ["cached", "rescan"])
+
+
+class SoloistCheckTests(unittest.TestCase):
+    def test_check_result(self):
+        from api import soloist
+        self.assertEqual(soloist.parse_check("newer\n"), "newer")
+        self.assertEqual(soloist.parse_check("up-to-date"), "up-to-date")
+        self.assertIsNone(soloist.parse_check(""))
+        self.assertIsNone(soloist.parse_check("garbage"))
+
+
+class SoloistSectionTests(unittest.TestCase):
+    """The Settings section shows only when Spotify is on and Soloist is installed."""
+
+    def check(self, spotify, installed_ok):
+        from api import soloist
+        cfg = {"SPOTIFY_ENABLED": spotify}
+        with unittest.mock.patch.object(soloist, "read_config", return_value=cfg), \
+                unittest.mock.patch.object(soloist, "installed", return_value=installed_ok):
+            return soloist.available()
+
+    def test_shown_when_spotify_on_and_installed(self):
+        self.assertTrue(self.check("yes", True))
+
+    def test_hidden_when_spotify_off(self):
+        self.assertFalse(self.check("no", True))
+
+    def test_hidden_when_soloist_not_installed(self):
+        self.assertFalse(self.check("yes", False))
 
 
 class SoloistSyncTests(unittest.TestCase):
@@ -715,6 +746,86 @@ class RadioFailbackTests(unittest.TestCase):
     def test_gives_up_after_the_last_try(self):
         self.wanted["tries"] = self.r.RECONNECT_TRIES
         self.assertEqual(self.r.failback_action(self.wanted, 0.0, False), ("give_up", None))
+
+
+class NmcliSwitchAndPriorityTests(unittest.TestCase):
+    """The Pi's nmcli calls: a saved network is activated by its profile; priorities keep the profile valid."""
+
+    def setUp(self):
+        self.backend = wifi.NmcliWifi()
+        self.profiles = [
+            {"name": "netplan-home", "ssid": "home", "psk": "pw1", "priority": 100},
+            {"name": "iPhone (Volodymyr )", "ssid": "iPhone (Volodymyr )", "psk": "pw2", "priority": 90},
+        ]
+        self.calls = []
+
+    def fake_run(self, args, timeout=60):
+        self.calls.append(args)
+        return 0, ""
+
+    def test_saved_network_is_activated_by_its_profile(self):
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
+            self.assertTrue(self.backend.connect("home", "pw1"))
+        self.assertEqual(self.calls, [["connection", "up", "netplan-home"]])
+
+    def test_new_network_is_joined_with_its_password(self):
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
+            self.assertTrue(self.backend.connect("cafe", "secret"))
+        self.assertEqual(self.calls, [["device", "wifi", "connect", "cafe", "password", "secret"]])
+
+    def test_priority_change_sets_key_management_and_priorities(self):
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
+            self.backend.move("iPhone (Volodymyr )", -1)
+        self.assertEqual(self.calls, [
+            ["connection", "modify", "iPhone (Volodymyr )", "802-11-wireless-security.key-mgmt", "wpa-psk",
+             "connection.autoconnect-priority", "100"],
+            ["connection", "modify", "netplan-home", "802-11-wireless-security.key-mgmt", "wpa-psk",
+             "connection.autoconnect-priority", "90"],
+        ])
+
+    def test_refused_priority_change_is_reported(self):
+        def refuse(args, timeout=60):
+            return 8, "802-11-wireless-security.key-mgmt: property is missing"
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=refuse):
+            with self.assertRaises(ApiError):
+                self.backend.move("iPhone (Volodymyr )", -1)
+
+
+    def test_refused_change_puts_back_the_profiles_already_changed(self):
+        calls = []
+
+        def refuse_home(args, timeout=60):
+            calls.append(args)
+            if args[:3] == ["connection", "modify", "netplan-home"] and "connection.autoconnect-priority" in args:
+                return 8, "refused"
+            return 0, ""
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=refuse_home):
+            with self.assertRaises(ApiError):
+                self.backend.move("iPhone (Volodymyr )", -1)
+        # iPhone moves up first (written as 100), then home is refused; iPhone is put back to its old 90
+        self.assertIn(["connection", "modify", "iPhone (Volodymyr )", "connection.autoconnect-priority", "90"], calls)
+
+    def test_profile_with_its_own_key_management_is_not_changed(self):
+        profiles = [dict(p, key_mgmt="sae") for p in self.profiles]
+        with unittest.mock.patch.object(self.backend, "_connections", return_value=profiles), \
+                unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
+            self.backend.move("iPhone (Volodymyr )", -1)
+        for call in self.calls:
+            self.assertNotIn("802-11-wireless-security.key-mgmt", call)
+
+
+class SavedOrderTests(unittest.TestCase):
+    def test_state_lists_saved_networks_in_priority_order(self):
+        service = wifi.WifiService.__new__(wifi.WifiService)
+        service.backend = unittest.mock.Mock(current=None, ethernet=False, hotspot=False,
+                                             saved={"toya": "pw", "iPhone (Volodymyr )": "pw2"})
+        service.hotspot_status = lambda: {}
+        self.assertEqual(service.state()["saved"], ["toya", "iPhone (Volodymyr )"])
 
 
 if __name__ == "__main__":

@@ -41,14 +41,15 @@ async function api(path, options) {
     opts.method = opts.method || "POST";
   }
   let response;
-  try { response = await fetch(path, opts); } catch (e) { throw new Error("the Pi does not answer"); }
+  try { response = await fetch(path, opts); } catch (e) { throw new Error("The Pi does not answer"); }
   let body = null;
   try { body = await response.json(); } catch (e) { body = null; }
   if (response.status === 401 && path !== "/api/login") window.dispatchEvent(new Event("signin-needed"));
   if (!response.ok || !body || !body.ok) {
     // some Wi-Fi answers carry their reason inside "data"
     const reason = body && (body.error || (body.data && body.data.error));
-    const err = new Error(reason || "request failed (" + response.status + ")");
+    const text = String(reason || "Request failed (" + response.status + ")");
+    const err = new Error(text.charAt(0).toUpperCase() + text.slice(1));
     err.status = response.status;
     throw err;
   }

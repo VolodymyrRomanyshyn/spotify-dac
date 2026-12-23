@@ -164,7 +164,7 @@ const stationsScreen = (function () {
         if (!step) return;
         event.preventDefault();
         const other = step < 0 ? row.previousElementSibling : row.nextElementSibling;
-        if (other) { if (step < 0) other.before(row); else other.after(row); readOrder(); handle.focus(); }
+        if (other) { if (step < 0) row.after(other); else row.before(other); readOrder(); row.scrollIntoView({ block: "nearest" }); }
       });
       handle.addEventListener("pointerdown", function (event) { startDrag(event, row, handle); });
       return row;
@@ -175,24 +175,25 @@ const stationsScreen = (function () {
     event.preventDefault();
     handle.setPointerCapture(event.pointerId);
     row.classList.add("dragging");
-    let y = event.clientY, grabbed = y - row.getBoundingClientRect().top, frame = 0;
+    let y = event.clientY, frame = 0;
+    const grabbed = y - row.getBoundingClientRect().top;
+    function middle(node) { return node.getBoundingClientRect().top + node.offsetHeight / 2; }
     function place() {
-      // the row follows the finger; it changes places when its middle passes the middle of a neighbour
+      // The row follows the finger, and changes places when it passes the middle of a neighbour. The neighbour is what
+      // moves in the page: a row that is taken out and put back would lose the finger.
       row.style.transform = "";
-      const wanted = y - grabbed, middle = wanted + row.offsetHeight / 2;
-      const before = row.previousElementSibling, after = row.nextElementSibling;
-      if (before && middle < before.getBoundingClientRect().top + before.offsetHeight / 2) before.before(row);
-      else if (after && middle > after.getBoundingClientRect().top + after.offsetHeight / 2) after.after(row);
-      row.style.transform = "translateY(" + (wanted - row.getBoundingClientRect().top) + "px)";
+      const at = y - grabbed + row.offsetHeight / 2;
+      while (row.previousElementSibling && at < middle(row.previousElementSibling)) row.after(row.previousElementSibling);
+      while (row.nextElementSibling && at > middle(row.nextElementSibling)) row.before(row.nextElementSibling);
+      row.style.transform = "translateY(" + (y - grabbed - row.getBoundingClientRect().top) + "px)";
     }
     function follow() {
       // near the top or the bottom of the screen the list scrolls along
       const edge = y < 110 ? -8 : y > window.innerHeight - 150 ? 8 : 0;
-      if (edge) window.scrollBy(0, edge);
-      place();
+      if (edge) { window.scrollBy(0, edge); place(); }
       frame = requestAnimationFrame(follow);
     }
-    function moved(e) { y = e.clientY; }
+    function moved(e) { y = e.clientY; place(); }
     function end() {
       cancelAnimationFrame(frame);
       handle.removeEventListener("pointermove", moved);

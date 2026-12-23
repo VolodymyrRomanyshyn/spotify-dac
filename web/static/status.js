@@ -109,11 +109,12 @@ const statusScreen = (function () {
     return list;
   }
 
+  function capital(text) { return text.charAt(0).toUpperCase() + text.slice(1); }
   function summary(status) {
     if (!status) return { tone: "", title: "Checking the Pi...", text: "" };
     const issues = status.problems.map(function (name) { return name + " is not running"; }).concat(status.warnings);
     if (status.overall === "ok") return { tone: "ok", title: "Everything is running", text: "" };
-    return { tone: status.overall, title: status.overall === "error" ? "There is a problem" : "Warning", text: issues.join(", ") };
+    return { tone: status.overall, title: status.overall === "error" ? "There is a problem" : "Warning", text: capital(issues.join(", ")) };
   }
 
   function draw() {

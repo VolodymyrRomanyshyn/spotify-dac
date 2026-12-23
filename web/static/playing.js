@@ -114,13 +114,12 @@ const playingScreen = (function () {
     setText(remaining, at === null ? "-" : "-" + formatTime(Math.max(0, duration - at)));
   }
 
-  let stripKey = null;
+  let stripKey = null, stripShown = null;
   function drawStrip(state) {
     const radio = state.radio || {};
     const chosen = state.connecting || radio.playing;
     const key = JSON.stringify([state.stations, chosen, state.connecting, radio.reconnecting]);
     if (key === stripKey) return;
-    const first = stripKey === null;
     stripKey = key;
     strip.replaceChildren(...state.stations.map(function (station) {
       const on = station.id === chosen;
@@ -131,8 +130,13 @@ const playingScreen = (function () {
       button.addEventListener("click", function () { live.playStation(station.id); });
       return button;
     }));
+    // a station that starts to play comes into view
     const active = strip.querySelector(".on");
-    if (first && active) strip.scrollLeft = active.offsetLeft - strip.clientWidth / 2 + active.offsetWidth / 2;
+    if (active && chosen !== stripShown && strip.clientWidth) {
+      const hidden = active.offsetLeft < strip.scrollLeft || active.offsetLeft + active.offsetWidth > strip.scrollLeft + strip.clientWidth;
+      if (hidden) strip.scrollLeft = active.offsetLeft - strip.clientWidth / 2 + active.offsetWidth / 2;
+      stripShown = chosen;
+    }
   }
 
   function drawReadout(state) {

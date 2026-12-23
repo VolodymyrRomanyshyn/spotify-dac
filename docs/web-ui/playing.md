@@ -5,7 +5,7 @@ The player, and the first screen of the app.
 ```
 +----------------------------------+
 |        device name               |
-|  ( Spotify * | Radio | AirPlay ) |   the dot marks the source that plays
+|  ( *Spotify | Radio | AirPlay )  |   the dot on the icon marks the source that plays
 |        +----------------+        |
 |        |                |        |
 |        |     cover      |        |
@@ -64,6 +64,10 @@ Another choice on the way (pause, next, a station, AirPlay) ends it: the newest 
 
 There is one level for Spotify and the radio. It can also change from the Spotify app, and the slider follows. The
 level is sent 0.3 s after the last move, and answers of the Pi do not move the slider while it is used.
+
+When playback comes to this device, Spotify sends an old level of its own just after the start. The saved level is put
+back at once, and for the first 3 seconds a change in the Spotify app is undone in the same way. The slider on this
+page works all the time.
 
 ## States
 

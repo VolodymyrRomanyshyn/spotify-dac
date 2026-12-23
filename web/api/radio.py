@@ -354,7 +354,7 @@ def watch_sources(interval=2):
     - Volume changed on Spotify (phone or page): the shared level follows it, and the radio gets it.
     - Volume changed on the radio: the shared level follows it, and Spotify gets it.
     The first pass only records the current values, so starting the service doesn't change them."""
-    from .volume import apply_to_spotify, default_level, effective_level, first_start_since_boot, get_level, new_sync, next_sync, record_apply, set_level, spotify_volume
+    from .volume import apply_to_spotify, default_level, effective_level, first_start_since_boot, get_level, level_ready, new_sync, next_sync, record_apply, set_level, spotify_volume, start_guard
     was_playing = None
     last_spotify = None
     last_radio = None
@@ -364,6 +364,7 @@ def watch_sources(interval=2):
         time.sleep(interval)
         try:
             _reconnect_tick()
+            starting = start_guard.starting()  # asked before the level is read, and again when it is used
             spotify_on = feature_on("spotify")
             now_playing = _spotify_playing() if spotify_on else False
             spotify_now = spotify_volume() if spotify_on else None
@@ -380,6 +381,7 @@ def watch_sources(interval=2):
                 # saved in both cases: soloist.service reads the level from a file that is not there after a boot or an install
                 level = get_level()
                 set_level(default_level() if first_start_since_boot() or level is None else level)
+                level_ready.set()
                 if spotify_now is not None:
                     sync = record_apply(sync, apply_to_spotify(effective_level()))
                 continue
@@ -390,7 +392,8 @@ def watch_sources(interval=2):
                         _stop_current()
                         print("radio stopped: Spotify started playing", flush=True)
                     apply_to_spotify(effective_level())
-                action, sync = next_sync(sync, spotify_now, last_spotify, effective_level())
+                action, sync = next_sync(sync, spotify_now, last_spotify, effective_level(),
+                                         starting or start_guard.starting())
                 if action and action[0] == "set":
                     set_level(action[1])  # the phone or the page changed the level: that level is kept
                     if _current():

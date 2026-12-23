@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -541,6 +542,77 @@ class SoloistSyncTests(unittest.TestCase):
         self.assertEqual(action, ("apply", 25))
 
 
+class SpotifyStartTests(unittest.TestCase):
+    """Spotify sends its own level just after playback has come to this device; the saved one stays."""
+
+    def setUp(self):
+        from api import volume
+        self.v = volume
+        self.now = 100.0
+        self.guard = volume.StartGuard(clock=lambda: self.now)
+
+    def event(self, kind, **fields):
+        return self.guard.event({"type": kind, **fields}, lambda: 25)
+
+    def test_level_of_spotify_is_answered_with_the_saved_one(self):
+        self.event("auth_state", is_active=False)
+        self.assertIsNone(self.event("volume_changed", volume=30))  # not active: the usual watcher has it
+        self.event("device_changed", is_active=True)
+        self.now += 0.13
+        self.assertEqual(self.event("volume_changed", volume=56), 25)
+        self.assertIsNone(self.event("volume_changed", volume=25))  # our own answer
+
+    def test_the_phone_changes_the_level_after_the_start(self):
+        self.event("device_changed", is_active=True)
+        self.now += self.v.START_SECONDS
+        self.assertFalse(self.guard.starting())
+        self.assertIsNone(self.event("volume_changed", volume=56))
+
+    def test_a_new_song_or_a_second_event_is_not_a_new_start(self):
+        self.event("device_changed", is_active=True)
+        self.now += 60
+        self.event("device_changed", is_active=True)
+        self.event("playback_changed", status="playing")
+        self.assertFalse(self.guard.starting())
+
+    def test_coming_back_is_a_new_start(self):
+        for gone in (lambda: self.event("device_changed", is_active=False), self.guard.lost):
+            self.event("device_changed", is_active=True)
+            self.now += 60
+            gone()
+            self.event("device_changed", is_active=True)
+            self.assertTrue(self.guard.starting())
+
+    def test_answers_are_limited(self):
+        self.event("device_changed", is_active=True)
+        answers = [self.event("volume_changed", volume=56) for _ in range(self.v.START_TRIES + 5)]
+        self.assertEqual(answers.count(25), self.v.START_TRIES)
+
+    def test_the_watcher_does_not_take_over_a_level_during_the_start(self):
+        done = {"synced": True, "tries": 0}
+        self.assertEqual(self.v.next_sync(done, 56, 25, 25, starting=True)[0], ("apply", 25))
+        self.assertIsNone(self.v.next_sync(done, 25, 56, 25, starting=True)[0])
+        self.assertEqual(self.v.next_sync(done, 56, 25, 25)[0], ("set", 56))  # later it is a change by the user
+
+    def test_events_of_a_real_process(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "calls"
+            fake = Path(folder) / "soloist"
+            fake.write_text("#!/bin/sh\n"
+                            f'if [ "$1" = volume ]; then echo "$2" >> "{log}"; exit 0; fi\n'
+                            "echo 'connected' >&2; echo 'not an event'; echo '5 [1]'\n"
+                            """echo '1 {"type":"auth_state","is_active":false}'\n"""
+                            """echo '2 {"type":"device_changed","is_active":true}'\n"""
+                            """echo '3 {"type":"volume_changed","volume":56}'\n"""
+                            """echo '4 {"type":"volume_changed","volume":25}'\n""")
+            fake.chmod(0o755)
+            with unittest.mock.patch.object(self.v, "SOLOIST_CTL", [str(fake)]), \
+                    unittest.mock.patch.object(self.v, "effective_level", lambda: 25), \
+                    unittest.mock.patch("builtins.print"):
+                self.v.follow_soloist(self.guard)
+            self.assertEqual(log.read_text().split(), ["25"])
+
+
 class BootMarkTests(unittest.TestCase):
     def setUp(self):
         from api import volume
@@ -646,6 +718,35 @@ class StartLevelTests(unittest.TestCase):
         self.v.set_level(60)
         self.first_pass(first_start=True)
         self.assertEqual((self.v.get_level(), self.v.START_FILE.read_text()), (25, "DEFAULT_VOLUME=25\n"))
+
+    def test_the_start_of_spotify_is_followed_only_when_the_level_is_ready(self):
+        class Stop(BaseException):
+            pass
+
+        self.v.set_level(60)  # from before the boot
+        seen = []
+        ready = threading.Event()
+
+        def follow():
+            seen.append(self.v.get_level())
+            raise Stop
+
+        def watch():
+            try:
+                self.v.watch_starts()
+            except Stop:
+                pass
+
+        with unittest.mock.patch.object(self.v, "level_ready", ready), \
+                unittest.mock.patch.object(self.v, "follow_soloist", follow), \
+                unittest.mock.patch.object(self.v, "feature_on", return_value=True):
+            thread = threading.Thread(target=watch, daemon=True)
+            thread.start()
+            thread.join(0.2)
+            self.assertEqual(seen, [])
+            self.first_pass(first_start=True)
+            thread.join(5)
+        self.assertEqual(seen, [25])
 
 
 class RadioPlayingProcessTests(unittest.TestCase):

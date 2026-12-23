@@ -6,7 +6,10 @@ both. Starting a source applies the stored level to it.
 """
 import json
 import os
+import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from .common import SOLOIST_CTL, ApiError, feature_on, read_config, run
@@ -124,13 +127,16 @@ def new_sync():
     return {"synced": False, "tries": 0}
 
 
-def next_sync(sync, spotify_now, last_spotify, saved):
+def next_sync(sync, spotify_now, last_spotify, saved, starting=False):
     """What to do about Soloist's level on this tick. Returns (action, new_sync).
 
     action: ("set", percent) when Soloist's level was changed by the phone or the page (that change wins),
-    ("apply", percent) when the saved level should be sent to Soloist, or None for nothing to do."""
+    ("apply", percent) when the saved level should be sent to Soloist, or None for nothing to do.
+    starting: playback has just come to this device, and the level belongs to StartGuard: no change is taken over."""
     if spotify_now is None:
         return None, new_sync()  # Soloist is not answering: start over when it is back
+    if starting:
+        return (None if spotify_now == saved else ("apply", saved)), new_sync()
     if last_spotify is not None and spotify_now != last_spotify:
         return ("set", spotify_now), {"synced": True, "tries": 0}
     if sync["synced"] or sync["tries"] >= MAX_APPLY_TRIES:
@@ -144,3 +150,85 @@ def record_apply(sync, ok):
         return {"synced": True, "tries": 0}
     return {"synced": False, "tries": sync["tries"] + 1}
 
+
+# ---- the first seconds of Spotify on this device ----
+# When playback comes to this device, Spotify sends a level of its own about 0.1 s later (56% was seen while 25% was
+# in use). Nobody chose that level now, so for START_SECONDS every other level is answered with the saved one.
+# Soloist does not say who changed the level: a change in the Spotify app in these seconds is undone too.
+START_SECONDS = 3
+START_TRIES = 10  # answers in one start, so two sides that disagree do not go on for ever
+
+
+class StartGuard:
+    """Follows Soloist's events, and knows whether playback has just come to this device."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._active = False
+        self._until = None
+        self._tries = 0
+
+    def starting(self):
+        until = self._until
+        return until is not None and self._clock() < until
+
+    def event(self, event, saved):
+        """The level to send to Soloist after this event, or None. saved: a function that returns the saved level."""
+        kind = event.get("type")
+        if kind in ("auth_state", "device_changed"):
+            active = event.get("is_active") is True
+            if active and not self._active:
+                self._until, self._tries = self._clock() + START_SECONDS, 0
+            self._active = active
+        elif kind == "volume_changed" and self.starting() and self._tries < START_TRIES:
+            level = saved()
+            if event.get("volume") != level:
+                self._tries += 1
+                return level
+        return None
+
+    def lost(self):
+        """Soloist is gone (a restart): it is not the active device any more."""
+        self._active = False
+
+
+start_guard = StartGuard()
+level_ready = threading.Event()  # radio.watch_sources has set the level: until then the file has the one from before the boot
+
+
+def follow_soloist(guard=start_guard):
+    """Read Soloist's events until it stops, and keep the saved level while Spotify starts."""
+    proc = subprocess.Popen(SOLOIST_CTL + ["trace"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True, errors="replace")
+    try:
+        for line in proc.stdout:  # "<milliseconds> <event as JSON>"
+            try:
+                event = json.loads(line.partition(" ")[2])
+            except ValueError:
+                continue
+            level = guard.event(event, effective_level) if isinstance(event, dict) else None
+            if level is not None:
+                print(f"volume: Spotify started with {event.get('volume')}%, back to {level}%", flush=True)
+                apply_to_spotify(level)
+    finally:
+        guard.lost()
+        proc.kill()
+        proc.wait()
+        proc.stdout.close()
+
+
+def watch_starts(pause=2):
+    """Runs beside radio.watch_sources, which looks only every 2 seconds: too late for the start of a song."""
+    level_ready.wait(30)
+    last_error = None
+    while True:
+        try:
+            if feature_on("spotify"):
+                follow_soloist()
+            last_error = None
+        except Exception as err:  # the watcher must never stop, but its errors go to the journal, each one once
+            message = f"{type(err).__name__}: {err}"
+            if message != last_error:
+                print(f"volume: cannot follow Soloist: {message}", flush=True)
+                last_error = message
+        time.sleep(pause)

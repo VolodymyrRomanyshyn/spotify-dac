@@ -118,29 +118,25 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
   border-radius: 11px; color: var(--muted); font-size: 15px; font-weight: 600; text-align: center;
 }
 .segment[aria-pressed="true"] { background: var(--pick); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
-/* the sources: the keys of a car radio. The name of the source that plays is lit from behind. White light needs a
-   darker key: in the light theme that key is grey, and all the others are white; the one that is shown has dark text. */
-.console { background: linear-gradient(#cfd3d7, #b9bec4); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28), 0 1px 0 rgba(255, 255, 255, 0.7); }
-.console .segment {
-  background: linear-gradient(#fff, #f5f6f8); color: #626a74; box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: color 0.25s, text-shadow 0.25s;
-}
-.console .segment[aria-pressed="true"] { background: linear-gradient(#fff, #f5f6f8); color: var(--text); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, 0.25); }
-.console .segment.live {
-  background: linear-gradient(#6c747d, #535b64); color: #fff; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.6);
-  text-shadow: 0 0 1px rgba(255, 255, 255, 0.9), 0 0 6px rgba(225, 240, 255, 0.85), 0 0 14px rgba(170, 210, 255, 0.6);
-}
+/* the sources: the keys of a car radio. The name of the source that plays is lit white from behind, the others are not
+   lit; the key of the source that is shown is pressed in. In the light theme every key has the same light grey: light
+   enough for the black names, dark enough for the white light, whose letters have a thin dark edge. */
+.console { background: linear-gradient(#8d949c, #7d848c); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.6); }
+.console .segment, .console .segment[aria-pressed="true"] { background: linear-gradient(#a3a9b1, #8f959e); color: #15181c; transition: color 0.25s, text-shadow 0.25s; }
+.console .segment { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.3); }
+.console .segment[aria-pressed="true"] { box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 0 rgba(255, 255, 255, 0.5); }
+.console .segment.live { color: #fff; text-shadow: 0 0 1px rgba(20, 30, 45, 0.8), 0 0 2px rgba(20, 30, 45, 0.45), 0 0 8px #fff, 0 0 14px rgba(240, 248, 255, 0.9); }
 .console .segment svg { transition: filter 0.25s; }
-.console .segment.live svg { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.8)) drop-shadow(0 0 4px rgba(200, 225, 255, 0.8)); }
+.console .segment.live svg { filter: drop-shadow(0 0 1px rgba(20, 30, 45, 0.55)) drop-shadow(0 0 4px rgba(255, 255, 255, 0.9)); }
 /* the dark theme: every key is dark, and the one that is shown is raised */
 :root[data-theme="dark"] .console { background: #0c0e10; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.12); }
-:root[data-theme="dark"] .console .segment { background: #16191d; box-shadow: none; }
-:root[data-theme="dark"] .console .segment:not(.live) { color: #858e98; }
+:root[data-theme="dark"] .console .segment { background: #16191d; color: #858e98; box-shadow: none; }
 :root[data-theme="dark"] .console .segment[aria-pressed="true"] {
-  background: linear-gradient(#343a41, #1d2126);
+  background: linear-gradient(#343a41, #1d2126); color: #b4bbc3;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
 }
-:root[data-theme="dark"] .console .segment[aria-pressed="true"]:not(.live) { color: #b4bbc3; }
+:root[data-theme="dark"] .console .segment.live { color: #fff; text-shadow: 0 0 1px rgba(255, 255, 255, 0.9), 0 0 6px rgba(225, 240, 255, 0.85), 0 0 14px rgba(170, 210, 255, 0.6); }
+:root[data-theme="dark"] .console .segment.live svg { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.8)) drop-shadow(0 0 4px rgba(200, 225, 255, 0.8)); }
 
 .thumb {
   width: 48px; height: 48px; flex: none; overflow: hidden; border-radius: 10px; display: flex; align-items: center; justify-content: center;

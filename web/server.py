@@ -74,9 +74,11 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": "default-src 'self'; img-src 'self' https:; style-src 'self'; script-src 'self'",
 }
+HANDSHAKE_SECONDS = 15
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 60  # a connection that says nothing for this long is closed; it does not limit how long an answer takes
     server_version = "spotify-dac-web"
     sys_version = ""
 
@@ -166,6 +168,34 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
 
 
+class WebServer(ThreadingHTTPServer):
+    """HTTPS with the TLS handshake in the thread of each connection, not in the loop that accepts them.
+
+    A browser opens many connections at once, and some that say nothing for a long time. In the loop, one silent
+    connection stops the whole server; with the default queue of 5, a page can come without its stylesheet.
+    """
+    request_queue_size = 128
+    daemon_threads = True
+
+    def __init__(self, address, handler, tls=None):
+        super().__init__(address, handler)
+        self.tls = tls
+
+    def process_request_thread(self, request, client_address):
+        if self.tls:
+            try:
+                request.settimeout(HANDSHAKE_SECONDS)
+                request = self.tls.wrap_socket(request, server_side=True)
+            except OSError:  # it said nothing, left, or did not accept the certificate
+                return self.shutdown_request(request)
+        super().process_request_thread(request, client_address)
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], OSError):
+            return  # the browser closed the connection; not worth a traceback in the journal
+        super().handle_error(request, client_address)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="0.0.0.0")
@@ -177,7 +207,7 @@ def main():
 
     radio.restore_wanted()
     threading.Thread(target=radio.watch_sources, daemon=True).start()
-    httpd = ThreadingHTTPServer((args.host, args.port), Handler)
+    context = None
     if not args.http:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -185,7 +215,7 @@ def main():
             context.load_cert_chain(args.cert, args.key)
         except OSError as err:
             sys.exit(f"cannot load the certificate ({err}); run the installer or use --http for development")
-        httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    httpd = WebServer((args.host, args.port), Handler, context)
     scheme = "http" if args.http else "https"
     print(f"spotify-dac web on {scheme}://{args.host}:{args.port}", flush=True)
     try:

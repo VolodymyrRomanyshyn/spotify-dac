@@ -2,10 +2,16 @@
 import http.client
 import json
 import os
+import shutil
+import socket
+import ssl
+import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 import unittest.mock
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -127,6 +133,65 @@ class PageTests(unittest.TestCase):
             response, body = self._get("/api/now")
         self.assertEqual(response.status, 401)
         self.assertFalse(json.loads(body)["ok"])
+
+
+@unittest.skipUnless(shutil.which("openssl"), "needs openssl for a test certificate")
+class ConnectionTests(unittest.TestCase):
+    """A browser opens many connections at once, and some that say nothing. No request may wait for those."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cert, key = folder.name + "/cert.pem", folder.name + "/key.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=test",
+                        "-keyout", key, "-out", cert], check=True, capture_output=True)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+
+        class Quiet(server.Handler):
+            def log_message(self, *args):
+                pass
+        cls.httpd = server.WebServer(("127.0.0.1", 0), Quiet, context)
+        cls.address = cls.httpd.server_address
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+        cls.addClassCleanup(cls.httpd.server_close)
+        cls.addClassCleanup(cls.httpd.shutdown)
+        cls.client = ssl.create_default_context(cafile=cert)
+        cls.client.check_hostname = False
+
+    def _get(self, path):
+        connection = http.client.HTTPSConnection(*self.address, timeout=5, context=self.client)
+        try:
+            connection.request("GET", path)
+            response = connection.getresponse()
+            response.read()
+            return response.status
+        finally:
+            connection.close()
+
+    def test_silent_connections_do_not_stop_the_server(self):
+        silent = [socket.create_connection(self.address) for _ in range(8)]
+        try:
+            self.assertEqual(self._get("/style.css"), 200)
+        finally:
+            for connection in silent:
+                connection.close()
+
+    def test_all_files_of_the_page_at_once(self):
+        paths = ["/" + path.name for path in (WEB / "static").glob("*.*") if path.suffix != ".html"] * 3
+        with ThreadPoolExecutor(len(paths)) as pool:
+            self.assertEqual(set(pool.map(self._get, paths)), {200})
+
+    def test_a_client_that_speaks_no_tls_is_only_closed(self):
+        with socket.create_connection(self.address, timeout=5) as plain:
+            plain.sendall(b"GET / HTTP/1.1\r\n\r\n")
+            try:
+                while plain.recv(1024):
+                    pass
+            except ConnectionResetError:
+                pass
+        self.assertEqual(self._get("/"), 200)
 
 
 if __name__ == "__main__":

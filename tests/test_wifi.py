@@ -1,4 +1,5 @@
 """Tests for the Wi-Fi settings backend, with a fake Wi-Fi (no Pi needed): python3 -m unittest discover -s tests"""
+import json
 import os
 import sys
 import tempfile
@@ -561,6 +562,256 @@ class BootMarkTests(unittest.TestCase):
         self.v.first_start_since_boot()
         self.mark.unlink()  # /run is cleared at boot
         self.assertTrue(self.v.first_start_since_boot())
+
+
+class RadioPlayingProcessTests(unittest.TestCase):
+    """An mpv that exited is seen as stopped even before its runuser parent is reaped (poll reaps it)."""
+
+    def setUp(self):
+        import subprocess
+        from api import radio
+        self.r = radio
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self.tmp.name) / "radio.json"
+        self.patch = unittest.mock.patch.object(radio, "STATE_FILE", self.state)
+        self.patch.start()
+        self.child = subprocess.Popen(["sh", "-c", "exit 0"], start_new_session=True)
+        self.child.wait()  # exited, not yet reaped by poll()
+        self.state.write_text(json.dumps({"pid": self.child.pid, "station": "rmf", "url": "http://a"}))
+        self.r._playing_proc = self.child
+
+    def tearDown(self):
+        self.r._playing_proc = None
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def test_exited_mpv_is_not_playing(self):
+        self.assertIsNone(self.r._current())
+        self.assertFalse(self.state.exists())  # the stale state is removed
+
+    def test_dead_mpv_keeps_the_state_file_while_the_station_should_play(self):
+        self.r._wanted = {"station": "rmf", "addresses": ["http://a"], "tries": 0, "next": 0.0}
+        try:
+            self.assertIsNone(self.r._current())
+            self.assertTrue(self.state.exists())  # kept for the reconnect
+        finally:
+            self.r._wanted = None
+
+    def test_stop_while_waiting_does_not_signal_the_old_process_number(self):
+        self.r._wanted = {"station": "rmf", "addresses": ["http://a"], "tries": 0, "next": 0.0}
+        # another process has the number of the mpv that ended
+        with unittest.mock.patch.object(self.r.os, "kill"), unittest.mock.patch.object(self.r.os, "killpg") as killpg:
+            self.r._stop_current()
+        killpg.assert_not_called()
+        self.assertIsNone(self.r._wanted)
+        self.assertFalse(self.state.exists())
+
+    def test_running_mpv_is_playing(self):
+        import subprocess
+        sleeper = subprocess.Popen(["sleep", "5"], start_new_session=True)
+        try:
+            self.state.write_text(json.dumps({"pid": sleeper.pid, "station": "rmf", "url": "http://a"}))
+            self.r._playing_proc = sleeper
+            self.assertIsNotNone(self.r._current())
+        finally:
+            sleeper.kill()
+            sleeper.wait()
+
+
+class RadioReconnectTests(unittest.TestCase):
+    """The reconnect step itself: starts mpv on the next address, records success or a failed try."""
+
+    def setUp(self):
+        from api import radio
+        self.r = radio
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self.tmp.name) / "radio.json"
+        self.patches = [
+            unittest.mock.patch.object(radio, "STATE_FILE", self.state),
+            unittest.mock.patch.object(radio, "_current", return_value=None),
+            unittest.mock.patch.object(radio, "_soloist_user", return_value=None),
+            unittest.mock.patch.object(radio, "_mpv_set_volume", return_value=True),
+            unittest.mock.patch("api.volume.effective_level", return_value=51),
+            unittest.mock.patch.object(radio.shutil, "which", return_value="/usr/bin/mpv"),
+            unittest.mock.patch.object(radio.time, "sleep"),
+            unittest.mock.patch.object(radio, "feature_on", return_value=True),
+            unittest.mock.patch.object(radio, "_spotify_playing", return_value=False),
+            unittest.mock.patch.object(radio.airplay, "playing", return_value=False),
+            unittest.mock.patch.object(radio.os, "killpg"),
+        ]
+        for p in self.patches:
+            p.start()
+        # a station that was playing and dropped: its state file is still there
+        self.state.write_text(json.dumps({"pid": 1, "station": "rmf", "url": "http://a",
+                                          "addresses": ["http://a", "http://b"]}))
+        radio._wanted = {"station": "rmf", "addresses": ["http://a", "http://b"], "tries": 0, "next": 0.0}
+        radio._playing_proc = None
+
+    def tearDown(self):
+        self.r._wanted = None
+        self.r._playing_proc = None
+        for p in reversed(self.patches):
+            p.stop()
+        self.tmp.cleanup()
+
+    def fake_mpv(self, exit_code):
+        class Proc:
+            pid = 4242
+            def poll(self_inner):
+                return exit_code  # None while running
+        return Proc()
+
+    def try_again(self, proc):
+        """The next try, without waiting for it. Returns the address it used."""
+        self.r._wanted["next"] = 0.0
+        with unittest.mock.patch.object(self.r, "_start_mpv", return_value=proc) as start:
+            self.r._reconnect_tick()
+        return start.call_args[0][1] if start.called else None
+
+    def test_stream_that_drops_again_at_once_changes_address_and_gives_up(self):
+        used = [self.try_again(self.fake_mpv(None)) for _ in range(self.r.RECONNECT_TRIES + 1)]
+        self.assertEqual(used, ["http://a", "http://b"] * 3 + [None])
+        self.assertIsNone(self.r._wanted)
+        self.assertFalse(self.state.exists())  # nothing left that would start it again
+
+    def test_steady_stream_gets_all_tries_again(self):
+        self.try_again(self.fake_mpv(None))
+        self.assertEqual(self.r._wanted["tries"], 1)
+        with unittest.mock.patch.object(self.r, "_current", return_value={"pid": 1}):
+            self.r._reconnect_tick()
+            self.assertEqual(self.r._wanted["tries"], 1)
+            self.r._wanted["since"] -= self.r.RECONNECT_STEADY
+            self.r._reconnect_tick()
+        self.assertEqual(self.r._wanted["tries"], 0)
+
+    def test_radio_turned_off_or_airplay_started_while_waiting_stops_it(self):
+        self.assertTrue(self.r.stop_playback())
+        self.assertIsNone(self.r._wanted)
+        self.assertFalse(self.state.exists())
+
+    def test_not_started_over_another_source_or_when_the_radio_is_off(self):
+        for name, value in (("_spotify_playing", True), ("feature_on", False)):
+            self.r._wanted = {"station": "rmf", "addresses": ["http://a"], "tries": 0, "next": 0.0}
+            self.state.write_text("{}")
+            with unittest.mock.patch.object(self.r, name, return_value=value):
+                self.assertIsNone(self.try_again(self.fake_mpv(None)))
+            self.assertIsNone(self.r._wanted)
+            self.assertFalse(self.state.exists())
+
+    def test_power_script_during_a_try_wins(self):
+        proc = self.fake_mpv(None)
+        with unittest.mock.patch.object(self.r, "_start_mpv", side_effect=lambda *a: self.state.unlink() or proc):
+            self.r._reconnect_tick()
+        self.r.os.killpg.assert_called_once_with(proc.pid, self.r.signal.SIGTERM)
+        self.assertIsNone(self.r._wanted)
+        self.assertFalse(self.state.exists())
+
+    def test_page_shows_a_waiting_station_so_that_it_can_be_stopped(self):
+        now = self.r.get_now(None)[1]
+        self.assertEqual((now["playing"], now["reconnecting"]), ("rmf", True))
+        self.r.post_stop(None)
+        now = self.r.get_now(None)[1]
+        self.assertEqual((now["playing"], now["reconnecting"]), (None, False))
+
+    def test_success_records_the_station_and_counts_the_try(self):
+        proc = self.fake_mpv(None)
+        with unittest.mock.patch.object(self.r, "_start_mpv", return_value=proc) as start:
+            self.r._reconnect_tick()
+        self.assertEqual(start.call_args[0][1], "http://a")
+        self.assertEqual(json.loads(self.state.read_text())["url"], "http://a")
+        self.assertEqual(self.r._wanted["tries"], 1)  # until the stream has been steady
+        self.assertIs(self.r._playing_proc, proc)
+
+    def test_failed_try_waits_and_counts_one_try(self):
+        proc = self.fake_mpv(1)  # mpv exited: the address did not answer
+        with unittest.mock.patch.object(self.r, "_start_mpv", return_value=proc):
+            self.r._reconnect_tick()
+        self.assertEqual(self.r._wanted["tries"], 1)
+        self.assertGreater(self.r._wanted["next"], 0.0)
+        self.assertTrue(self.state.exists())  # kept for the next try
+
+    def test_missing_soloist_user_does_not_use_up_a_try(self):
+        with unittest.mock.patch.object(self.r, "_soloist_user", side_effect=ApiError(503, "no user")), \
+                unittest.mock.patch.object(self.r, "_start_mpv") as start:
+            self.r._reconnect_tick()
+        start.assert_not_called()
+        self.assertEqual(self.r._wanted["tries"], 0)
+        self.assertGreater(self.r._wanted["next"], 0.0)
+
+    def test_restarted_service_keeps_the_station_from_the_state_file(self):
+        self.r._wanted = None  # a new process: nothing in memory
+        self.state.write_text(json.dumps({"pid": 1, "station": "rmf", "url": "http://a",
+                                          "addresses": ["http://a", "http://b"]}))
+        self.r.restore_wanted()
+        proc = self.fake_mpv(None)
+        with unittest.mock.patch.object(self.r, "_start_mpv", return_value=proc) as start:
+            self.r._reconnect_tick()
+        self.assertEqual(start.call_args[0][1], "http://a")
+        self.assertEqual(self.r._wanted["station"], "rmf")
+
+    def test_state_without_addresses_is_not_restored(self):
+        self.r._wanted = None
+        self.state.write_text(json.dumps({"pid": 1, "station": "rmf", "url": "http://a"}))
+        self.r.restore_wanted()
+        with unittest.mock.patch.object(self.r, "_start_mpv") as start:
+            self.r._reconnect_tick()
+        start.assert_not_called()
+        self.assertIsNone(self.r._wanted)
+
+    def test_radio_waiting_to_reconnect_counts_as_active_and_is_cleared_by_a_stop(self):
+        # Spotify or AirPlay starting during a reconnect must stop it, not let it restart on top
+        self.r._wanted = {"station": "rmf", "addresses": ["http://a"], "tries": 0, "next": 0.0}
+        self.assertIsNone(self.r._current())
+        self.assertTrue(self.r._radio_active())
+        self.r._stop_current()
+        self.assertIsNone(self.r._wanted)
+        self.assertFalse(self.r._radio_active())
+
+    def test_stop_from_outside_is_not_a_drop(self):
+        self.r._wanted = {"station": "rmf", "addresses": ["http://a"], "tries": 0, "next": 0.0}
+        self.state.unlink()  # the power script removed it
+        with unittest.mock.patch.object(self.r, "_start_mpv") as start:
+            self.r._reconnect_tick()
+        start.assert_not_called()
+        self.assertIsNone(self.r._wanted)
+
+    def test_nothing_happens_while_the_station_plays_or_is_stopped(self):
+        with unittest.mock.patch.object(self.r, "_current", return_value={"pid": 1}), \
+                unittest.mock.patch.object(self.r, "_start_mpv") as start:
+            self.r._reconnect_tick()
+        start.assert_not_called()
+        self.r._wanted = None
+        self.state.unlink()  # stopped on purpose: the state file is gone
+        with unittest.mock.patch.object(self.r, "_start_mpv") as start:
+            self.r._reconnect_tick()
+        start.assert_not_called()
+
+
+class RadioFailbackTests(unittest.TestCase):
+    def setUp(self):
+        from api import radio
+        self.r = radio
+        self.wanted = {"station": "rmf", "addresses": ["http://a", "http://b"], "tries": 0, "next": 0.0}
+
+    def test_nothing_to_do_when_not_wanted_or_still_playing(self):
+        self.assertEqual(self.r.failback_action(None, 100.0, False), ("none", None))
+        self.assertEqual(self.r.failback_action(self.wanted, 100.0, True), ("none", None))
+
+    def test_first_try_is_immediate_then_waits_after_a_failure(self):
+        self.assertEqual(self.r.failback_action(self.wanted, 100.0, False), ("try", "http://a"))
+        self.wanted["next"] = 100.0 + self.r.RECONNECT_WAIT
+        self.assertEqual(self.r.failback_action(self.wanted, 105.0, False), ("wait", None))
+        self.assertEqual(self.r.failback_action(self.wanted, 115.0, False), ("try", "http://a"))
+
+    def test_tries_alternate_between_the_addresses(self):
+        self.wanted["tries"] = 1
+        self.assertEqual(self.r.failback_action(self.wanted, 0.0, False), ("try", "http://b"))
+        self.wanted["tries"] = 2
+        self.assertEqual(self.r.failback_action(self.wanted, 0.0, False), ("try", "http://a"))
+
+    def test_gives_up_after_the_last_try(self):
+        self.wanted["tries"] = self.r.RECONNECT_TRIES
+        self.assertEqual(self.r.failback_action(self.wanted, 0.0, False), ("give_up", None))
 
 
 class NmcliSwitchAndPriorityTests(unittest.TestCase):

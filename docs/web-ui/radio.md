@@ -84,6 +84,7 @@ Station record:
 | Starting | Play button spins; the row is marked "Connecting..." |
 | Playing | Station row highlighted; Now playing card shows the name |
 | Stream failed | Row shows "Could not play this station"; Spotify stays paused |
+| Stream dropped while playing | "Reconnecting..." with **Stop**; the station is started again, see below |
 | Spotify is playing | Banner "Spotify is playing. Starting radio will pause it." with a confirm button |
 
 ## Notes
@@ -91,3 +92,14 @@ Station record:
 - The stream plays through `mpv` to the PipeWire DAC sink. The installer must add `mpv` as a
   package (open question 1 in the plan).
 - Only one station plays at a time. Starting a new one stops the old one.
+
+## When a stream drops
+
+The web service notices within a few seconds that `mpv` has ended and starts the same station again, on its
+addresses in turn: the first try at once, then every 15 seconds, 6 tries in all. A stream that then plays for
+2 minutes counts as recovered, and the next drop gets all tries again. Each step is in the journal of
+`spotify-dac-web`.
+
+The station is not started again after **Stop**, when the radio is turned off, when Spotify or AirPlay plays, or
+when the case's power switch stopped it. A restart of the web service (for example an update) also ends `mpv`;
+the station then starts again by itself.

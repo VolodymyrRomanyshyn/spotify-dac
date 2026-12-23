@@ -47,6 +47,7 @@ class CodeUpdateTests(unittest.TestCase):
         self.restart = unittest.mock.Mock()
         for name, value in (("WEB_DIR", self.opt / "web"), ("RADIO_DIR", self.opt / "radio"),
                             ("RESULT_FILE", self.dir / "state/code.update"), ("_restart", self.restart),
+                            ("CHECK_FILE", self.dir / "state/code.check"),
                             ("read_config", lambda: {"SOURCE_DIR": str(self.clone)}), ("INSTANCE", "before")):
             patch = unittest.mock.patch.object(update, name, value)
             patch.start()
@@ -103,6 +104,19 @@ class CodeUpdateTests(unittest.TestCase):
         info = self.status()
         self.assertEqual((info["update_available"], info["commits"]), (True, ["second"]))
         self.assertIsNotNone(info["checked_at"])
+
+    def test_failed_check_is_not_remembered_as_a_check(self):
+        self.github.rename(self.dir / "moved")
+        with self.assertRaises(ApiError):
+            self.check()
+        self.assertIsNone(self.status()["checked_at"])
+        (self.dir / "moved").rename(self.github)
+        self.check()
+        update.CHECK_FILE.write_text("1000\n")
+        self.github.rename(self.dir / "moved")
+        with self.assertRaises(ApiError):
+            self.check()
+        self.assertEqual(self.status()["checked_at"], 1000)
 
     def test_missing_project_folder_is_told(self):
         with unittest.mock.patch.object(update, "read_config", return_value={}):

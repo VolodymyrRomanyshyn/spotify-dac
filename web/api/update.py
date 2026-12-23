@@ -24,6 +24,7 @@ from .common import ApiError, read_config, run
 WEB_DIR = Path("/opt/spotify-dac/web")
 RADIO_DIR = Path("/opt/spotify-dac/radio")
 RESULT_FILE = Path("/var/lib/spotify-dac/code.update")
+CHECK_FILE = Path("/var/lib/spotify-dac/code.check")  # when GitHub last answered
 INSTALLER_PATHS = ("install.sh", "bin", "files", "lib")  # not copied by this update
 RESTART_SECONDS = 60  # the service restarts a few seconds after the copy
 INSTANCE = secrets.token_hex(8)  # tells this run of the web service from the one before the restart
@@ -112,6 +113,19 @@ def _fetch(source, branch):
         if "couldn't find remote ref" in err.message:
             raise ApiError(502, f'The branch "{branch}" is no longer on GitHub.')
         raise ApiError(502, "Could not reach GitHub. Check the internet connection.")
+    # not the time of git's own FETCH_HEAD: a failed fetch changes that file too
+    try:
+        CHECK_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CHECK_FILE.write_text(f"{int(time.time())}\n", encoding="utf-8")
+    except OSError as err:
+        print(f"code update: the time of the check was not saved: {err}", flush=True)
+
+
+def _checked_at():
+    try:
+        return int(CHECK_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def _installed_commit(source, record):
@@ -215,13 +229,9 @@ def _known(source, record):
         subjects = _git(source, "log", "--format=%s", f"{current}..{latest}").splitlines()
     except ApiError:
         pass  # this branch was never fetched
-    try:
-        checked_at = int((Path(source) / ".git" / "FETCH_HEAD").stat().st_mtime)
-    except OSError:
-        checked_at = None
     return {"branch": branch, "current": current[:7], "latest": latest[:7] if latest else None, "source": source,
             "update_available": bool(subjects), "count": len(subjects), "commits": subjects[:10],
-            "checked_at": checked_at}
+            "checked_at": _checked_at()}
 
 
 def get_status(req):

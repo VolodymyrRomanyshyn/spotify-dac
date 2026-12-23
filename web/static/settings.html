@@ -158,7 +158,10 @@
       <p id="code-status" class="update-state" role="status">Reading the installed version...</p>
       <progress id="code-progress" class="update-progress" aria-label="Update from GitHub" hidden></progress>
       <p id="code-detail" class="muted"></p>
-      <ul id="code-commits" class="commits"></ul>
+      <details id="code-changes" class="changes" hidden>
+        <summary id="code-changes-title">Show changes</summary>
+        <ul id="code-commits" class="commits"></ul>
+      </details>
       <p id="code-installer" class="muted" hidden>Some audio or system changes are not installed yet. To finish, run this on the Pi: <code id="code-command"></code></p>
       <div class="actions">
         <button id="code-check" class="ctl" type="button">Check for updates</button>

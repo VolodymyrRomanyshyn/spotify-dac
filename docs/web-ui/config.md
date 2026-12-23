@@ -73,8 +73,8 @@ Desktop: section list on the left, the open section on the right.
 - Update trigger (`poweroff`, `boot`, `none`), Soloist update days, APT upgrade and its days.
 - Changes are applied at the next update run.
 - **Code from GitHub:** **Check for updates** asks GitHub; opening the page does not, it shows the installed
-  version and the last known answer. When the branch on GitHub is ahead, the page lists the changes and offers **Update to
-  (commit)**. The page shows each step: download, check that the new version starts, copy the files, restart.
+  version and the last known answer. When the branch on GitHub is ahead, the page offers **Update to
+  (commit)**; **Show changes** opens the list of changes, which is folded by default. The page shows each step: download, check that the new version starts, copy the files, restart.
   It reloads when the restarted web service answers, and then shows "Updated to (commit)". A failed update
   shows the reason and **Try again**; a version that cannot start is not installed.
 - The update copies only `web/` and `radio/`. When it also changes `install.sh`, `bin/`, `files/` or `lib/`,

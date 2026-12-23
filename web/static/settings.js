@@ -368,6 +368,7 @@
     return { text: "Not checked for updates yet.", tone: "", busy: false, update: null, detail: now };
   }
 
+  // the list is folded until the user opens it: it can be long, and the buttons are below it
   function drawCommits(info) {
     const rows = (info.update_available ? info.commits || [] : []).map(function (subject) {
       const item = document.createElement("li");
@@ -380,6 +381,9 @@
       rows.push(more);
     }
     $("code-commits").replaceChildren.apply($("code-commits"), rows);
+    $("code-changes").open = false;
+    $("code-changes").hidden = !rows.length;
+    $("code-changes-title").textContent = "Show changes (" + (info.count || rows.length) + ")";
   }
 
   function showCodeProgress(info) {

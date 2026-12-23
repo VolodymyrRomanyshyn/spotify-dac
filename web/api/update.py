@@ -1,19 +1,87 @@
 """Code updates: see whether the GitHub branch is ahead, then pull it and reload the web UI.
 
 Light update only: the web and radio files are copied and the web service restarts. Audio, boot
-and service changes still need the installer (sudo ./install.sh from the project folder).
+and service changes still need the installer (sudo bash install.sh from the project folder); an
+update that contains such changes says so.
+
+An update runs in the background. Each step and the result are recorded in RESULT_FILE, because the
+web service that starts the update is not the one that finishes it: the restarted one does.
 """
+import json
 import os
 import pwd
+import secrets
 import shutil
 import subprocess
+import sys
+import threading
+import time
+import traceback
 from pathlib import Path
 
 from .common import ApiError, read_config, run
 
 WEB_DIR = Path("/opt/spotify-dac/web")
 RADIO_DIR = Path("/opt/spotify-dac/radio")
+RESULT_FILE = Path("/var/lib/spotify-dac/code.update")
+INSTALLER_PATHS = ("install.sh", "bin", "files", "lib")  # not copied by this update
+RESTART_SECONDS = 60  # the service restarts a few seconds after the copy
+INSTANCE = secrets.token_hex(8)  # tells this run of the web service from the one before the restart
 
+_lock = threading.Lock()  # one update at a time
+
+
+# ---------- the record of the last update ----------
+
+def _read_record():
+    try:
+        record = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
+        return record if isinstance(record, dict) and "state" in record else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_record(record):
+    RESULT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    new = RESULT_FILE.with_name(RESULT_FILE.name + ".new")
+    new.write_text(json.dumps(record), encoding="utf-8")
+    new.replace(RESULT_FILE)
+
+
+def settle(record, instance, now, running):
+    """What a record means now. "running" and "restarting" become a result once their update is over.
+
+    running: an update runs in this web service.
+    """
+    if not record or running:
+        return record
+    if record["state"] == "running":
+        return dict(record, state="failed", reason="The update stopped before it finished.")
+    if record["state"] == "restarting":
+        if record.get("instance") != instance:
+            return dict(record, state="installed", at=int(now))  # this is the new code, and it runs
+        if now - record["at"] > RESTART_SECONDS:
+            return dict(record, state="failed", reason="The web service did not restart. Restart the Pi to finish.")
+    return record
+
+
+def _record():
+    # the lock is looked at on both sides of the read: an update may start or finish in between
+    running = _lock.locked()
+    record = _read_record()
+    running = _lock.locked() or running
+    settled = settle(record, INSTANCE, time.time(), running)
+    # a missing restart is not written down: it can still come, for example when the Pi is restarted
+    if settled != record and (settled["state"] == "installed" or record["state"] == "running"):
+        _write_record(settled)
+    return settled
+
+
+def _busy(record):
+    return bool(record) and record["state"] in ("running", "restarting")
+
+
+# ---------- git ----------
 
 def _source():
     """The project's git clone, recorded by the installer as SOURCE_DIR."""
@@ -37,31 +105,33 @@ def _branch(source):
     return _git(source, "rev-parse", "--abbrev-ref", "HEAD")
 
 
-def get_update(req):
-    source = _source()
-    branch = _branch(source)
-    current = _git(source, "rev-parse", "HEAD")
-    _git(source, "fetch", "-q", "origin", branch, timeout=120)
-    latest = _git(source, "rev-parse", f"origin/{branch}")
-    commits = []
-    if latest != current:
-        commits = _git(source, "log", "--format=%s", f"{current}..{latest}").splitlines()[:10]
-    return 200, {
-        "branch": branch,
-        "current": current[:7],
-        "latest": latest[:7],
-        "update_available": latest != current,
-        "commits": commits,
-    }
+def _fetch(source, branch):
+    try:
+        _git(source, "fetch", "-q", "origin", branch, timeout=120)
+    except ApiError as err:
+        if "couldn't find remote ref" in err.message:
+            raise ApiError(502, f'The branch "{branch}" is no longer on GitHub.')
+        raise ApiError(502, "Could not reach GitHub. Check the internet connection.")
 
 
-def post_update(req):
-    if req.json().get("confirm") is not True:
-        raise ApiError(400, "confirm must be true to update")
-    source = _source()
-    branch = _branch(source)
-    _git(source, "pull", "-q", "--ff-only", "origin", branch, timeout=120)
-    head = _git(source, "rev-parse", "--short", "HEAD")
+def _installed_commit(source, record):
+    """The commit the web page runs. After a failed update the clone can be ahead of it."""
+    if record and record["state"] == "failed" and record.get("from"):
+        return record["from"]
+    return _git(source, "rev-parse", "HEAD")
+
+
+# ---------- the update ----------
+
+def _check_starts(source):
+    """The new web server must at least start; otherwise the page that could repair it would be lost."""
+    rc, _, err = run([sys.executable, "-B", str(Path(source) / "web" / "server.py"), "--help"], timeout=60)
+    if rc != 0:
+        print("code update: the new version does not start:\n" + err, flush=True)
+        raise ApiError(502, "The new version does not start on this device, so it was not installed.")
+
+
+def _copy_files(source):
     # the same files the installer copies; the station list in /etc is not touched
     shutil.copytree(Path(source) / "web", WEB_DIR, dirs_exist_ok=True)
     # copy the new catalogs beside the old ones; a failed copy leaves the current catalogs untouched
@@ -74,9 +144,108 @@ def post_update(req):
         RADIO_DIR.rename(radio_old)
     radio_new.rename(RADIO_DIR)
     shutil.rmtree(radio_old, ignore_errors=True)
-    # restart after this answer has been sent, or the request would cut itself off
+
+
+def _restart():
+    # after a moment, so that the page can still be told about this step
     subprocess.Popen(
         ["sh", "-c", "sleep 2; systemctl restart spotify-dac-web"],
         start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
-    return 202, {"updated_to": head, "restarting": True}
+
+
+def _update(source, record):
+    """All steps of an update. Runs in its own thread, which holds _lock."""
+    def step(**changes):
+        record.update(changes, at=int(time.time()))
+        _write_record(record)
+
+    try:
+        branch = _branch(source)
+        _fetch(source, branch)
+        try:
+            _git(source, "merge", "-q", "--ff-only", f"origin/{branch}")
+        except ApiError as err:
+            print("code update: " + err.message, flush=True)
+            raise ApiError(502, "The project folder on the Pi has changes of its own, so the update cannot be applied.")
+        new = _git(source, "rev-parse", "HEAD")
+        changed = _git(source, "diff", "--name-only", record["from"], new, "--", *INSTALLER_PATHS)
+        step(stage="check", to=new, installer=bool(changed) or record["installer"])
+        _check_starts(source)
+        step(stage="install")
+        _copy_files(source)
+        step(state="restarting", stage="restart")
+        _restart()
+    except ApiError as err:
+        step(state="failed", reason=err.message)
+    except OSError as err:
+        print(f"code update: {err}", flush=True)
+        step(state="failed", reason="The new files could not be saved. Check the free disk space.")
+    except Exception:  # the page must learn about it; details go to the journal
+        traceback.print_exc()
+        step(state="failed", reason="Unexpected error; see the journal of spotify-dac-web.")
+    finally:
+        _lock.release()
+
+
+# ---------- routes ----------
+
+def _public(record):
+    """The record for the page, with short commit names and its age (the Pi's clock can differ from the browser's)."""
+    if not record or _busy(record):
+        return None
+    return {"state": record["state"], "reason": record.get("reason"), "at": record["at"],
+            "age": max(0, int(time.time() - record["at"])),
+            "from": (record.get("from") or "")[:7] or None, "to": (record.get("to") or "")[:7] or None}
+
+
+def _status(record):
+    busy = _busy(record)
+    return {"updating": busy, "stage": record.get("stage") if busy else None, "last_update": _public(record),
+            "installer": bool(record and record.get("installer") and record["state"] == "installed")}
+
+
+def get_status(req):
+    """The state of an update, without asking GitHub: quick, and it works without internet."""
+    return 200, _status(_record())
+
+
+def get_update(req):
+    source = _source()
+    record = _record()
+    if _busy(record):
+        return 200, dict(_status(record), update_available=False, commits=[])
+    branch = _branch(source)
+    current = _installed_commit(source, record)
+    _fetch(source, branch)
+    latest = _git(source, "rev-parse", f"origin/{branch}")
+    # commits that only this clone has are not an update
+    subjects = _git(source, "log", "--format=%s", f"{current}..{latest}").splitlines()
+    return 200, dict(
+        _status(record), branch=branch, current=current[:7], latest=latest[:7], source=source,
+        update_available=bool(subjects), count=len(subjects), commits=subjects[:10],
+    )
+
+
+def post_update(req):
+    if req.json().get("confirm") is not True:
+        raise ApiError(400, "confirm must be true to update")
+    source = _source()
+    if not _lock.acquire(blocking=False):
+        raise ApiError(409, "An update is already running")
+    started = False
+    try:
+        previous = settle(_read_record(), INSTANCE, time.time(), False)
+        if previous and previous["state"] == "restarting":
+            raise ApiError(409, "An update is already running")
+        record = {"state": "running", "stage": "download", "reason": None, "instance": INSTANCE, "to": None,
+                  "from": _installed_commit(source, previous), "at": int(time.time()),
+                  # stays until the installer has run, also when a later update has no such changes
+                  "installer": bool(previous and previous.get("installer"))}
+        _write_record(record)
+        threading.Thread(target=_update, args=(source, record), daemon=True).start()
+        started = True
+    finally:
+        if not started:
+            _lock.release()
+    return 202, {"started": True}

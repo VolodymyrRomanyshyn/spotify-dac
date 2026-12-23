@@ -135,7 +135,7 @@
     </section>
 
     <!-- ===== Updates ===== -->
-    <section class="card">
+    <section id="updates" class="card">
       <h2>Updates</h2>
       <form id="updates-form" class="form">
         <label class="field" data-feature="spotify">
@@ -155,13 +155,15 @@
       </div>
 
       <h3>Code from GitHub</h3>
-      <p id="code-status" class="muted">Checking GitHub...</p>
+      <p id="code-status" class="update-state" role="status">Checking GitHub...</p>
+      <progress id="code-progress" class="update-progress" aria-label="Update from GitHub" hidden></progress>
+      <p id="code-detail" class="muted"></p>
       <ul id="code-commits" class="commits"></ul>
+      <p id="code-installer" class="muted" hidden>Some audio or system changes are not installed yet. To finish, run this on the Pi: <code id="code-command"></code></p>
       <div class="actions">
-        <button id="check" class="ctl" type="button">Check for updates</button>
-        <button id="update" class="ctl main" type="button" disabled>Update from GitHub</button>
+        <button id="code-check" class="ctl" type="button">Check for updates</button>
+        <button id="code-update" class="ctl main" type="button" hidden>Update from GitHub</button>
       </div>
-      <p class="muted">Updates the web interface and radio files and restarts the web service. Audio and boot changes still need <code>sudo bash install.sh</code>.</p>
 
       <div id="soloist-block" hidden>
         <h3>Soloist (Spotify)</h3>

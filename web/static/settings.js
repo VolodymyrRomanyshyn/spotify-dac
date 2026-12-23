@@ -214,6 +214,22 @@
     }
   }
 
+  // ---- updates: Soloist and the code from GitHub show their state the same way ----
+  // view: {text, tone, detail, busy, update}. "update" is the label of the update button, or null to hide it.
+  function drawUpdate(name, view) {
+    const status = $(name + "-status");
+    if (status.textContent !== view.text) status.textContent = view.text;  // unchanged text is not read aloud again
+    status.className = "update-state " + view.tone;
+    $(name + "-detail").textContent = view.detail;
+    $(name + "-progress").hidden = !view.busy;
+    $(name + "-check").disabled = view.busy;
+    $(name + "-update").hidden = !view.update;
+    if (view.update) $(name + "-update").textContent = view.update;
+  }
+  function when(seconds) {
+    return new Date(seconds * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
+
   // ---- Soloist: shown only when Spotify is on and Soloist is installed ----
   const SOLOIST_STAGES = {
     download: "Downloading the new version...",
@@ -224,11 +240,7 @@
   let soloistStarted = false;  // an update was started or seen running on this page, and its result is awaited
 
   function version(number) { return number ? "Soloist " + number : "Soloist"; }
-  function when(seconds) {
-    return new Date(seconds * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  }
 
-  // What the section says: {text, tone, detail, busy, update}. "update" is the label of the update button, or null.
   function soloistView(info) {
     const last = info.last_update;
     const newer = info.check === "newer";
@@ -264,17 +276,6 @@
     return { text: "Not checked for updates yet.", tone: "", busy: false, update: null, detail: installed };
   }
 
-  function drawSoloist(view) {
-    const status = $("soloist-status");
-    if (status.textContent !== view.text) status.textContent = view.text;  // unchanged text is not read aloud again
-    status.className = "update-state " + view.tone;
-    $("soloist-detail").textContent = view.detail;
-    $("soloist-progress").hidden = !view.busy;
-    $("soloist-check").disabled = view.busy;
-    $("soloist-update").hidden = !view.update;
-    if (view.update) $("soloist-update").textContent = view.update;
-  }
-
   // one refresh timer at a time: while an update runs, the page asks again every 2 seconds
   function followSoloist() {
     clearTimeout(soloistTimer);
@@ -284,7 +285,7 @@
   function showSoloist(info) {
     $("soloist-block").hidden = !info.available && !info.updating;
     if (info.updating) soloistStarted = true;
-    drawSoloist(soloistView(info));
+    drawUpdate("soloist", soloistView(info));
     if (info.updating) followSoloist();
     else soloistStarted = false;
   }
@@ -297,73 +298,154 @@
         $("soloist-block").hidden = true;  // the section stays hidden when Soloist cannot be asked
         return;
       }
-      drawSoloist({ text: "Waiting for the Pi to answer...", tone: "warn", busy: true, update: null,
+      drawUpdate("soloist", { text: "Waiting for the Pi to answer...", tone: "warn", busy: true, update: null,
         detail: "The update continues on the Pi. This page shows the result when the Pi answers." });
       followSoloist();
     }
   }
 
   async function checkSoloist() {
-    drawSoloist({ text: "Checking for a newer Soloist...", tone: "", busy: true, update: null, detail: "This can take a minute." });
+    drawUpdate("soloist", { text: "Checking for a newer Soloist...", tone: "", busy: true, update: null, detail: "This can take a minute." });
     try {
       showSoloist(await api("/api/soloist/check", { body: {} }));
     } catch (err) {
-      drawSoloist({ text: err.message || String(err), tone: "bad", busy: false, update: null, detail: "Nothing was changed." });
+      drawUpdate("soloist", { text: err.message || String(err), tone: "bad", busy: false, update: null, detail: "Nothing was changed." });
     }
   }
 
   async function updateSoloist() {
     if (!window.confirm("Update Soloist now? Spotify stops for a few seconds while it restarts.")) return;
-    drawSoloist(soloistView({ updating: true }));
+    drawUpdate("soloist", soloistView({ updating: true }));
     try {
       await api("/api/soloist/update", { body: {} });
       soloistStarted = true;
       followSoloist();
     } catch (err) {
-      drawSoloist({ text: err.message || String(err), tone: "bad", busy: false, update: "Try again", detail: "Nothing was changed." });
+      drawUpdate("soloist", { text: err.message || String(err), tone: "bad", busy: false, update: "Try again", detail: "Nothing was changed." });
     }
   }
 
   // ---- Code from GitHub ----
-  async function checkCode() {
-    const status = $("code-status");
-    const list = $("code-commits");
-    $("check").disabled = true;
-    $("update").disabled = true;
-    status.textContent = "Checking GitHub...";
-    list.replaceChildren();
+  const CODE_STAGES = {
+    download: "Downloading the update...",
+    check: "Checking that the new version starts...",
+    install: "Installing the new files...",
+    restart: "Restarting the web interface..."
+  };
+  const CODE_RESULT_SECONDS = 600;  // a finished update stays the headline this long; the page checks GitHub on every load
+  const CODE_LOST_SECONDS = 90;     // a restart takes a few seconds; after this long something is wrong
+  let codeTimer = null;
+  let codeLostSince = null;
+
+  function codeView(info) {
+    const last = info.last_update;
+    const now = "Installed: " + info.current + " (" + info.branch + ").";
+    if (last && last.state === "failed" && info.update_available) {
+      return { text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: "Try again",
+        detail: now + " Tried " + when(last.at) + "." };
+    }
+    if (info.update_available) {
+      return { text: info.count === 1 ? "An update is available." : "An update with " + info.count + " changes is available.",
+        tone: "warn", busy: false, update: "Update to " + info.latest,
+        detail: now + " The web interface restarts during the update." };
+    }
+    if (last && last.state === "installed") {
+      if (last.age < CODE_RESULT_SECONDS) {
+        return { text: "Updated to " + last.to + ".", tone: "ok", busy: false, update: null,
+          detail: (last.from ? "Previous version: " + last.from + ". " : "") + "Finished " + when(last.at) + "." };
+      }
+      return { text: "The web interface is up to date.", tone: "ok", busy: false, update: null,
+        detail: now + " Last updated " + when(last.at) + "." };
+    }
+    return { text: "The web interface is up to date.", tone: "ok", busy: false, update: null, detail: now };
+  }
+
+  function drawCommits(info) {
+    const rows = (info.update_available ? info.commits : []).map(function (subject) {
+      const item = document.createElement("li");
+      item.textContent = subject;
+      return item;
+    });
+    if (rows.length && info.count > rows.length) {
+      const more = document.createElement("li");
+      more.textContent = "and " + (info.count - rows.length) + " more";
+      rows.push(more);
+    }
+    $("code-commits").replaceChildren.apply($("code-commits"), rows);
+  }
+
+  function showCodeProgress(info) {
+    drawCommits({});
+    $("code-installer").hidden = true;
+    drawUpdate("code", { text: CODE_STAGES[info.stage] || "Starting the update...", tone: "", busy: true, update: null,
+      detail: "This page reloads when the update is done." });
+  }
+
+  function followCode() {
+    clearTimeout(codeTimer);
+    codeTimer = setTimeout(pollCode, 1000);
+  }
+
+  // asks for the step until the update is over; the web service itself restarts on the way
+  async function pollCode() {
     try {
-      const info = await api("/api/code/update");
-      if (info.update_available) {
-        status.textContent = "Update available on " + info.branch + ": " + info.current + " to " + info.latest + ".";
-        info.commits.forEach(function (subject) {
-          const item = document.createElement("li");
-          item.textContent = subject;
-          list.append(item);
-        });
-        $("update").disabled = false;
+      const info = await api("/api/code/status");
+      codeLostSince = null;
+      if (info.updating) {
+        showCodeProgress(info);
+        followCode();
+      } else if (info.last_update && info.last_update.state === "failed") {
+        const last = info.last_update;
+        drawUpdate("code", { text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: "Try again",
+          detail: "Installed: " + last.from + "." });
       } else {
-        status.textContent = "Up to date (" + info.branch + ", " + info.current + ").";
+        reloadUpdates();  // the new page files; the reloaded page shows the result
       }
     } catch (err) {
-      showError(status, err);
-    } finally {
-      $("check").disabled = false;
+      if (err.message === "sign in required") { reloadUpdates(); return; }  // the restart ended the session
+      codeLostSince = codeLostSince || Date.now();
+      if (Date.now() - codeLostSince > CODE_LOST_SECONDS * 1000) {
+        drawUpdate("code", { text: "The web interface has not come back.", tone: "bad", busy: true, update: null,
+          detail: "Restart the Pi, or check that this device is on the same network. This page keeps trying." });
+      } else {
+        showCodeProgress({ stage: "restart" });
+      }
+      followCode();
+    }
+  }
+
+  function reloadUpdates() {
+    history.replaceState(null, "", "#updates");  // come back to this section, not to the top
+    window.location.reload();
+  }
+
+  async function checkCode() {
+    drawCommits({});
+    drawUpdate("code", { text: "Checking GitHub...", tone: "", busy: true, update: null, detail: "" });
+    try {
+      const info = await api("/api/code/update");
+      if (info.updating) {
+        showCodeProgress(info);
+        followCode();
+        return;
+      }
+      drawUpdate("code", codeView(info));
+      drawCommits(info);
+      $("code-command").textContent = "sudo bash " + info.source + "/install.sh";
+      $("code-installer").hidden = !info.installer;
+    } catch (err) {
+      drawUpdate("code", { text: err.message || String(err), tone: "bad", busy: false, update: null, detail: "" });
     }
   }
 
   async function updateCode() {
-    if (!window.confirm("Update the web interface from GitHub now? The page reloads in a few seconds.")) return;
-    $("update").disabled = true;
-    $("check").disabled = true;
-    $("code-status").textContent = "Updating...";
+    if (!window.confirm("Update the web interface from GitHub now? This page reloads when it is done.")) return;
+    showCodeProgress({});
     try {
       await api("/api/code/update", { body: { confirm: true } });
-      $("code-status").textContent = "Updated. Restarting the web service...";
-      setTimeout(function () { window.location.reload(); }, 6000);
+      followCode();
     } catch (err) {
-      showError($("code-status"), err);
-      $("check").disabled = false;
+      drawUpdate("code", { text: err.message || String(err), tone: "bad", busy: false, update: "Try again", detail: "Nothing was changed." });
     }
   }
 
@@ -399,8 +481,8 @@
   $("save-general").addEventListener("click", function () { saveGeneral(); });
   $("save-gpio").addEventListener("click", function () { saveGpio(); });
   $("save-updates").addEventListener("click", function () { saveUpdates(); });
-  $("check").addEventListener("click", checkCode);
-  $("update").addEventListener("click", updateCode);
+  $("code-check").addEventListener("click", checkCode);
+  $("code-update").addEventListener("click", updateCode);
   $("soloist-check").addEventListener("click", checkSoloist);
   $("soloist-update").addEventListener("click", updateSoloist);
 

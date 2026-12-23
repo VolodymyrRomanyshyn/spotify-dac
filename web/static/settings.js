@@ -344,14 +344,17 @@
     const last = info.last_update;
     if (info.error) return { text: info.error, tone: "bad", busy: false, update: null, detail: "" };
     const now = "Installed: " + info.current + " (" + info.branch + ").";
-    if (last && last.state === "failed" && info.update_available) {
+    const failed = last && last.state === "failed";
+    // like every result, a failure is the headline until the next check: that one can have found a repaired version
+    if (failed && info.update_available && !justChecked && last.at >= (info.checked_at || 0)) {
       return { text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: "Try again",
         detail: now + " Tried " + when(last.at) + "." };
     }
     if (info.update_available) {
       return { text: info.count === 1 ? "An update is available." : "An update with " + info.count + " changes is available.",
         tone: "warn", busy: false, update: "Update to " + info.latest,
-        detail: now + " The web interface restarts during the update." };
+        detail: now + (failed && last.to === info.latest ? " This version could not be installed before: " + (last.reason || "") : "") +
+          " The web interface restarts during the update." };
     }
     // a result is the headline until the next check
     if (last && last.state === "installed" && !justChecked && last.at >= (info.checked_at || 0)) {

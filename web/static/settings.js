@@ -314,7 +314,10 @@
   }
 
   async function updateSoloist() {
-    if (!window.confirm("Update Soloist now? Spotify stops for a few seconds while it restarts.")) return;
+    const name = $("soloist-update").textContent.replace(/^Update to /, "Update to Soloist ");
+    const sure = await confirmAction(name === "Try again" ? "Try the Soloist update again?" : name + "?",
+      "Spotify stops playing for a few seconds while Soloist restarts. Your settings stay as they are.", "Update");
+    if (!sure) return;
     drawUpdate("soloist", soloistView({ updating: true }));
     try {
       await api("/api/soloist/update", { body: {} });
@@ -439,7 +442,10 @@
   }
 
   async function updateCode() {
-    if (!window.confirm("Update the web interface from GitHub now? This page reloads when it is done.")) return;
+    const sure = await confirmAction("Update the web interface?",
+      "It restarts during the update, and this page reloads when it is done. Changes on this page that you have not saved are lost.",
+      "Update");
+    if (!sure) return;
     showCodeProgress({});
     try {
       await api("/api/code/update", { body: { confirm: true } });

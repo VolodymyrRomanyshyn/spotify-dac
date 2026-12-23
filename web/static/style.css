@@ -118,13 +118,17 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
   border-radius: 11px; color: var(--muted); font-size: 15px; font-weight: 600; text-align: center;
 }
 .segment[aria-pressed="true"] { background: var(--pick); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
-.segment-icon { position: relative; flex: none; }
-.segment .live-dot {
-  display: none; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
-  box-shadow: 0 0 0 2px var(--raised);  /* a gap between the dot and the icon, in the colour behind them */
+/* the sources: the keys of a car radio, dark in the light theme too. The key that is pressed is raised, and the name of
+   the source that plays is lit from behind. */
+.console { background: #0c0e10; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.12); }
+.console .segment { background: #16191d; color: #858e98; transition: color 0.25s, text-shadow 0.25s; }
+.console .segment[aria-pressed="true"] {
+  background: linear-gradient(#343a41, #1d2126); color: #b4bbc3;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
 }
-.segment[aria-pressed="true"] .live-dot { box-shadow: 0 0 0 2px var(--pick); }
-.segment.live .live-dot { display: block; }
+.console .segment.live { color: #fff; text-shadow: 0 0 1px rgba(255, 255, 255, 0.9), 0 0 6px rgba(225, 240, 255, 0.85), 0 0 14px rgba(170, 210, 255, 0.6); }
+.console .segment svg { transition: filter 0.25s; }
+.console .segment.live svg { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.8)) drop-shadow(0 0 4px rgba(200, 225, 255, 0.8)); }
 
 .thumb {
   width: 48px; height: 48px; flex: none; overflow: hidden; border-radius: 10px; display: flex; align-items: center; justify-content: center;

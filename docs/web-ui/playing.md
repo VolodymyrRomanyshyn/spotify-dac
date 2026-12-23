@@ -5,7 +5,7 @@ The player, and the first screen of the app.
 ```
 +----------------------------------+
 |        device name               |
-|  ( *Spotify | Radio | AirPlay )  |   the dot on the icon marks the source that plays
+|  ( Spotify | Radio | AirPlay )   |   the name of the source that plays is lit, like a key of a car radio
 |        +----------------+        |
 |        |                |        |
 |        |     cover      |        |

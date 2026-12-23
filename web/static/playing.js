@@ -15,15 +15,13 @@ const playingScreen = (function () {
   warning.href = "#/settings/status";
   warning.hidden = true;
 
-  const switcher = el("div", "segments");
+  const switcher = el("div", "segments console");
   switcher.setAttribute("role", "group");
   switcher.setAttribute("aria-label", "Source");
   const sourceButtons = {};
   Object.keys(NAMES).forEach(function (name) {
     const button = textButton("", function () { live.setSource(name); }, "segment");
-    const sign = el("span", "segment-icon");  // the dot of the source that plays sits on the icon: the label never moves
-    sign.append(icon(name, 20), el("span", "live-dot"));
-    button.append(sign, el("span", "", NAMES[name]));
+    button.append(icon(name, 20), el("span", "", NAMES[name]));
     sourceButtons[name] = button;
     switcher.append(button);
   });

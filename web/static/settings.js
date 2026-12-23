@@ -214,63 +214,117 @@
     }
   }
 
-  // ---- Code from GitHub ----
   // ---- Soloist: shown only when Spotify is on and Soloist is installed ----
-  function showSoloist(info) {
-    $("soloist-block").hidden = !info.available;
-    if (!info.available) return;
-    const status = $("soloist-status");
-    const newer = info.check === "newer";
-    if (info.updating) status.textContent = "Updating Soloist...";
-    else if (newer) status.textContent = "A newer Soloist is available. Installed: " + info.installed + ".";
-    else if (info.check === "up-to-date") status.textContent = "Up to date (" + info.installed + ").";
-    else status.textContent = "Installed: " + info.installed + ". Not checked yet.";
-    $("soloist-check").disabled = info.updating;
-    $("soloist-update").disabled = info.updating || !newer;
-    followSoloist(info.updating);
+  const SOLOIST_STAGES = {
+    download: "Downloading the new version...",
+    install: "Installing the new version...",
+    restart: "Restarting Soloist..."
+  };
+  let soloistTimer = null;
+  let soloistStarted = false;  // an update was started or seen running on this page, and its result is awaited
+
+  function version(number) { return number ? "Soloist " + number : "Soloist"; }
+  function when(seconds) {
+    return new Date(seconds * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   }
 
-  // one refresh timer at a time: while an update runs, the page asks again every 5 seconds
-  let soloistTimer = null;
-  function followSoloist(updating) {
+  // What the section says: {text, tone, detail, busy, update}. "update" is the label of the update button, or null.
+  function soloistView(info) {
+    const last = info.last_update;
+    const newer = info.check === "newer";
+    const installed = "Installed: " + (info.version || info.installed) + ".";
+    if (info.updating) {
+      return { text: SOLOIST_STAGES[info.stage] || "Starting the update...", tone: "", busy: true, update: null,
+        detail: "Spotify stops for a few seconds when Soloist restarts. You can leave this page; the update continues." };
+    }
+    if (soloistStarted && !last) {
+      return { text: "The update ended without a result.", tone: "warn", busy: false, update: null,
+        detail: installed + " Check for updates to see whether it worked." };
+    }
+    // a result is the headline until the next check
+    if (last && last.at >= (info.checked_at || 0)) {
+      if (last.state === "failed") {
+        return { text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: newer ? "Try again" : null,
+          detail: installed + " Tried " + when(last.at) + "." };
+      }
+      if (last.state === "installed") {
+        return { text: "Updated to " + version(last.to || info.version) + ".", tone: "ok", busy: false, update: null,
+          detail: (last.from ? "Previous version: " + last.from + ". " : "") + "Finished " + when(last.at) + "." };
+      }
+    }
+    if (newer) {
+      return { text: (info.latest ? version(info.latest) : "A newer Soloist") + " is available.", tone: "warn", busy: false,
+        update: info.latest ? "Update to " + info.latest : "Update Soloist",
+        detail: installed + " Spotify stops for a few seconds during the update." };
+    }
+    const checked = info.checked_at ? " Checked " + when(info.checked_at) + "." : "";
+    if (info.check === "up-to-date") {
+      return { text: "Soloist is up to date.", tone: "ok", busy: false, update: null, detail: installed + checked };
+    }
+    return { text: "Not checked for updates yet.", tone: "", busy: false, update: null, detail: installed };
+  }
+
+  function drawSoloist(view) {
+    const status = $("soloist-status");
+    if (status.textContent !== view.text) status.textContent = view.text;  // unchanged text is not read aloud again
+    status.className = "update-state " + view.tone;
+    $("soloist-detail").textContent = view.detail;
+    $("soloist-progress").hidden = !view.busy;
+    $("soloist-check").disabled = view.busy;
+    $("soloist-update").hidden = !view.update;
+    if (view.update) $("soloist-update").textContent = view.update;
+  }
+
+  // one refresh timer at a time: while an update runs, the page asks again every 2 seconds
+  function followSoloist() {
     clearTimeout(soloistTimer);
-    soloistTimer = updating ? setTimeout(loadSoloist, 5000) : null;
+    soloistTimer = setTimeout(loadSoloist, 2000);
+  }
+
+  function showSoloist(info) {
+    $("soloist-block").hidden = !info.available && !info.updating;
+    if (info.updating) soloistStarted = true;
+    drawSoloist(soloistView(info));
+    if (info.updating) followSoloist();
+    else soloistStarted = false;
   }
 
   async function loadSoloist() {
     try {
       showSoloist(await api("/api/soloist"));
     } catch (err) {
-      $("soloist-block").hidden = true;  // the section stays hidden when Soloist cannot be asked
+      if (!soloistStarted) {
+        $("soloist-block").hidden = true;  // the section stays hidden when Soloist cannot be asked
+        return;
+      }
+      drawSoloist({ text: "Waiting for the Pi to answer...", tone: "warn", busy: true, update: null,
+        detail: "The update continues on the Pi. This page shows the result when the Pi answers." });
+      followSoloist();
     }
   }
 
   async function checkSoloist() {
-    $("soloist-check").disabled = true;
-    $("soloist-update").disabled = true;
-    $("soloist-status").textContent = "Checking Soloist (downloads the archive, may take a minute)...";
+    drawSoloist({ text: "Checking for a newer Soloist...", tone: "", busy: true, update: null, detail: "This can take a minute." });
     try {
       showSoloist(await api("/api/soloist/check", { body: {} }));
     } catch (err) {
-      showError($("soloist-status"), err);
-      $("soloist-check").disabled = false;
+      drawSoloist({ text: err.message || String(err), tone: "bad", busy: false, update: null, detail: "Nothing was changed." });
     }
   }
 
   async function updateSoloist() {
-    if (!window.confirm("Update Soloist now? Music stops for about a minute while it restarts.")) return;
-    $("soloist-update").disabled = true;
-    $("soloist-check").disabled = true;
+    if (!window.confirm("Update Soloist now? Spotify stops for a few seconds while it restarts.")) return;
+    drawSoloist(soloistView({ updating: true }));
     try {
       await api("/api/soloist/update", { body: {} });
-      $("soloist-status").textContent = "Updating Soloist...";
-      followSoloist(true);
+      soloistStarted = true;
+      followSoloist();
     } catch (err) {
-      showError($("soloist-status"), err);
-      $("soloist-check").disabled = false;
+      drawSoloist({ text: err.message || String(err), tone: "bad", busy: false, update: "Try again", detail: "Nothing was changed." });
     }
   }
 
+  // ---- Code from GitHub ----
   async function checkCode() {
     const status = $("code-status");
     const list = $("code-commits");

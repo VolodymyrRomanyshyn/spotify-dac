@@ -39,8 +39,11 @@ Desktop: section list on the left, the open section on the right.
 - **Update after (days)** (`SOLOIST_UPDATE_AFTER_DAYS`, 1–89): automatic Soloist updates happen only when
   the installed build is at least this old. Builds expire after 90 days.
 - **Soloist version:** shows the installed version and a **Check for update** button. The check compares
-  the latest archive on Spotify's server with the installed one. If a newer build exists, **Update now**
-  appears (asks to confirm, then installs and restarts Soloist).
+  the latest archive on Spotify's server with the installed one. If a newer build exists, **Update to
+  (version)** appears (asks to confirm, then installs and restarts Soloist). While it runs, the page shows
+  the step (download, install, restart). It ends with "Updated to (version)", or with the reason it failed
+  and **Try again**. The result stays until the next check. An update counts as done only when Soloist runs
+  again. The updater records it in `/var/lib/spotify-dac/soloist.update`.
 
 ### Internet radio
 - Enabled: on or off. When off, the radio is hidden from Home.

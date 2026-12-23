@@ -371,3 +371,10 @@ dialog.modal h2 { margin-top: 0; }
 main.is-loading > section.card { display: none; }
 .page-loading .dot { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+
+/* Settings: the state of an update, with a bar while it runs */
+.update-state { font-weight: 600; margin: 4px 0 0; }
+.update-state.ok { color: var(--ok); }
+.update-state.warn { color: var(--warn); }
+.update-state.bad { color: var(--error); }
+.update-progress { display: block; width: 100%; margin: 10px 0 0; accent-color: var(--accent); }

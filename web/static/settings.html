@@ -165,12 +165,13 @@
 
       <div id="soloist-block" hidden>
         <h3>Soloist (Spotify)</h3>
-        <p id="soloist-status" class="muted">Checking Soloist...</p>
+        <p id="soloist-status" class="update-state" role="status">Reading the Soloist version...</p>
+        <progress id="soloist-progress" class="update-progress" aria-label="Soloist update" hidden></progress>
+        <p id="soloist-detail" class="muted"></p>
         <div class="actions">
           <button id="soloist-check" class="ctl" type="button">Check for updates</button>
-          <button id="soloist-update" class="ctl main" type="button" disabled>Update Soloist</button>
+          <button id="soloist-update" class="ctl main" type="button" hidden>Update Soloist</button>
         </div>
-        <p class="muted">Music stops for about a minute while Soloist restarts.</p>
       </div>
     </section>
   </main>

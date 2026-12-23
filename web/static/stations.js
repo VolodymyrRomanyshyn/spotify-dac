@@ -168,12 +168,18 @@ const stationsScreen = (function () {
         if (other) { if (step < 0) row.after(other); else row.before(other); readOrder(); row.scrollIntoView({ block: "nearest" }); }
       });
       handle.addEventListener("pointerdown", function (event) { startDrag(event, row, handle); });
+      // iOS takes a finger that rests here for a long press and ends the drag; only this stops it, not "pointerdown"
+      handle.addEventListener("touchstart", function (event) { event.preventDefault(); }, { passive: false });
+      handle.addEventListener("contextmenu", function (event) { event.preventDefault(); });
       return row;
     }));
   }
   function readOrder() { order = Array.from(mine.children).map(function (row) { return row.station; }); }
+  let dragging = false;
   function startDrag(event, row, handle) {
     event.preventDefault();
+    if (dragging || event.button) return;  // one row at a time, and not with the right mouse button
+    dragging = true;
     handle.setPointerCapture(event.pointerId);
     row.classList.add("dragging");
     let y = event.clientY, frame = 0;
@@ -189,6 +195,7 @@ const stationsScreen = (function () {
       row.style.transform = "translateY(" + (y - grabbed - row.getBoundingClientRect().top) + "px)";
     }
     function follow() {
+      if (!row.isConnected) { end(); return; }  // the list was closed during the drag
       // near the top or the bottom of the screen the list scrolls along
       const edge = y < 110 ? -8 : y > window.innerHeight - 150 ? 8 : 0;
       if (edge) { window.scrollBy(0, edge); place(); }
@@ -196,6 +203,7 @@ const stationsScreen = (function () {
     }
     function moved(e) { y = e.clientY; place(); }
     function end() {
+      dragging = false;
       cancelAnimationFrame(frame);
       handle.removeEventListener("pointermove", moved);
       handle.removeEventListener("pointerup", end);

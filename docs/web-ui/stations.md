@@ -17,7 +17,8 @@ The Stations tab has two parts: **My stations** and **Find new**. It is hidden w
 
 - **A tap** plays the station. Spotify and AirPlay stop. The row says "Connecting...", then "Playing".
 - **"..."** opens a sheet with Edit and Delete. Delete asks first.
-- **Reorder** shows a handle on each row: drag it, or use the arrow keys. **Done** saves the order once. The order is
+- **Reorder** shows a handle on each row: drag it (the whole right end of the row takes the
+  finger), or use the arrow keys. **Done** saves the order once. The order is
   also used on the Playing screen.
 - **+** opens the form for a station that is not in the catalog.
 

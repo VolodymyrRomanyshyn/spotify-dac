@@ -26,6 +26,8 @@ computer when there is more. How the server works: [../web-ui-plan.md](../web-ui
 +----------------------------------+
 ```
 
+- **Text is not selectable**, so that a finger that rests on the screen does not start a selection. Text fields and
+  the installer command in Updates are: there people copy and paste.
 - **Tabs** are at the bottom on a phone. From 768 px wide they are a column at the side, and from 1000 px the
   Settings list and the open part are next to each other.
 - **The mini player** shows what plays, with its main button. A tap opens the Playing screen.

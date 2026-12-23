@@ -17,7 +17,7 @@ import traceback
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import airplay
+from . import airplay, spotify
 from .common import systemctl, SOLOIST_CTL, SOLOIST_USER, ApiError, feature_on, run
 
 AIRPLAY_UNIT = "spotify-dac-airplay.service"
@@ -212,6 +212,7 @@ def post_play(req):
     if not mpv:
         raise ApiError(503, "mpv is not installed; the installer adds it with the radio feature")
     user = _soloist_user()
+    spotify.end_jump()
     with _lock:
         _stop_current()
         run(SOLOIST_CTL + ["pause"])  # ignore the answer: Spotify may already be paused

@@ -58,6 +58,7 @@ A title that is only a file name (`playlist.m3u8`) is shown as "Live".
 The next 10 songs. A tap plays a song and keeps the playlist: Soloist has no command to jump to a song of the queue, so
 the Pi skips the songs before it, one by one. That takes a moment for a song further down, and the skipped songs
 can be heard for a very short time. Songs before the chosen one are gone from the queue, as with the next button.
+Another choice on the way (pause, next, a station, AirPlay) ends it: the newest choice wins.
 
 ## Volume
 

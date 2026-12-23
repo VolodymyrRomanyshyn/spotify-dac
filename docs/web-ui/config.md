@@ -1,110 +1,73 @@
-# Config page
+# Settings
 
-Every setting, in sections. Each section saves on its own. Hardware (pins, the case, the sound card)
-is changed through the **Case** and **Plugins** sections, which are validated before saving.
+A list, and one screen for each part. On a phone the part opens over the list; from 1000 px wide both are side by side.
+Switches, colours and the volume are saved at once. Text and numbers open a small form with Save.
 
-## Layout
+| Part | Address | What it has |
+|---|---|---|
+| Status | `#/settings/status` | see [status.md](status.md); its line in the list says whether everything runs |
+| Sources | `#/settings/sources` | Spotify, radio and AirPlay on or off; the Spotify API key |
+| Name and volume | `#/settings/device` | device name, default volume |
+| Appearance | `#/settings/look` | light or dark, accent colour |
+| Wi-Fi and hotspot | `#/settings/wifi` | see [../network-settings.md](../network-settings.md) |
+| Updates | `#/settings/updates` | the web interface, Soloist, automatic updates |
+| Case and pins | `#/settings/pins` | case, its pins, the fan |
+| Sign out | | only when the web interface uses a password |
 
-Phone (one section open at a time):
+## Sources
 
-```
-+------------------------------------+
-| RPI-PI-DAC+            [Dark] [⚙]  |
-+------------------------------------+
-|  ▾ Spotify                         |
-|    Enabled            [ on ]       |
-|    Device name        [RPI-PI-DAC+] |
-|    API key            set  [Replace] |
-|    Soloist restart    [Apply now]  |
-|                                    |
-|  ▸ Internet radio                  |
-|  ▸ Plugins                         |
-|  ▸ Case                            |
-|  ▸ Sound card (read only)          |
-|  ▸ Updates                         |
-|  ▸ Web interface                   |
-+------------------------------------+
-| Home   Spotify   Radio   Config    |
-+------------------------------------+
-```
+- A source that is off is hidden in the app and its service is stopped. At least one stays on. Turning off the source
+  that plays asks first. A source that is not installed is not in the list.
+- Under Spotify: online, not logged in, or offline.
+- **API key:** "Saved" or "Not set". It can be replaced, and is never shown.
 
-Desktop: section list on the left, the open section on the right.
+## Name and volume
 
-## Sections
+- **Device name** (`DEVICE_NAME`): 1-32 characters: letters, digits, spaces, `-`, `_`, `+`. Spotify restarts after a change.
+- **Default volume** (`DEFAULT_VOLUME`, 0-100): the level after every start of the box. It does not change the level now.
 
-### Spotify
-- Enabled: on or off. When off, Spotify is hidden from Home and Soloist is stopped.
-- Device name (`DEVICE_NAME`).
-- API key: shows `set` or `not set`. Write-only; typing a new key replaces it.
-- **Update after (days)** (`SOLOIST_UPDATE_AFTER_DAYS`, 1–89): automatic Soloist updates happen only when
-  the installed build is at least this old. Builds expire after 90 days.
-- **Soloist version:** shows the installed version and a **Check for update** button. The check compares
-  the latest archive on Spotify's server with the installed one. If a newer build exists, **Update to
-  (version)** appears (asks to confirm, then installs and restarts Soloist). While it runs, the page shows
-  the step (download, install, restart). It ends with "Updated to (version)", or with the reason it failed
-  and **Try again**. The result stays until the next check. An update counts as done only when Soloist runs
-  again. The updater records it in `/var/lib/spotify-dac/soloist.update`.
+## Appearance
 
-### Internet radio
-- Enabled: on or off. When off, the radio is hidden from Home.
-- Station list: a link to the **Radio** page, where stations are added and changed.
+- **Light or dark:** System, Light or Dark. Kept in this browser only.
+- **Accent colour** (`ACCENT_COLOR`): for everyone who uses the box.
 
-### Plugins
-- A list of installed plugins, each with enable/disable, edit and delete.
-- **Add plugin** picks a type and opens its JSON form.
-- Each plugin's settings are shown as a form, with a **Show JSON** view.
-- See [plugins.md](plugins.md) for the format and the rules.
+## Updates
 
-### Case
-- A selector with one choice: `none`, `nespi` (RetroFlag NESPi Case+), and other cases as they are added.
-- Choosing a case shows its JSON settings (power switch, reset, LED, power enable, safe shutdown,
-  update trigger, poweroff mode).
-- Changing the case or its pins needs the installer. The section shows the command and does not
-  change hardware itself.
+**Web interface** and **Soloist** work the same way. The screen shows the installed version and the last known answer.
+**Check for updates** asks GitHub or Spotify; opening the screen does not. When there is a newer version, **Update to
+(version)** appears and asks first. While it runs the screen shows each step, then "Updated to (version)", or the reason
+it failed with **Try again**.
 
-### Sound card (read only)
-- Shows the DAC type and overlay. Changed with the installer.
+Web interface:
 
-### Volume
-- **Default volume** (`DEFAULT_VOLUME`, 0–100): the level used until the volume is first changed
-  Default 25%. After that the shared level is the last one set, from either source.
+- **Show changes** opens the list of changes. It is folded by default.
+- The steps are: download, check that the new version starts, copy the files, restart. A version that cannot start is not
+  installed. The app reloads when the restarted service answers.
+- An update copies only `web/` and `radio/`. When it also changes `install.sh`, `bin/`, `files/` or `lib/`, the screen shows the
+  installer command until the installer has run.
+- The result is kept in `/var/lib/spotify-dac/code.update`, and the time of the last check that GitHub answered in
+  `/var/lib/spotify-dac/code.check`.
 
-### Updates
-- Update trigger (`poweroff`, `boot`, `none`), Soloist update days, APT upgrade and its days.
-- Changes are applied at the next update run.
-- **Code from GitHub:** **Check for updates** asks GitHub; opening the page does not, it shows the installed
-  version and the last known answer. When the branch on GitHub is ahead, the page offers **Update to
-  (commit)**; **Show changes** opens the list of changes, which is folded by default. The page shows each step: download, check that the new version starts, copy the files, restart.
-  It reloads when the restarted web service answers, and then shows "Updated to (commit)". A failed update
-  shows the reason and **Try again**; a version that cannot start is not installed.
-- The update copies only `web/` and `radio/`. When it also changes `install.sh`, `bin/`, `files/` or `lib/`,
-  the page shows the installer command until the installer has run.
-- The result is kept in `/var/lib/spotify-dac/code.update`, and the time of the last check that GitHub
-  answered in `/var/lib/spotify-dac/code.check`.
+Soloist:
 
-### Web interface
-- Port, and the web password (change; needs the current password).
+- Shown when Spotify is on. The check downloads the latest archive and compares it with the installed one. Builds expire
+  after 90 days.
+- An update counts as done only when Soloist runs again. The updater records it in `/var/lib/spotify-dac/soloist.update`.
 
-## Save flow
+**Automatic updates:** Soloist after 1-89 days (`SOLOIST_UPDATE_AFTER_DAYS`), system packages after 0-365 days
+(`APT_UPGRADE_AFTER_DAYS`). When they run (at power off, at boot, never) is chosen in the installer.
 
-1. Each section has its own **Save** button. Only that section's fields are sent.
-2. The backend checks every value. Errors are shown under the fields; nothing is saved.
-3. Saved values that need a restart show **Apply now**, which restarts only the affected service.
-4. A plugin's enable/disable takes effect on save.
+## Case and pins
 
-## Field rules
+- **Case:** RetroFlag NESPi Case+, or none. With the case: the pins of the power switch, the reset button and the LED.
+  Power enable is shown only; the installer sets it.
+- **Fan** on a GPIO pin: on or off, and its pin.
+- Pins are 0-27, each used once, and not one of the pins of the sound card. They are saved together with **Save**, because
+  they are checked against each other. The services that use them restart.
+- The sound card is changed with the installer.
 
-- **Device name:** 1–32 characters, letters, digits, spaces, `-`, `_`, `+`.
-- **Soloist update days:** 1–89. **APT days:** 0–365.
-- **Fan:** `offTemp` < `onTemp`, at least 5 °C apart. Pins 0–27, not used by another plugin or the HAT.
-- **Pins:** whole numbers 0–27; no duplicates across plugins and the case.
+## Requests
 
-## States
-
-| State | What the user sees |
-|---|---|
-| Loading | Skeleton fields |
-| Unsaved changes | Section's Save enabled; leaving the section asks to discard |
-| Validation error | Red text under the field; nothing saved |
-| Saved, restart needed | Green "Saved" with **Apply now** |
-| Plugin cannot start | Red note with the service's error line |
+`GET` and `POST /api/config`, `GET /api/features`, `GET /api/device`, `GET` and `POST /api/hardware`, `GET /api/code/status`,
+`GET` and `POST /api/code/update`, `GET /api/soloist`, `POST /api/soloist/check`, `POST /api/soloist/update`, `/api/network` and
+the addresses under it.

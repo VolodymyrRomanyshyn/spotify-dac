@@ -71,7 +71,7 @@ raspberry_spotify_dac/
   docs/
     README.md                 index of the docs
     web-ui-plan.md
-    web-ui/                   page drafts and the plugin model
+    web-ui/                   the screens of the web app
     structure.md              this file
     nespi-wiring.md
 ```

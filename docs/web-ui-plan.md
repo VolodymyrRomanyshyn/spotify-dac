@@ -1,6 +1,7 @@
 # Web UI and internet radio: draft plan
 
-Status: implemented; merged into `main`.
+Status: implemented; merged into `main`. The pages described here have become one app with three tabs; how it looks and
+works now is in [web-ui/](web-ui/README.md).
 
 ## Goals
 
@@ -49,6 +50,7 @@ The backend is a small set of JSON endpoints, one per job.
 |---|---|---|
 | POST | `/api/login`, `/api/logout` | Session login (only when `WEB_USE_PASSWORD=yes`) |
 | GET | `/api/status` | Services, Soloist, DAC rate and format, volume, temperature, throttling, update log |
+| GET | `/api/now` | Everything the player shows, in one answer: Spotify, radio, AirPlay and the volume |
 | GET | `/api/spotify/now` | Track, cover URL, progress, play state (from `soloist ctl now --json`) |
 | POST | `/api/spotify/control` | `play`, `pause`, `next`, `prev` (and volume, once checked) |
 | GET | `/api/spotify/update` | Check for a newer Soloist build (SHA-256 of the latest archive vs installed) |

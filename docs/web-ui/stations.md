@@ -1,63 +1,45 @@
-# Internet radio page
+# Stations
 
-Pick a station from a list and play it on the same DAC as Spotify.
-
-## Layout
-
-Phone:
+The Stations tab has two parts: **My stations** and **Find new**. It is hidden while the radio is off.
 
 ```
-+------------------------------------+
-| RPI-PI-DAC+            [Dark] [⚙]  |
-+------------------------------------+
-|  Now playing                       |
-|  [logo]  Station name  ■ Stop      |   shown only while playing
-|          Stream title, if any      |
-+------------------------------------+
-|  Stations                  [+ Add] |
-|  +------------------------------+  |
-|  | [logo] Jazz FM        ▶      |  |   row: logo, name, genre, play
-|  |        Jazz                  |  |
-|  +------------------------------+  |
-|  | [logo] Classic 100    ▶      |  |
-|  |        Classical             |  |
-|  +------------------------------+  |
-+------------------------------------+
-| Home   Spotify   Radio   Config    |
-+------------------------------------+
++----------------------------------+
+|  Stations           Reorder   +  |
+|  ( My stations  |  Find new )    |
+|  [logo] RMF Rock            ...  |   a tap plays the station
+|         Rock                     |
+|  [logo] Radio Krakow        ...  |   "..." opens Edit and Delete
+|         Playing                  |
++----------------------------------+
 ```
 
-Desktop: station list on the left, the "Now playing" card and the add form on the right.
+## My stations
 
-## Content
+- **A tap** plays the station. Spotify and AirPlay stop. The row says "Connecting...", then "Playing".
+- **"..."** opens a sheet with Edit and Delete. Delete asks first.
+- **Reorder** shows a handle on each row: drag it, or use the arrow keys. **Done** saves the order once. The order is
+  also used on the Playing screen.
+- **+** opens the form for a station that is not in the catalog.
 
-| Element | Source |
+| Field | Rule |
 |---|---|
-| Station list | `GET /api/radio/stations` (from `/etc/spotify-dac/radio.json`) |
-| Logo | Station's `logo` URL; a letter badge when missing |
-| Now playing | Local state after `POST /api/radio/play` |
-| Stream title | Not in v1; shown only if mpv reports it |
+| Name | required |
+| Stream address | required, `http://` or `https://` |
+| Genre | optional |
+| Logo address | optional; without it the initials are shown |
+| Backup addresses | optional, one on each line, 10 at most; tried in turn when the stream address does not answer |
 
-## Actions
+The server checks the list before it saves it, and the form shows its message.
 
-| Control | Request |
-|---|---|
-| ▶ on a station | `POST /api/radio/play` with the station id. Spotify is paused first. |
-| ■ Stop | `POST /api/radio/stop` |
-| + Add | Opens the add form (below). Saves to the station list. |
-| Edit / delete a station | Long-press or ⋮ menu. Not in v1 if time is short. |
+## Find new
 
-## Managing stations
+Search in the catalogs of RMF ON and Eska. The search starts 0.3 s after the last letter. **Add** puts a station at the
+end of My stations. The first 60 results are shown.
 
-Stations are added and changed on this page. The Config page only turns the radio on or off.
+## Requests
 
-- **Manage stations** opens the station editor: a list with **Edit** and **Delete** for each row.
-- **Edit** opens the same form as **Add**, filled in. Changes are saved to `radio.json` at once.
-- **Delete** asks to confirm. Deleting the station that is playing stops playback first.
-- **Reorder:** drag a row (desktop) or use the ↑ ↓ buttons (phone). The order shows on Home.
-- **Import / export:** the station list as a JSON file, so it can be backed up.
-
-Station record:
+`GET` and `PUT /api/radio/stations` (the whole list), `GET /api/radio/catalog`, `POST /api/radio/play`,
+`POST /api/radio/stop`. The list is stored in `/etc/spotify-dac/radio.json`:
 
 ```json
 {
@@ -69,29 +51,9 @@ Station record:
 }
 ```
 
-## Add-station form
-
-- Fields: name (required), stream URL (required, must start with `http://` or `https://`),
-  genre (optional), logo URL (optional).
-- The URL is checked by the backend before it is saved. A bad URL shows an error under the field.
-- Save writes to `radio.json`. The new station appears at the end of the list.
-
-## States
-
-| State | What the user sees |
-|---|---|
-| No stations | "No stations yet. Add one." |
-| Starting | Play button spins; the row is marked "Connecting..." |
-| Playing | Station row highlighted; Now playing card shows the name |
-| Stream failed | Row shows "Could not play this station"; Spotify stays paused |
-| Stream dropped while playing | "Reconnecting..." with **Stop**; the station is started again, see below |
-| Spotify is playing | Banner "Spotify is playing. Starting radio will pause it." with a confirm button |
-
 ## Notes
 
-- The stream plays through `mpv` to the PipeWire DAC sink. The installer must add `mpv` as a
-  package (open question 1 in the plan).
-- Only one station plays at a time. Starting a new one stops the old one.
+- The stream plays through `mpv` to the PipeWire DAC sink. One station plays at a time.
 - The level is set in `mpv` only. WirePlumber must not restore a level for its stream (`state.restore-props`): it
   remembers levels by role, so the radio would also be turned down by Spotify's last level.
 

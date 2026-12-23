@@ -1,42 +1,12 @@
-# Login page
+# Sign-in
 
-Shown only when `WEB_USE_PASSWORD=yes`. Any other page redirects here when there is no session.
+Shown only when the web interface uses a password. When the server answers a request with 401, the sign-in screen covers
+the app. After it, the app opens on the same screen.
 
-## Layout
+- One field, with "Show password". The device name is shown when this browser has seen it before.
+- A wrong password shows "Wrong password" and clears the field.
+- A session lasts 12 hours, and ends when the web service restarts, for example after an update.
+- **Sign out** is at the end of the Settings list.
 
-```
-+------------------------------------+
-|           RPI-PI-DAC+              |   device name from config
-|                                    |
-|   Password  [______________]       |
-|                                    |
-|            [ Sign in ]             |
-|                                    |
-|   Wrong password, try again.       |   shown only after a failed try
-+------------------------------------+
-```
-
-- Centred card, max 360 px wide on a phone, full width minus margins.
-- One password field with a show/hide toggle. The field is focused on load.
-- Enter submits the form.
-
-## States
-
-| State | What the user sees |
-|---|---|
-| Idle | Empty password field, Sign in enabled |
-| Submitting | Button shows "Signing in..." and is disabled |
-| Wrong password | Red message under the button; field is cleared |
-| Too many tries | "Wait 1 minute" message; button disabled (set by the backend) |
-| Session expired | Same page, with "Your session ended. Sign in again." |
-
-## Data
-
-- Submits `{password}` to `POST /api/login`. The password is never put in the URL.
-- On success the server sets the session cookie and the page goes to Home.
-- The device name comes from `GET /api/status`, if the session is valid; otherwise the page shows
-  the hostname.
-
-## Dark mode
-
-Same as the other pages: follows the system setting, with the toggle in the top corner.
+`POST /api/login` with `{password}` sets the session cookie; `POST /api/logout` ends the session. The password is never put
+in an address.

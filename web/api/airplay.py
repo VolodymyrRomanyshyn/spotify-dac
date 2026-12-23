@@ -1,6 +1,6 @@
 """AirPlay receiver (shairport-sync, a systemd service running as the soloist user).
 
-Settings decides whether AirPlay is allowed (AIRPLAY_ENABLED). The Home page starts and stops the
+Settings decides whether AirPlay is allowed (AIRPLAY_ENABLED). The Playing screen starts and stops the
 receiver. The receiver is never started at boot: the user turns it on from Home.
 """
 import pwd

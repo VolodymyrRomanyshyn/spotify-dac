@@ -79,7 +79,8 @@ Desktop: section list on the left, the open section on the right.
   shows the reason and **Try again**; a version that cannot start is not installed.
 - The update copies only `web/` and `radio/`. When it also changes `install.sh`, `bin/`, `files/` or `lib/`,
   the page shows the installer command until the installer has run.
-- The result is kept in `/var/lib/spotify-dac/code.update`.
+- The result is kept in `/var/lib/spotify-dac/code.update`, and the time of the last check that GitHub
+  answered in `/var/lib/spotify-dac/code.check`.
 
 ### Web interface
 - Port, and the web password (change; needs the current password).

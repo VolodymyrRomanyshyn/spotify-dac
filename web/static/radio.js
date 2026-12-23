@@ -49,12 +49,13 @@
     try {
       const now = await api("/api/radio/now");
       playing = now.playing;
+      reconnecting = !!now.reconnecting;
       const station = stations.find(function (s) { return s.id === playing; });
       if (playing && station) {
         nowTitle.textContent = station.name;
         const t = now.title;
         const fileish = t && /\.(m3u8?|mp3|aac|ogg|opus|pls)$/i.test(t);
-        nowSub.textContent = (t && !fileish && t.toLowerCase() !== (station.name || "").toLowerCase()) ? t : "Live";
+        nowSub.textContent = now.reconnecting ? "The stream stopped. Reconnecting..." : (t && !fileish && t.toLowerCase() !== (station.name || "").toLowerCase()) ? t : "Live";
         setNowControls("stop:" + playing, [iconButton("Stop", function () {
           return api("/api/radio/stop", { method: "POST" }).then(function () { playing = null; draw(); });
         }, "main")]);
@@ -89,9 +90,10 @@
     const list = stations.filter(function (s) { return s.id !== station.id; });
     if (list.length < stations.length) await save(list);
   }
+  let reconnecting = false;  // the station dropped and is being started again
   let stationsKey = null;
   function drawStations() {
-    const key = JSON.stringify([stations, playing]);
+    const key = JSON.stringify([stations, playing, reconnecting]);
     if (key === stationsKey) return;
     stationsKey = key;
     stationsBox.replaceChildren(...stations.map(function (s, i) {
@@ -103,7 +105,7 @@
       const info2 = el("div", "info");
       info2.append(el("span", "name", s.name), el("span", "muted small genre", s.genre || ""));
       info.append(stationThumb(s), info2);
-      if (isPlaying) info.append(el("span", "badge", "Playing"));
+      if (isPlaying) info.append(el("span", "badge", reconnecting ? "Reconnecting" : "Playing"));
       info.addEventListener("click", function () { play(s).catch(fail); });
       const actions = el("div", "row-actions");
       // no Up on the first row and no Down on the last one

@@ -228,7 +228,7 @@
   function ghost() { return el("span", "ctl icon ghost"); }
   function drawRadio(radio, station) {
     title.textContent = station ? station.name : "Internet radio";
-    subtitle.textContent = radio.playing ? radioSubtitle(radio.title, station) : "Not playing";
+    subtitle.textContent = radio.reconnecting ? "The stream stopped. Reconnecting..." : radio.playing ? radioSubtitle(radio.title, station) : "Not playing";
     if (station && station.logo) {
       cover.style.backgroundImage = 'url("' + station.logo + '")';
       cover.classList.remove("empty", "initials");

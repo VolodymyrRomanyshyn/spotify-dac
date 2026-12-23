@@ -34,6 +34,7 @@ _wanted = None
 _playing_proc = None
 RECONNECT_TRIES = 6  # attempts after the stream drops, before the radio gives up
 RECONNECT_WAIT = 15  # seconds between attempts
+RECONNECT_STEADY = 120  # a station that played this long has recovered: the next drop gets all tries again
 
 
 def _mpv_socket():
@@ -105,9 +106,9 @@ def _airplay_pause():
 
 
 def stop_playback():
-    """Stops the radio if it is playing. Used when radio is turned off in Settings."""
+    """Stops the radio if it plays or waits to reconnect. Used when radio is turned off in Settings, and by AirPlay."""
     with _lock:
-        if _current():
+        if _radio_active():
             _stop_current()
             return True
     return False
@@ -163,16 +164,25 @@ def _soloist_user():
     return pwd.getpwnam(SOLOIST_USER)
 
 
+def _chosen():
+    """The id of the station that plays or waits to reconnect, or None."""
+    wanted = _wanted
+    state = _current() or wanted
+    return state["station"] if state else None
+
+
 def get_stations(req):
-    state = _current()
-    return 200, {"stations": load_stations(), "playing": state["station"] if state else None}
+    return 200, {"stations": load_stations(), "playing": _chosen()}
 
 
 def get_now(req):
+    wanted = _wanted
     state = _current()
-    if not state:
-        return 200, {"playing": None, "title": None}
-    return 200, {"playing": state["station"], "title": _mpv_property("media-title")}
+    if state:
+        return 200, {"playing": state["station"], "title": _mpv_property("media-title"), "reconnecting": False}
+    if wanted:  # dropped and tried again soon: shown as this station, so that it can be stopped
+        return 200, {"playing": wanted["station"], "title": None, "reconnecting": True}
+    return 200, {"playing": None, "title": None, "reconnecting": False}
 
 
 def _start_mpv(mpv, url, user, level):
@@ -214,10 +224,11 @@ def post_play(req):
         if played is None:
             raise ApiError(502, "no address of this station answers; try again later")
         proc, url = played
+        _playing_proc = proc
+        # before the file: a page that reads the file half-written must not remove it as stale
+        _wanted = {"station": station_id, "addresses": addresses, "tries": 0, "next": 0.0}
         STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station_id, "url": url, "addresses": addresses}),
                               encoding="utf-8")
-        _playing_proc = proc
-        _wanted = {"station": station_id, "addresses": addresses, "tries": 0, "next": 0.0}
     for _ in range(20):  # mpv opens its socket a moment after it starts
         if _mpv_set_volume(effective_level()):
             break
@@ -250,11 +261,10 @@ def failback_action(wanted, now, alive):
     return "try", addresses[wanted["tries"] % len(addresses)]
 
 
-def _restore_wanted():
-    """After a restart of this service the state file still says what should be playing (it is removed on every stop)."""
+def restore_wanted():
+    """After a restart of this service (which ends mpv too) the state file still says what should be playing: it is
+    removed on every stop. Called once, before the first request: a page asking what plays removes a stale file."""
     global _wanted
-    if _wanted is not None:
-        return
     try:
         state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -264,27 +274,43 @@ def _restore_wanted():
         _wanted = {"station": state["station"], "addresses": addresses, "tries": 0, "next": 0.0}
 
 
+def _may_reconnect():
+    """False when the radio was turned off, or another source took the DAC while the station was silent."""
+    if not feature_on("radio"):
+        return False
+    try:
+        return not ((feature_on("spotify") and _spotify_playing()) or (feature_on("airplay") and airplay.playing()))
+    except ApiError:  # no answer: nothing is known to play
+        return True
+
+
 def _reconnect_tick():
     """The stream stopped without the user stopping it: start the station again, trying its addresses in turn."""
     global _wanted, _playing_proc
     from .volume import effective_level
     with _lock:
-        _restore_wanted()
         if _wanted is not None and not STATE_FILE.exists():
             # the state file was removed from outside (the power script): stopped on purpose, not a drop
             _wanted = None
-        action, url = failback_action(_wanted, time.monotonic(), _current() is not None)
+        alive = _current() is not None
+        if alive and _wanted and _wanted["tries"] and time.monotonic() - _wanted.get("since", 0.0) >= RECONNECT_STEADY:
+            _wanted["tries"] = 0
+        action, url = failback_action(_wanted, time.monotonic(), alive)
         if action == "none" or action == "wait":
             return
         station = _wanted["station"]
         if action == "give_up":
             print(f"radio gave up on {station} after {RECONNECT_TRIES} tries", flush=True)
-            _wanted = None
+            _stop_current()
+            return
+        if not _may_reconnect():
+            print(f"radio: {station} is not started again: the radio is off or another source plays", flush=True)
+            _stop_current()
             return
         mpv = shutil.which("mpv")
         if not mpv:
             print("radio gave up: mpv is not installed", flush=True)
-            _wanted = None
+            _stop_current()
             return
         try:
             user = _soloist_user()
@@ -297,12 +323,16 @@ def _reconnect_tick():
         _mpv_socket().unlink(missing_ok=True)  # a socket left by the mpv that stopped
         proc = _start_mpv(mpv, url, user, effective_level())
         time.sleep(4)  # as at the start: mpv exits quickly when the address does not answer
-        if proc.poll() is None:
+        if proc.poll() is None and not STATE_FILE.exists():  # the power script stopped the radio in these seconds
+            os.killpg(proc.pid, signal.SIGTERM)
+            _stop_current()
+        elif proc.poll() is None:
+            _playing_proc = proc
             STATE_FILE.write_text(json.dumps({"pid": proc.pid, "station": station, "url": url,
                                               "addresses": _wanted["addresses"]}), encoding="utf-8")
-            _playing_proc = proc
-            _wanted["tries"] = 0
-            _wanted["next"] = 0.0
+            # the tries count on until the stream is steady: one that drops again at once must not go on forever
+            _wanted["since"] = time.monotonic()
+            _wanted["next"] = _wanted["since"] + RECONNECT_WAIT
             print(f"radio back on {station} at {url}", flush=True)
             for _ in range(20):  # mpv opens its socket a moment after it starts
                 if _mpv_set_volume(effective_level()):

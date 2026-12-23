@@ -164,6 +164,7 @@ def main():
     parser.add_argument("--http", action="store_true", help="development only: serve plain HTTP")
     args = parser.parse_args()
 
+    radio.restore_wanted()
     threading.Thread(target=radio.watch_sources, daemon=True).start()
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
     if not args.http:

@@ -30,11 +30,14 @@ RESTART_SECONDS = 60  # the service restarts a few seconds after the copy
 INSTANCE = secrets.token_hex(8)  # tells this run of the web service from the one before the restart
 
 _lock = threading.Lock()  # one update at a time
+_unsaved = None  # a result that could not be written to RESULT_FILE, for example on a full disk
 
 
 # ---------- the record of the last update ----------
 
 def _read_record():
+    if _unsaved is not None:
+        return dict(_unsaved)
     try:
         record = json.loads(RESULT_FILE.read_text(encoding="utf-8"))
         return record if isinstance(record, dict) and "state" in record else None
@@ -43,10 +46,22 @@ def _read_record():
 
 
 def _write_record(record):
+    global _unsaved
     RESULT_FILE.parent.mkdir(parents=True, exist_ok=True)
     new = RESULT_FILE.with_name(RESULT_FILE.name + ".new")
     new.write_text(json.dumps(record), encoding="utf-8")
     new.replace(RESULT_FILE)
+    _unsaved = None
+
+
+def _save_result(record):
+    """Like _write_record, but a result that cannot be written is kept in memory: the page must still learn it."""
+    global _unsaved
+    try:
+        _write_record(record)
+    except OSError as err:
+        print(f"code update: the result was not saved: {err}", flush=True)
+        _unsaved = dict(record)
 
 
 def settle(record, instance, now, running):
@@ -74,7 +89,7 @@ def _record():
     settled = settle(record, INSTANCE, time.time(), running)
     # a missing restart is not written down: it can still come, for example when the Pi is restarted
     if settled != record and (settled["state"] == "installed" or record["state"] == "running"):
-        _write_record(settled)
+        _save_result(settled)
     return settled
 
 
@@ -174,6 +189,10 @@ def _update(source, record):
         record.update(changes, at=int(time.time()))
         _write_record(record)
 
+    def failed(reason):
+        record.update(state="failed", reason=reason, at=int(time.time()))
+        _save_result(record)
+
     try:
         branch = _branch(source)
         _fetch(source, branch)
@@ -191,13 +210,13 @@ def _update(source, record):
         step(state="restarting", stage="restart")
         _restart()
     except ApiError as err:
-        step(state="failed", reason=err.message)
+        failed(err.message)
     except OSError as err:
         print(f"code update: {err}", flush=True)
-        step(state="failed", reason="The new files could not be saved. Check the free disk space.")
+        failed("The new files could not be saved. Check the free disk space.")
     except Exception:  # the page must learn about it; details go to the journal
         traceback.print_exc()
-        step(state="failed", reason="Unexpected error; see the journal of spotify-dac-web.")
+        failed("Unexpected error; see the journal of spotify-dac-web.")
     finally:
         _lock.release()
 
@@ -271,7 +290,11 @@ def post_update(req):
                   "from": _installed_commit(source, previous), "at": int(time.time()),
                   # stays until the installer has run, also when a later update has no such changes
                   "installer": bool(previous and previous.get("installer"))}
-        _write_record(record)
+        try:
+            _write_record(record)
+        except OSError as err:
+            print(f"code update: {err}", flush=True)
+            raise ApiError(507, "The update cannot be saved on the Pi. Check the free disk space.")
         threading.Thread(target=_update, args=(source, record), daemon=True).start()
         started = True
     finally:

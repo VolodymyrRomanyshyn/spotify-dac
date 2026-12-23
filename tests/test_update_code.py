@@ -47,7 +47,7 @@ class CodeUpdateTests(unittest.TestCase):
         self.restart = unittest.mock.Mock()
         for name, value in (("WEB_DIR", self.opt / "web"), ("RADIO_DIR", self.opt / "radio"),
                             ("RESULT_FILE", self.dir / "state/code.update"), ("_restart", self.restart),
-                            ("CHECK_FILE", self.dir / "state/code.check"),
+                            ("CHECK_FILE", self.dir / "state/code.check"), ("_unsaved", None),
                             ("read_config", lambda: {"SOURCE_DIR": str(self.clone)}), ("INSTANCE", "before")):
             patch = unittest.mock.patch.object(update, name, value)
             patch.start()
@@ -187,6 +187,40 @@ class CodeUpdateTests(unittest.TestCase):
         self.come_back()
         info = self.check()
         self.assertEqual((self.page(), info["update_available"], info["last_update"]["from"]), ("2", False, installed))
+
+    def test_full_disk_is_told_although_the_result_cannot_be_saved(self):
+        self.publish("second", {"web/page": "2"})
+        full = OSError(28, "No space left on device")
+        write = Path.write_text
+        disk = {"full": False}
+
+        def write_text(path, *args, **kwargs):
+            if disk["full"]:
+                raise full
+            return write(path, *args, **kwargs)
+
+        def copy(source):
+            disk["full"] = True
+            raise full
+
+        with unittest.mock.patch.object(Path, "write_text", write_text), \
+                unittest.mock.patch.object(update, "_copy_files", side_effect=copy):
+            self.run_update()
+            for _ in range(2):
+                info = self.status()
+                self.assertFalse(info["updating"])
+                self.assertIn("disk space", info["last_update"]["reason"])
+            self.check()
+            with self.assertRaises(ApiError) as refused:
+                update.post_update(Request({"confirm": True}))
+            self.assertIn("disk space", refused.exception.message)
+            self.assertFalse(update._lock.locked())
+            # a web service that starts on the full disk finds "running" in the file
+            with unittest.mock.patch.object(update, "_unsaved", None):
+                self.assertEqual(self.status()["last_update"]["state"], "failed")
+        self.run_update()  # there is space again
+        self.come_back()
+        self.assertEqual((self.page(), self.status()["last_update"]["state"]), ("2", "installed"))
 
     def test_installer_changes_are_told_until_the_installer_runs(self):
         self.publish("second", {"bin/tool": "2"})

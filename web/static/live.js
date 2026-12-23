@@ -54,6 +54,7 @@ const live = (function () {
       if (follow) followPlayer();
       follow = false;
       state.ready = true;
+      checkStations();
     } catch (err) {
       if (err.status === 401) return;  // the sign-in screen is shown; the app starts again after it
       if (mine !== turn) return;
@@ -70,10 +71,26 @@ const live = (function () {
     changed();
     return state.status;
   }
+  let stationsRead = false, stationsAsked = false, unknownStation = null;
   async function loadStations() {
-    try { state.stations = (await api("/api/radio/stations")).stations || []; } catch (err) { /* radio is off, or no answer */ }
+    stationsAsked = true;
+    try {
+      state.stations = (await api("/api/radio/stations")).stations || [];
+      stationsRead = true;
+    } catch (err) { /* radio is off, or no answer: checkStations() asks again */ }
+    stationsAsked = false;
     changed();
     return state.stations;
+  }
+  // Reads the list when it is still missing (radio was off when the app opened, or the Pi did not answer), and once
+  // when a station plays that is not in it (added on another device).
+  function checkStations() {
+    if (!state.features.radio || stationsAsked) return;
+    const id = state.radio && state.radio.playing;
+    const unknown = !!id && id !== unknownStation && !state.stations.some(function (s) { return s.id === id; });
+    if (stationsRead && !unknown) return;
+    if (stationsRead) unknownStation = id;
+    loadStations();
   }
   async function saveStations(list) {
     state.stations = (await api("/api/radio/stations", { method: "PUT", body: list })).stations;
@@ -139,7 +156,7 @@ const live = (function () {
       const id = state.connecting || radio.playing || lastStation;
       const station = state.stations.find(function (s) { return s.id === id; }) || null;
       const playing = !!(state.connecting || radio.playing);
-      if (!station && !playing) return { source, title: "Internet radio", sub: state.stations.length ? "Choose a station." : "No stations yet. Add one on the Stations tab." };
+      if (!station && !playing) return { source, title: "Internet radio", sub: state.stations.length || !stationsRead ? "Choose a station." : "No stations yet. Add one on the Stations tab." };
       return {
         source, playing, station, title: station ? station.name : "Internet radio",
         sub: state.connecting ? "Connecting..." : radio.reconnecting ? "Reconnecting..." : playing ? streamTitle(radio.title, station || {}) : "Stopped",

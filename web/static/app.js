@@ -32,6 +32,7 @@
   // ---- screens ----
   function go(address) { location.hash = "#/" + address; }
   function open() {
+    if (signingIn) return;  // the app starts again after the sign-in
     const parts = location.hash.replace(/^#\/?/, "").split("/");
     let name = screens[parts[0]] ? parts[0] : "playing";
     if (name === "stations" && live.state.ready && !live.state.features.radio) name = "playing";
@@ -141,6 +142,7 @@
       }
     });
     document.body.className = "signed-out";
+    delete document.body.dataset.view;  // the player does not scroll, but this form must on a low screen
     document.body.append(form);
     password.input.focus();
   }

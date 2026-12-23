@@ -29,6 +29,8 @@ ExecStart=/bin/sh -c 'case "$$DEFAULT_VOLUME" in [0-9]|[1-9][0-9]|100) ;; *) DEF
   --ws "127.0.0.1:$$SOLOIST_WS_PORT" --initial-volume "$$DEFAULT_VOLUME"'
 # exit code 10 = build expired -> fetch a new build, then Restart= brings it back
 ExecStopPost=+/usr/local/sbin/dac-update --expired-hook
+# the name in the log; without it the lines are from "sh"
+SyslogIdentifier=soloist
 Restart=always
 RestartSec=30
 

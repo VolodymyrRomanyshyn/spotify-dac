@@ -1,5 +1,7 @@
 // The Playing screen: the source, what it plays, its controls, and the shared volume.
 // The screen is built once; a poll only changes the parts that differ, so nothing flashes under a finger.
+// Every source uses the same frame: the cover, two lines of text, a button beside them, a line with times or a hint,
+// three controls, the volume. A part that a source does not need keeps its place, so nothing moves between sources.
 const playingScreen = (function () {
   const root = document.getElementById("view-playing");
   const NAMES = { spotify: "Spotify", radio: "Radio", airplay: "AirPlay" };
@@ -27,13 +29,14 @@ const playingScreen = (function () {
   art.setAttribute("aria-hidden", "true");
   const artBox = el("div", "art-box");  // the space that is left; the cover is the largest square in it
   artBox.append(art);
-  const title = el("h1", "track-title", "Loading...");
-  const sub = el("p", "track-sub");
+  const title = el("h1", "track-title"), sub = el("p", "track-sub");
+  title.append(el("span", "", "Loading..."));
+  sub.append(el("span"));
   const names = el("div", "track-names");
   names.append(title, sub);
-  const queueButton = iconButton("queue", "Up next", showQueue);
+  const listButton = iconButton("queue", "Up next", function () { if (live.state.source === "radio") showStations(); else showQueue(); });
   const track = el("div", "track");
-  track.append(names, queueButton);
+  track.append(names, listButton);
 
   const progress = el("input", "slider thin");
   progress.type = "range"; progress.min = 0; progress.max = 1000; progress.step = 1; progress.value = 0;
@@ -43,12 +46,16 @@ const playingScreen = (function () {
   times.append(elapsed, remaining);
   const progressBox = el("div", "progress");
   progressBox.append(progress, times);
+  const hint = el("p", "hint");
+  const slot = el("div", "slot");
+  slot.append(progressBox, hint);
 
   const controls = el("div", "controls");
-  const previous = iconButton("prev", "Previous", function () { live.spotifyControl("prev"); }, "icon-btn", 34);
+  const previous = iconButton("prev", "Previous", function () { skip("prev"); }, "icon-btn", 34);
   const main = iconButton("play", "Play", function () { live.mainAction(live.state.source); }, "main-control", 38);
-  const next = iconButton("next", "Next", function () { live.spotifyControl("next"); }, "icon-btn", 34);
+  const next = iconButton("next", "Next", function () { skip("next"); }, "icon-btn", 34);
   controls.append(previous, main, next);
+  function skip(action) { if (live.state.source === "radio") live.skipStation(action === "next" ? 1 : -1); else live.spotifyControl(action); }
 
   const volume = el("input", "slider");
   volume.type = "range"; volume.min = 0; volume.max = 100; volume.step = 1; volume.value = 0;
@@ -59,24 +66,36 @@ const playingScreen = (function () {
     iconButton("quiet", "Quieter", function () { live.setVolume(live.state.volume - 2); }), volume,
     iconButton("loud", "Louder", function () { live.setVolume(live.state.volume + 2); }), volumeValue);
 
-  const strip = el("div", "strip");
-  const stripBox = el("section", "strip-box");
-  stripBox.setAttribute("aria-label", "Stations");
-  stripBox.append(strip);
   const readout = el("a", "readout");
   readout.href = "#/settings/status";
 
   const panel = el("div", "player");
   const side = el("div", "player-side");
-  side.append(track, progressBox, controls, volumeBox);
+  side.append(track, slot, controls, volumeBox);
   panel.append(artBox, side);
-  root.append(backdrop, deviceName, switcher, warning, panel, stripBox, readout);
+  root.append(backdrop, deviceName, switcher, warning, panel, readout);
 
   // ---- drawing ----
   function setSlider(input, value) {
     input.value = value;
     input.style.setProperty("--fill", (100 * (input.value - input.min) / (input.max - input.min)) + "%");
   }
+  function setLabel(button, label) { if (button.title !== label) { button.title = label; button.setAttribute("aria-label", label); } }
+  // one line; a text that is too long slides to its end and back
+  function setLine(node, text) {
+    if (node.firstChild.textContent === text) return;
+    node.firstChild.textContent = text;
+    fitLine(node);
+  }
+  function fitLine(node) {
+    node.classList.remove("slide");
+    const over = node.scrollWidth - node.clientWidth;
+    if (over < 2) return;
+    node.style.setProperty("--shift", -(over + 20) + "px");
+    node.style.setProperty("--slide-time", 6 + over / 20 + "s");
+    node.classList.add("slide");
+  }
+  new ResizeObserver(function () { fitLine(title); fitLine(sub); }).observe(names);
   function formatTime(ms) {
     const total = Math.floor(ms / 1000), seconds = total % 60;
     return Math.floor(total / 60) + ":" + (seconds < 10 ? "0" : "") + seconds;
@@ -88,16 +107,27 @@ const playingScreen = (function () {
     const key = JSON.stringify([view.source, image, view.station && view.station.name]);
     if (key === artKey) return;
     artKey = key;
-    art.className = "art" + (view.cover ? " cover" : image ? " logo" : "");
+    art.className = "art";
+    backdrop.classList.toggle("plain", !image);
     function placeholder() {
-      art.className = "art";
+      art.className = "art plain";
       art.replaceChildren(view.station ? el("span", "art-initials", initials(view.station.name)) : icon(view.source, 96));
+      backdrop.classList.add("plain");
       backdrop.style.backgroundImage = "";
     }
     if (!image) { placeholder(); return; }
     const picture = el("img");
     picture.alt = "";
     picture.addEventListener("error", function () { if (artKey === key) placeholder(); });
+    // a logo that is not square is shown whole, on a blurred copy of itself, so the cover always has the same shape
+    picture.addEventListener("load", function () {
+      const ratio = picture.naturalWidth / picture.naturalHeight;
+      if (artKey !== key || (ratio > 0.9 && ratio < 1.1)) return;
+      const behind = picture.cloneNode();
+      behind.className = "behind";
+      picture.className = "whole";
+      picture.before(behind);
+    });
     picture.src = image;
     art.replaceChildren(picture);
     backdrop.style.backgroundImage = 'url("' + image.replace(/["\\\n]/g, encodeURIComponent) + '")';
@@ -116,29 +146,12 @@ const playingScreen = (function () {
     setText(remaining, at === null ? "-" : "-" + formatTime(Math.max(0, duration - at)));
   }
 
-  let stripKey = null, stripShown = null;
-  function drawStrip(state) {
-    const radio = state.radio || {};
-    const chosen = state.connecting || radio.playing;
-    const key = JSON.stringify([state.stations, chosen, state.connecting, radio.reconnecting]);
-    if (key === stripKey) return;
-    stripKey = key;
-    strip.replaceChildren(...state.stations.map(function (station) {
-      const on = station.id === chosen;
-      const button = el("button", "strip-item" + (on ? " on" : "") + (on && (state.connecting || radio.reconnecting) ? " waiting" : ""));
-      button.type = "button";
-      button.setAttribute("aria-pressed", String(on));
-      button.append(stationThumb(station), el("span", "strip-name", station.name));
-      button.addEventListener("click", function () { live.playStation(station.id); });
-      return button;
-    }));
-    // a station that starts to play comes into view
-    const active = strip.querySelector(".on");
-    if (active && chosen !== stripShown && strip.clientWidth) {
-      const hidden = active.offsetLeft < strip.scrollLeft || active.offsetLeft + active.offsetWidth > strip.scrollLeft + strip.clientWidth;
-      if (hidden) strip.scrollLeft = active.offsetLeft - strip.clientWidth / 2 + active.offsetWidth / 2;
-      stripShown = chosen;
-    }
+  // the line of the radio has no position: it is full while a station plays
+  function drawRadioLine(view) {
+    progress.disabled = true;
+    setSlider(progress, view.playing && !view.waiting ? 1000 : 0);
+    setText(elapsed, view.playing && !view.waiting ? "Live" : "");
+    setText(remaining, (view.station && view.station.genre) || "");
   }
 
   function drawReadout(state) {
@@ -156,7 +169,7 @@ const playingScreen = (function () {
   function draw(state) {
     setText(deviceName, (app.device && app.device.name) || store.get("deviceName") || "DAC");
     if (!state.ready) {
-      if (!state.online) { setText(title, "No connection"); setText(sub, "Check that the Pi is on and in the same network."); }
+      if (!state.online) { setLine(title, "No connection"); setLine(sub, "Check that the Pi is on and in the same network."); }
       return;
     }
     const on = live.enabledSources();
@@ -172,19 +185,25 @@ const playingScreen = (function () {
     const source = state.source;
     root.dataset.source = source || "";
     if (!source) {
-      setText(title, "Nothing is turned on");
-      setText(sub, "Turn on Spotify, radio or AirPlay in Settings.");
+      setLine(title, "Nothing is turned on");
+      setLine(sub, "Turn on Spotify, radio or AirPlay in Settings.");
       return;
     }
     const view = live.describe(source);
-    setText(title, view.title);
-    setText(sub, view.sub);
+    setLine(title, view.title);
+    setLine(sub, view.sub);
     sub.classList.toggle("waiting", !!view.waiting);
     drawArt(view);
 
-    queueButton.hidden = progressBox.hidden = source !== "spotify";
-    previous.hidden = next.hidden = source !== "spotify";
-    previous.disabled = next.disabled = !view.action;
+    const radio = source === "radio", withLists = source !== "airplay";
+    progressBox.hidden = !!view.hint || !withLists || !!view.off;
+    hint.hidden = !progressBox.hidden;
+    setText(hint, view.hint || "");
+    [listButton, previous, next].forEach(function (button) { button.classList.toggle("empty-place", !withLists); });
+    setLabel(listButton, radio ? "My stations" : "Up next");
+    setLabel(previous, radio ? "Previous station" : "Previous");
+    setLabel(next, radio ? "Next station" : "Next");
+    previous.disabled = next.disabled = radio ? state.stations.length < 2 : !view.action;
     const labels = { play: "Play", pause: "Pause", stop: "Stop", power: view.playing ? "Turn AirPlay off" : "Turn AirPlay on" };
     const key = source + view.action + view.playing;
     if (key !== mainKey) {
@@ -195,9 +214,7 @@ const playingScreen = (function () {
       main.title = labels[view.action] || "Play";
       main.classList.toggle("off", view.action === "power" && !view.playing);
     }
-    drawProgress();
-    stripBox.hidden = source !== "radio" || !state.stations.length;
-    if (source === "radio") drawStrip(state);
+    if (radio) drawRadioLine(view); else drawProgress();
     if (state.volume !== null) {
       setSlider(volume, state.volume);
       setText(volumeValue, state.volume + "%");
@@ -223,7 +240,22 @@ const playingScreen = (function () {
     if (now && now.duration_ms) live.spotifyControl("seek", Math.round(now.duration_ms * progress.value / 1000));
   });
 
-  // ---- up next: asked only when the list is opened ----
+  // ---- the list beside the title: my stations, or what Spotify plays next ----
+  function showStations() {
+    const state = live.state, radio = state.radio || {}, chosen = state.connecting || radio.playing;
+    const box = el("div", "group-rows");
+    const dialog = openSheet("My stations", state.stations.length ? box : el("p", "empty", "No stations yet. Add one on the Stations tab."));
+    state.stations.forEach(function (station) {
+      const on = station.id === chosen, row = el("button", "row station-row");
+      row.type = "button";
+      row.append(stationThumb(station), rowText(station.name, station.genre || null));
+      if (on) row.append(badge("Playing"));
+      row.addEventListener("click", function () { dialog.close(); if (!on) live.playStation(station.id); });
+      box.append(row);
+      if (on) requestAnimationFrame(function () { row.scrollIntoView({ block: "center" }); });
+    });
+  }
+  // asked only when the list is opened
   function showQueue() {
     const list = el("div", "queue");
     list.append(el("p", "empty", "Loading..."));

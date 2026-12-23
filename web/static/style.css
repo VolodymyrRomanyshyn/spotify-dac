@@ -150,7 +150,7 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 #view-playing {
   position: fixed; inset: 0 0 calc(var(--tabs) + var(--bottom)) var(--side); max-width: 720px; margin: 0 auto;
   padding: var(--top) var(--gutter) 0; display: flex; flex-direction: column; overflow: hidden;
-  touch-action: pan-x;  /* a finger moves the stations sideways, never the page */
+  touch-action: pan-x;  /* a finger that moves up or down does not move the page */
 }
 #view-playing > * { flex: none; }
 /* the colours of the cover, far out of focus, behind the player */
@@ -159,6 +159,7 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
   -webkit-mask-image: linear-gradient(#000 40%, transparent); mask-image: linear-gradient(#000 40%, transparent); pointer-events: none;
 }
 :root[data-theme="dark"] .backdrop { opacity: 0.4; }
+.backdrop.plain { background: var(--accent); }
 .device-name { padding: 12px 0 10px; text-align: center; font-size: 14px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .warning { display: block; margin-top: 10px; padding: 10px 14px; border-radius: 12px; background: var(--surface); color: var(--warn); font-size: 15px; font-weight: 500; }
 #view-playing > .player { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 18px 8px 0; }
@@ -167,17 +168,30 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
   --art: min(100cqw - 40px, 100cqh); width: var(--art); height: var(--art); flex: none; border-radius: 18px; overflow: hidden; display: flex; align-items: center; justify-content: center;
   background: var(--surface); color: var(--muted); box-shadow: var(--shadow);
 }
-.art img { width: 100%; height: 100%; object-fit: cover; }
-.art.logo img { object-fit: contain; }
+.art { position: relative; }
+.art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.art .whole { object-fit: contain; }
+.art .behind { filter: blur(24px); opacity: 0.6; transform: scale(1.2); }
+.art img, .art-initials, .art .icon { animation: fade 0.25s; }
+/* no picture: the same square, in the accent colour */
+.art.plain { background: var(--accent); background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 70%, #fff), var(--accent) 65%); color: var(--on-accent); }
+.art .icon svg { width: calc(var(--art) * 0.36); height: calc(var(--art) * 0.36); stroke-width: 1.4; }
 .art-initials { font-size: calc(var(--art) * 0.3); font-weight: 700; }
 .player-side { flex: none; display: flex; flex-direction: column; gap: 12px; }
-.track { display: flex; align-items: center; gap: 8px; min-height: 56px; }
+.track { display: flex; align-items: center; gap: 8px; height: 58px; }
 .track-names { flex: 1; min-width: 0; }
-.track-title { font-size: 23px; line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.track-sub { margin-top: 3px; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-#view-playing:not([data-source="spotify"]) .track-names { text-align: center; }
+.track-title, .track-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-title { font-size: 23px; line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; }
+.track-sub { color: var(--muted); }
+.track > .icon-btn { margin-right: -10px; }  /* the icon, not its touch area, is in line with the edge */
+.slide { -webkit-mask-image: linear-gradient(to left, transparent, #000 20px); mask-image: linear-gradient(to left, transparent, #000 20px); }
+.slide > span { padding-right: 20px; display: inline-block; animation: slide var(--slide-time) ease-in-out 2s infinite; }
+@keyframes slide { 0%, 15% { transform: none; } 50%, 65% { transform: translateX(var(--shift)); } 100% { transform: none; } }
+.empty-place { visibility: hidden; }
+.slot { height: 48px; }
+.hint { height: 100%; display: flex; align-items: center; color: var(--muted); font-size: 15px; }
 .progress .slider { height: 28px; }
-.times { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.times { min-height: 18px; display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .controls { display: flex; align-items: center; justify-content: center; gap: 32px; }
 .controls .icon-btn { width: 60px; height: 60px; }
 .main-control {
@@ -185,21 +199,12 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
   background: var(--accent); color: var(--on-accent);
 }
 .main-control.off { background: var(--raised); color: var(--text); }
-.volume { display: flex; align-items: center; gap: 4px; }
+.volume { display: flex; align-items: center; gap: 4px; margin-left: -10px; }
 .volume .icon-btn { color: var(--muted); }
 .volume-value { width: 46px; flex: none; text-align: right; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .readout { display: block; min-height: 32px; padding: 8px 0 0; text-align: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
-/* the stations under the radio player: swiped sideways on a phone */
-.strip-box { margin: 10px calc(-1 * var(--gutter)) 0; }
-.strip { position: relative; display: flex; gap: 6px; overflow-x: auto; padding: 4px 12px; scrollbar-width: none; overscroll-behavior-x: contain; }
-.strip::-webkit-scrollbar { display: none; }
-.strip-item { width: 76px; flex: none; padding: 4px 2px; text-align: center; }
-.strip-item .thumb { width: 60px; height: 60px; margin: 0 auto 6px; border-radius: 14px; }
-.strip-item.on .thumb { box-shadow: 0 0 0 3px var(--accent); }
-.strip-item.waiting .thumb { animation: pulse 1.4s ease-in-out infinite; }
-.strip-name { display: block; font-size: 12px; line-height: 1.2; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.strip-item.on .strip-name { color: var(--text); font-weight: 600; }
+.station-row { min-height: 64px; }
 
 /* ---- screen heads ---- */
 .screen-head { display: flex; align-items: center; gap: 4px; min-height: 64px; padding-top: 12px; }
@@ -402,21 +407,16 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
   .art { --art: min(100cqw, 100cqh); }
   .player-side { flex: 1; min-width: 0; max-width: 440px; gap: 16px; }
 }
-@media (min-width: 900px) and (min-height: 521px) {
-  .strip-box { margin-inline: 0; }
-  .strip { flex-wrap: wrap; justify-content: center; gap: 10px; max-height: 30vh; overflow: hidden auto; scrollbar-width: thin; touch-action: pan-y; }
-  .strip-item { width: 92px; }
-}
 @media (orientation: landscape) and (max-height: 520px) {
-  .device-name, .readout, .strip-box { display: none; }  /* the stations are one tap away, on their tab */
+  .device-name, .readout { display: none; }
   #view-playing > .segments { margin-top: 8px; }
   #view-playing > .warning { margin-top: 6px; padding-block: 4px; }
   #view-playing > .player { padding: 8px 8px; gap: 32px; }
   .art-box { flex-basis: 34vw; }
   .player-side { gap: 0; }
-  .track { min-height: 48px; }
-  .track-title { font-size: 20px; -webkit-line-clamp: 1; }
-  .track-sub { margin-top: 0; -webkit-line-clamp: 1; }
+  .track { height: 48px; }
+  .track-title { font-size: 20px; }
+  .slot { height: 42px; }
   .progress .slider { height: 24px; }
   .controls .icon-btn { width: 52px; height: 52px; }
   .main-control { width: 56px; height: 56px; }
@@ -429,14 +429,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
   #view-playing > .player { padding-top: 14px; gap: 10px; }
   .player-side { gap: 8px; }
   .main-control { width: 64px; height: 64px; }
-  .strip-box { margin-top: 4px; }
-  .strip-item .thumb { width: 52px; height: 52px; margin-bottom: 4px; }
   .readout { min-height: 24px; padding-top: 2px; }
 }
-/* the smallest space: long names keep one line, and the cover stays */
 @media (orientation: portrait) and (max-height: 600px) {
-  .track-title { font-size: 21px; }
-  .track-title, .track-sub { -webkit-line-clamp: 1; }
   .warning { padding-block: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (min-width: 1000px) {
@@ -465,5 +460,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
   .icon-btn:hover { background: var(--line); }
 }
 @media (prefers-reduced-motion: reduce) {
+  .slide > span { display: inline; }
+  .slide { -webkit-mask-image: none; mask-image: none; }
   *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

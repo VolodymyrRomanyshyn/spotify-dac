@@ -20,7 +20,7 @@ const live = (function () {
   let spotifyAt = 0;            // when the track position was read; it moves on by itself between answers
   let timer = null, fast = true, stopped = false;
   let busy = 0, changes = 0;    // an answer that was asked before a change must not undo what the page shows
-  let volumeTimer = null, volumeHeld = false;
+  let volumeTimer = null, volumeHeld = false, skipTimer = null;
   let lastStation = store.get("lastStation");
   let statusAt = 0, wasPlaying = null;
 
@@ -116,7 +116,8 @@ const live = (function () {
       const playing = now.status === "playing";
       return {
         source, playing, title: now.name || "Nothing playing",
-        sub: now.name ? (now.artists || []).join(", ") || (playing ? "Spotify" : "Paused") : "Start a song in the Spotify app and choose this speaker.",
+        sub: now.name ? (now.artists || []).join(", ") || (playing ? "Spotify" : "Paused") : "Spotify",
+        hint: now.name ? null : "Start a song in the Spotify app and choose this speaker.",
         cover: now.cover || null, action: now.name || now.status ? (playing ? "pause" : "play") : null,
       };
     }
@@ -136,7 +137,8 @@ const live = (function () {
     if (!air) return { source: "airplay", title: "AirPlay", sub: "Not reachable", off: true };
     return {
       source: "airplay", playing: air.active, title: air.name || "AirPlay",
-      sub: air.playing ? "Playing from an Apple device" : air.active ? "On. Choose this speaker on your iPhone, iPad or Mac." : "Off",
+      sub: air.playing ? "Playing from an Apple device" : air.active ? "On" : "Off",
+      hint: air.playing ? "" : (air.active ? "Choose" : "Turn it on, then choose") + " this speaker on your iPhone, iPad or Mac.",
       action: "power",
     };
   }
@@ -176,6 +178,7 @@ const live = (function () {
     });
   }
   async function playStation(id) {
+    clearTimeout(skipTimer);
     state.connecting = id;
     state.lastActive = "radio";
     changed();
@@ -193,7 +196,19 @@ const live = (function () {
       schedule(300);
     }
   }
+  // The next or the previous station of the list. Starting one takes seconds, so only the last of several quick taps is played.
+  function skipStation(step) {
+    const list = state.stations, id = state.connecting || (state.radio && state.radio.playing) || lastStation;
+    if (!list.length) return;
+    const at = list.findIndex(function (s) { return s.id === id; });
+    const next = list[at < 0 ? 0 : (at + step + list.length) % list.length].id;
+    state.connecting = next;
+    changed();
+    clearTimeout(skipTimer);
+    skipTimer = setTimeout(function () { playStation(next); }, 600);
+  }
   function stopRadio() {
+    clearTimeout(skipTimer);
     state.connecting = null;
     if (state.radio) state.radio = { playing: null, title: null, reconnecting: false };
     return act(function () { return api("/api/radio/stop", { method: "POST" }); });
@@ -227,7 +242,7 @@ const live = (function () {
 
   return {
     state, refresh, refreshStatus, loadStations, saveStations, playingSource, enabledSources, setSource, describe, position,
-    spotifyControl, playStation, stopRadio, mainAction, setVolume,
+    spotifyControl, playStation, skipStation, stopRadio, mainAction, setVolume,
     onChange(listener) { listeners.push(listener); },
     setFast(on) { const was = fast; fast = on; if (on && !was) refresh(); },
     stop() { stopped = true; clearTimeout(timer); },

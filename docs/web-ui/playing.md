@@ -10,7 +10,7 @@ The player, and the first screen of the app.
 |        |                |        |
 |        |     cover      |        |
 |        +----------------+        |
-|  Song                      [=>]  |   Up next (Spotify)
+|  Song                      [=>]  |   Up next, or My stations
 |  Artist                          |
 |  ----------o-------------------  |
 |  1:21                     -1:16  |
@@ -21,11 +21,14 @@ The player, and the first screen of the app.
 +----------------------------------+
 ```
 
+**One frame for every source.** The cover, the two lines of text, the main button and the volume are at the same place for
+Spotify, radio and AirPlay, so nothing moves when the source is changed. A part a source does not need keeps its place.
+
 The player is always exactly one screen high and does not scroll. Every part keeps its height, and the cover takes the space
 that is left. On a small phone, or when Safari shows its bars, the parts are closer together and the device name is hidden.
+Text that is too long for its line slides to its end and back.
 
-On a computer, a tablet that is wide enough, and a phone held sideways, the controls are beside the cover. A phone held
-sideways does not show the strip with the stations.
+On a computer, a tablet that is wide enough, and a phone held sideways, the controls are beside the cover.
 
 ## Sources
 
@@ -34,11 +37,16 @@ sideways does not show the strip with the stations.
   stops the others.
 - When the app opens it shows Spotify or AirPlay if they play, else the source used last, else the radio or Spotify.
 
-| Source | Shows | Controls |
-|---|---|---|
-| Spotify | cover, song, artists, position | previous, play / pause, next, seek, Up next |
-| Radio | logo or initials, station, the title the station sends | stop, or play the last station again; a strip with all stations |
-| AirPlay | the name to choose on the Apple device, on / off / playing | on / off |
+| Place | Spotify | Radio | AirPlay |
+|---|---|---|---|
+| Cover | the cover of the song | the logo, or the initials | the AirPlay sign |
+| Text | song, artists | station, the title the station sends | the name to choose on the Apple device, on / off / playing |
+| Button beside the text | Up next | My stations: a tap plays one | |
+| Line | position, seek, times | full and "Live" while it plays, genre | how to connect |
+| Controls | previous, play / pause, next | previous station, play / stop, next station | on / off |
+
+A logo that is not square is shown whole on a blurred copy of itself. Without a picture the cover has the accent colour.
+Starting a station takes seconds, so of several quick taps on next only the last station is started.
 
 A title that is only a file name (`playlist.m3u8`) is shown as "Live".
 

@@ -208,6 +208,7 @@ def main():
 
     radio.restore_wanted()
     threading.Thread(target=radio.watch_sources, daemon=True).start()
+    threading.Thread(target=volume.watch_starts, daemon=True).start()
     context = None
     if not args.http:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

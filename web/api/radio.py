@@ -377,8 +377,9 @@ def watch_sources(interval=2):
             if was_playing is None:  # first pass: record only
                 was_playing, last_spotify, last_radio = now_playing, spotify_now, radio_now
                 # every boot begins at the default volume (Settings: DEFAULT_VOLUME); a restart of this service keeps the level
-                if first_start_since_boot() or get_level() is None:
-                    set_level(default_level())
+                # saved in both cases: soloist.service reads the level from a file that is not there after a boot or an install
+                level = get_level()
+                set_level(default_level() if first_start_since_boot() or level is None else level)
                 if spotify_now is not None:
                     sync = record_apply(sync, apply_to_spotify(effective_level()))
                 continue

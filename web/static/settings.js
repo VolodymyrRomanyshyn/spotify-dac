@@ -335,13 +335,14 @@
     install: "Installing the new files...",
     restart: "Restarting the web interface..."
   };
-  const CODE_RESULT_SECONDS = 600;  // a finished update stays the headline this long; the page checks GitHub on every load
   const CODE_LOST_SECONDS = 90;     // a restart takes a few seconds; after this long something is wrong
   let codeTimer = null;
   let codeLostSince = null;
 
-  function codeView(info) {
+  // justChecked: GitHub has answered now; otherwise this is what the Pi knows from the last check
+  function codeView(info, justChecked) {
     const last = info.last_update;
+    if (info.error) return { text: info.error, tone: "bad", busy: false, update: null, detail: "" };
     const now = "Installed: " + info.current + " (" + info.branch + ").";
     if (last && last.state === "failed" && info.update_available) {
       return { text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: "Try again",
@@ -352,19 +353,20 @@
         tone: "warn", busy: false, update: "Update to " + info.latest,
         detail: now + " The web interface restarts during the update." };
     }
-    if (last && last.state === "installed") {
-      if (last.age < CODE_RESULT_SECONDS) {
-        return { text: "Updated to " + last.to + ".", tone: "ok", busy: false, update: null,
-          detail: (last.from ? "Previous version: " + last.from + ". " : "") + "Finished " + when(last.at) + "." };
-      }
-      return { text: "The web interface is up to date.", tone: "ok", busy: false, update: null,
-        detail: now + " Last updated " + when(last.at) + "." };
+    // a result is the headline until the next check
+    if (last && last.state === "installed" && !justChecked && last.at >= (info.checked_at || 0)) {
+      return { text: "Updated to " + last.to + ".", tone: "ok", busy: false, update: null,
+        detail: (last.from ? "Previous version: " + last.from + ". " : "") + "Finished " + when(last.at) + "." };
     }
-    return { text: "The web interface is up to date.", tone: "ok", busy: false, update: null, detail: now };
+    if (justChecked) return { text: "The web interface is up to date.", tone: "ok", busy: false, update: null, detail: now };
+    if (info.checked_at) {
+      return { text: "Up to date at the last check.", tone: "", busy: false, update: null, detail: now + " Checked " + when(info.checked_at) + "." };
+    }
+    return { text: "Not checked for updates yet.", tone: "", busy: false, update: null, detail: now };
   }
 
   function drawCommits(info) {
-    const rows = (info.update_available ? info.commits : []).map(function (subject) {
+    const rows = (info.update_available ? info.commits || [] : []).map(function (subject) {
       const item = document.createElement("li");
       item.textContent = subject;
       return item;
@@ -422,25 +424,34 @@
     window.location.reload();
   }
 
-  // runs each time the page opens; the button is there only to repeat a check that failed
+  function showCode(info, justChecked) {
+    if (info.updating) {
+      showCodeProgress(info);
+      followCode();
+      return;
+    }
+    drawUpdate("code", codeView(info, justChecked));
+    drawCommits(info);
+    $("code-command").textContent = "sudo bash " + info.source + "/install.sh";
+    $("code-installer").hidden = !info.installer;
+  }
+
+  // when the page opens: what the Pi knows already, without asking GitHub
+  async function loadCode() {
+    try {
+      showCode(await api("/api/code/status"), false);
+    } catch (err) {
+      drawUpdate("code", { text: err.message || String(err), tone: "bad", busy: false, update: null, detail: "" });
+    }
+  }
+
   async function checkCode() {
-    $("code-check").hidden = true;
     drawCommits({});
     drawUpdate("code", { text: "Checking GitHub...", tone: "", busy: true, update: null, detail: "" });
     try {
-      const info = await api("/api/code/update");
-      if (info.updating) {
-        showCodeProgress(info);
-        followCode();
-        return;
-      }
-      drawUpdate("code", codeView(info));
-      drawCommits(info);
-      $("code-command").textContent = "sudo bash " + info.source + "/install.sh";
-      $("code-installer").hidden = !info.installer;
+      showCode(await api("/api/code/update"), true);
     } catch (err) {
       drawUpdate("code", { text: err.message || String(err), tone: "bad", busy: false, update: null, detail: "" });
-      $("code-check").hidden = false;
     }
   }
 
@@ -499,6 +510,6 @@
   loadHardware().catch(function (err) { showError($("gpio-status"), err); });
   setInterval(refreshSpotifyStatus, 15000);
   setInterval(refreshAirplayStatus, 15000);
-  checkCode();
+  loadCode();
   loadSoloist();
 })();

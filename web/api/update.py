@@ -191,11 +191,10 @@ def _update(source, record):
 # ---------- routes ----------
 
 def _public(record):
-    """The record for the page, with short commit names and its age (the Pi's clock can differ from the browser's)."""
+    """The record for the page, with short commit names."""
     if not record or _busy(record):
         return None
     return {"state": record["state"], "reason": record.get("reason"), "at": record["at"],
-            "age": max(0, int(time.time() - record["at"])),
             "from": (record.get("from") or "")[:7] or None, "to": (record.get("to") or "")[:7] or None}
 
 
@@ -205,26 +204,46 @@ def _status(record):
             "installer": bool(record and record.get("installer") and record["state"] == "installed")}
 
 
+def _known(source, record):
+    """The installed commit and the update the clone knows about since the last fetch. Does not ask GitHub."""
+    branch = _branch(source)
+    current = _installed_commit(source, record)
+    latest, subjects = None, []
+    try:
+        latest = _git(source, "rev-parse", "--verify", "-q", f"origin/{branch}")
+        # commits that only this clone has are not an update
+        subjects = _git(source, "log", "--format=%s", f"{current}..{latest}").splitlines()
+    except ApiError:
+        pass  # this branch was never fetched
+    try:
+        checked_at = int((Path(source) / ".git" / "FETCH_HEAD").stat().st_mtime)
+    except OSError:
+        checked_at = None
+    return {"branch": branch, "current": current[:7], "latest": latest[:7] if latest else None, "source": source,
+            "update_available": bool(subjects), "count": len(subjects), "commits": subjects[:10],
+            "checked_at": checked_at}
+
+
 def get_status(req):
-    """The state of an update, without asking GitHub: quick, and it works without internet."""
-    return 200, _status(_record())
+    """The state of an update and the last known answer from GitHub: quick, and it works without internet."""
+    record = _record()
+    info = _status(record)
+    if not info["updating"]:
+        try:
+            info.update(_known(_source(), record))
+        except ApiError as err:
+            info["error"] = err.message
+    return 200, info
 
 
 def get_update(req):
+    """Asks GitHub for a newer version. Runs only when the user presses the button."""
     source = _source()
     record = _record()
     if _busy(record):
         return 200, dict(_status(record), update_available=False, commits=[])
-    branch = _branch(source)
-    current = _installed_commit(source, record)
-    _fetch(source, branch)
-    latest = _git(source, "rev-parse", f"origin/{branch}")
-    # commits that only this clone has are not an update
-    subjects = _git(source, "log", "--format=%s", f"{current}..{latest}").splitlines()
-    return 200, dict(
-        _status(record), branch=branch, current=current[:7], latest=latest[:7], source=source,
-        update_available=bool(subjects), count=len(subjects), commits=subjects[:10],
-    )
+    _fetch(source, _branch(source))
+    return 200, dict(_status(record), **_known(source, record))
 
 
 def post_update(req):

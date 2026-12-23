@@ -72,8 +72,8 @@ Desktop: section list on the left, the open section on the right.
 ### Updates
 - Update trigger (`poweroff`, `boot`, `none`), Soloist update days, APT upgrade and its days.
 - Changes are applied at the next update run.
-- **Code from GitHub:** the page asks GitHub each time it opens; **Check again** appears only when that
-  fails. When the branch on GitHub is ahead, the page lists the changes and offers **Update to
+- **Code from GitHub:** **Check for updates** asks GitHub; opening the page does not, it shows the installed
+  version and the last known answer. When the branch on GitHub is ahead, the page lists the changes and offers **Update to
   (commit)**. The page shows each step: download, check that the new version starts, copy the files, restart.
   It reloads when the restarted web service answers, and then shows "Updated to (commit)". A failed update
   shows the reason and **Try again**; a version that cannot start is not installed.

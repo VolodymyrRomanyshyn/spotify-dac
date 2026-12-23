@@ -89,6 +89,32 @@ class CodeUpdateTests(unittest.TestCase):
         self.assertFalse(info["update_available"])
         self.assertIsNone(info["last_update"])
 
+    def test_opening_the_page_does_not_ask_github(self):
+        self.publish("second", {"web/page": "2"})
+        with unittest.mock.patch.object(update, "_fetch") as fetch:
+            info = self.status()
+        fetch.assert_not_called()
+        self.assertEqual((info["update_available"], info["checked_at"], info["branch"]), (False, None, "main"))
+
+    def test_page_remembers_what_the_last_check_found(self):
+        self.publish("second", {"web/page": "2"})
+        self.check()
+        self.github.rename(self.dir / "moved")
+        info = self.status()
+        self.assertEqual((info["update_available"], info["commits"]), (True, ["second"]))
+        self.assertIsNotNone(info["checked_at"])
+
+    def test_missing_project_folder_is_told(self):
+        with unittest.mock.patch.object(update, "read_config", return_value={}):
+            self.assertIn("project folder", self.status()["error"])
+
+    def test_result_is_newer_than_its_own_check(self):
+        self.publish("second", {"web/page": "2"})
+        self.run_update()
+        self.come_back()
+        info = self.status()
+        self.assertGreaterEqual(info["last_update"]["at"], info["checked_at"])
+
     def test_update_is_done_only_after_the_restart(self):
         self.publish("second", {"web/page": "2", "radio/list": "2"})
         offer = self.check()

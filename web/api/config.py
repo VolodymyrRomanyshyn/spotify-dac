@@ -5,11 +5,12 @@ file, never returned). Hardware (pins and case) is changed through /api/hardware
 card is chosen by the installer.
 """
 import grp
+import hashlib
 import os
 import re
 from pathlib import Path
 
-from . import airplay
+from . import airplay, auth
 from .common import systemctl, SOLOIST_USER, ApiError, feature_on, installed, read_config, run, write_config
 
 SECRET_FILE = Path(os.environ.get("SPOTIFY_DAC_SECRET", "/etc/spotify-dac/soloist.env"))
@@ -25,6 +26,7 @@ ACCENTS = {
     "teal": ("#0f8a86", "#4fd1c5"),
     "grey": ("#5b6270", "#9aa1ad"),
 }
+STATIC = Path(__file__).resolve().parents[1] / "static"
 APPLY_SERVICES = {"soloist", "spotify-dac-volume"}
 
 
@@ -107,11 +109,24 @@ def get_config(req):
     }
 
 
+def _files_version():
+    """Changes when the files of the page change. Read once: new files are served after a restart."""
+    digest = hashlib.sha256()
+    for path in sorted(STATIC.glob("*.*")):
+        digest.update(path.name.encode("utf-8") + path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+FILES_VERSION = _files_version()
+
+
 def get_device(req):
-    """The name shown in the page header and the colours used on every page."""
+    """The name and the colours of the app, whether it uses a password, and the version of its files.
+    An app that stays open for days reloads itself when the version changes."""
     cfg = read_config()
     light, dark = ACCENTS.get(cfg.get("ACCENT_COLOR"), ACCENTS["blue"])
-    return 200, {"name": cfg.get("DEVICE_NAME") or "DAC", "accent_light": light, "accent_dark": dark}
+    return 200, {"name": cfg.get("DEVICE_NAME") or "DAC", "accent_light": light, "accent_dark": dark,
+                 "password": bool(auth.settings().get("use_password")), "version": FILES_VERSION}
 
 
 def _spotify_on(on):

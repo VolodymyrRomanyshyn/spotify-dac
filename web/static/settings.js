@@ -1,522 +1,310 @@
-// Settings page: General (Spotify, radio, device name, key, volume, colour), GPIO and Updates.
-(function () {
-  const $ = function (id) { return document.getElementById(id); };
-  let loaded = {};          // settings as saved on the device
-  let configLoaded = false; // true once the saved settings have arrived
-  let hardware = null;      // GPIO settings as saved on the device
+// The Settings tab: a list, and one screen for each part. On a phone the part opens over the list; on a wide screen
+// both are side by side. Switches, colours and the volume are saved at once; text and numbers open a small form.
+const settingsScreen = (function () {
+  const listPane = document.getElementById("settings-list"), detailPane = document.getElementById("settings-detail");
+  const wide = window.matchMedia("(min-width: 1000px)");
+  let config = null;       // the answer of /api/config
+  let part = null;         // {name, screen} that is open
 
-  function showError(target, err) { target.textContent = err.message || String(err); }
-
-  // ---- LED toggle buttons ----
-  function isOn(button) { return button.getAttribute("aria-pressed") === "true"; }
-  function setOn(button, on) {
-    button.setAttribute("aria-pressed", String(on));
-    button.querySelector(".state").textContent = on ? "On" : "Off";
+  // ---- the saved settings ----
+  async function loadConfig() { config = await api("/api/config"); return config; }
+  // Saves the given keys, reads the settings back, and says what the box did.
+  async function saveConfig(values, quiet) {
+    const result = await api("/api/config", { body: values });
+    await loadConfig();
+    if (part && part.screen.drawConfig) part.screen.drawConfig(config);
+    const applied = (result.applied || []).join(", ");
+    if (!quiet || applied) toast("Saved" + (applied ? ": " + applied : ""));
+    live.refresh();
   }
-  // a source that is not installed never shows its fields (see data-installed in settings.html)
-  function showSpotifyFields() {
-    const on = isOn($("toggle-spotify"));
-    const installed = !(window.features && window.features.installed && window.features.installed.spotify === false);
-    $("spotify-fields").hidden = !on || !installed;
-    document.querySelectorAll('[data-feature="spotify"]').forEach(function (el) { el.hidden = !on; });
+  function valueRow(title, value, edit) {
+    const row = el("button", "row");
+    row.type = "button";
+    row.append(rowText(title), el("span", "row-value", value), icon("chevron", 18));
+    row.addEventListener("click", edit);
+    return row;
   }
-
-  // ---- AirPlay: whether the receiver runs ----
-  async function refreshAirplayStatus() {
-    if (!configLoaded) return;  // the saved settings are not known yet: show nothing rather than "change not saved"
-    const el = $("airplay-status");
-    if (isOn($("toggle-airplay")) !== (loaded.AIRPLAY_ENABLED === "yes")) {
-      el.textContent = "change not saved";
-      el.className = "status warn";
-      return;
-    }
-    if (!isOn($("toggle-airplay"))) { el.textContent = "off"; el.className = "status off"; return; }
-    try {
-      await api("/api/airplay");
-      el.textContent = "enabled: turn it on or off on Home"; el.className = "status ok";
-    } catch (err) { el.textContent = "unknown"; el.className = "status off"; }
-  }
-
-  // ---- Spotify: online status and the API key (set in a popup) ----
-  function setKeyState(set) {
-    const el = $("key-state");
-    el.textContent = set ? "saved" : "not set";
-    el.className = "status " + (set ? "ok" : "bad");
-  }
-  // The status shows the saved state. While the switch differs from it, the change is not saved yet.
-  async function refreshSpotifyStatus() {
-    if (!configLoaded) return;  // the saved settings are not known yet: show nothing rather than "change not saved"
-    const el = $("spotify-status");
-    if (isOn($("toggle-spotify")) !== (loaded.SPOTIFY_ENABLED !== "no")) {
-      el.textContent = "change not saved";
-      el.className = "status warn";
-      return;
-    }
-    if (!isOn($("toggle-spotify"))) {
-      el.textContent = "off";
-      el.className = "status off";
-      return;
-    }
-    try {
-      const status = await api("/api/status");
-      const sp = status.soloist.api;
-      if (sp.reachable && sp.logged_in) { el.textContent = "online"; el.className = "status ok"; }
-      else if (sp.reachable) { el.textContent = "not logged in"; el.className = "status warn"; }
-      else { el.textContent = "offline"; el.className = "status bad"; }
-    } catch (err) {
-      el.textContent = "unknown";
-      el.className = "status off";
-    }
-  }
-
-  // ---- accent colour swatches: the page colour changes after Save general ----
-  function chosenAccent() {
-    const pressed = document.querySelector("#accent-swatches [aria-pressed='true']");
-    return pressed ? pressed.dataset.name : "blue";
-  }
-  function selectAccent(name) {
-    document.querySelectorAll("#accent-swatches [data-name]").forEach(function (b) {
-      b.setAttribute("aria-pressed", String(b.dataset.name === name));
-    });
-    const pressed = document.querySelector("#accent-swatches [aria-pressed='true']");
-    if (pressed) $("accent-name").textContent = pressed.dataset.name.charAt(0).toUpperCase() + pressed.dataset.name.slice(1);
-  }
-  function applyAccent() {
-    const pressed = document.querySelector("#accent-swatches [aria-pressed='true']");
-    if (!pressed) return;
-    document.documentElement.style.setProperty("--accent-light", pressed.dataset.light);
-    document.documentElement.style.setProperty("--accent-dark", pressed.dataset.dark);
-  }
-
-  // ---- loading ----
-  async function loadConfig() {
-    const data = await api("/api/config");
-    loaded = data.values;
-    $("DEVICE_NAME").value = loaded.DEVICE_NAME || "";
-    $("DEFAULT_VOLUME").value = loaded.DEFAULT_VOLUME || "";
-    $("SOLOIST_UPDATE_AFTER_DAYS").value = loaded.SOLOIST_UPDATE_AFTER_DAYS || "";
-    $("APT_UPGRADE_AFTER_DAYS").value = loaded.APT_UPGRADE_AFTER_DAYS || "";
-    setOn($("toggle-spotify"), loaded.SPOTIFY_ENABLED !== "no");
-    setOn($("toggle-radio"), loaded.RADIO_ENABLED !== "no");
-    setOn($("toggle-airplay"), loaded.AIRPLAY_ENABLED === "yes");
-    setKeyState(data.api_key_set);
-    selectAccent(loaded.ACCENT_COLOR || "blue");
-    showSpotifyFields();
-    document.querySelectorAll("[data-hint]").forEach(function (hint) {
-      const key = hint.getAttribute("data-hint");
-      if (data.editable[key]) hint.textContent = data.editable[key];
-    });
-    // only now do the switches show the saved state, so the status can be compared with it
-    configLoaded = true;
-    refreshSpotifyStatus();
-    refreshAirplayStatus();
-  }
-
-  async function loadHardware() {
-    hardware = await api("/api/hardware");
-    $("case").value = hardware.case;
-    $("power_pin").value = hardware.pins.POWER_PIN;
-    $("reset_pin").value = hardware.pins.RESET_PIN;
-    $("led_pin").value = hardware.pins.LED_PIN;
-    $("power_enable_pin").textContent = hardware.power_enable_pin;
-    setOn($("fan_enabled"), hardware.fan.enabled);
-    $("fan_pin").value = hardware.fan.pin;
-    $("hat-note").textContent = hardware.hat
-      ? "The IQaudIO HAT uses GPIO " + hardware.hat_pins.join(", ") + ", so those pins can't be used here."
-      : "";
-    showGpioFields();
-  }
-  function showGpioFields() {
-    $("nespi-only").hidden = $("case").value !== "nespi";
-    $("fan-pin-field").hidden = !isOn($("fan_enabled"));
-  }
-
-  // ---- saving ----
-  function pinValue(id) {
-    const text = $(id).value.trim();
-    return text === "" ? null : Number(text);
-  }
-
-  async function saveGeneral() {
-    const status = $("general-status");
-    const body = {};
-    const spotifyOn = isOn($("toggle-spotify"));
-    const radioOn = isOn($("toggle-radio"));
-    if (spotifyOn !== (loaded.SPOTIFY_ENABLED !== "no")) body.SPOTIFY_ENABLED = spotifyOn ? "yes" : "no";
-    if (radioOn !== (loaded.RADIO_ENABLED !== "no")) body.RADIO_ENABLED = radioOn ? "yes" : "no";
-    const airplayOn = isOn($("toggle-airplay"));
-    if (airplayOn !== (loaded.AIRPLAY_ENABLED === "yes")) body.AIRPLAY_ENABLED = airplayOn ? "yes" : "no";
-    if (spotifyOn && $("DEVICE_NAME").value !== (loaded.DEVICE_NAME || "")) body.DEVICE_NAME = $("DEVICE_NAME").value;
-    if ($("DEFAULT_VOLUME").value !== String(loaded.DEFAULT_VOLUME || "")) body.DEFAULT_VOLUME = $("DEFAULT_VOLUME").value;
-    if (chosenAccent() !== (loaded.ACCENT_COLOR || "blue")) body.ACCENT_COLOR = chosenAccent();
-    if (!Object.keys(body).length) {
-      status.textContent = "Nothing changed.";
-      return;
-    }
-    $("save-general").disabled = true;
-    try {
-      const result = await api("/api/config", { body: body });
-      applyAccent();
-      await loadConfig();
-      status.textContent = "Saved" + (result.applied && result.applied.length ? ": " + result.applied.join(", ") : "") + ".";
-    } catch (err) {
-      showError(status, err);
-    } finally {
-      $("save-general").disabled = false;
-    }
-  }
-
-  async function saveGpio() {
-    const status = $("gpio-status");
-    const body = {
-      case: $("case").value,
-      fan_enabled: isOn($("fan_enabled")),
-      fan_pin: pinValue("fan_pin"),
+  // A part that shows saved settings: reads them, then draws.
+  function configPart(title, draw) {
+    let host = null;
+    function drawConfig(data) { if (host) host.replaceChildren(...draw(data)); }
+    return {
+      title, drawConfig,
+      show(box) {
+        host = box;
+        if (config) drawConfig(config); else host.replaceChildren(el("p", "empty", "Loading..."));
+        loadConfig().then(drawConfig).catch(function (err) { if (host) host.replaceChildren(el("p", "empty", "Cannot read the settings: " + err.message)); });
+      },
+      hide() { host = null; },
     };
-    if ($("case").value === "nespi") {
-      body.power_pin = pinValue("power_pin");
-      body.reset_pin = pinValue("reset_pin");
-      body.led_pin = pinValue("led_pin");
-    }
-    $("save-gpio").disabled = true;
-    try {
-      const result = await api("/api/hardware", { body: body });
-      await loadHardware();
-      status.textContent = result.restarted && result.restarted.length
-        ? "Saved. Applied: " + result.restarted.join(", ") + "."
-        : "Saved.";
-    } catch (err) {
-      showError(status, err);
-    } finally {
-      $("save-gpio").disabled = false;
-    }
   }
 
-  async function saveUpdates() {
-    const status = $("updates-status");
-    const body = {};
-    ["SOLOIST_UPDATE_AFTER_DAYS", "APT_UPGRADE_AFTER_DAYS"].forEach(function (key) {
-      if ($(key).value !== String(loaded[key] || "")) body[key] = $(key).value;
+  // ---- Sources: Spotify, radio, AirPlay ----
+  const SOURCES = [
+    ["spotify", "SPOTIFY_ENABLED", "Spotify", function (v) { return v !== "no"; }],
+    ["radio", "RADIO_ENABLED", "Internet radio", function (v) { return v !== "no"; }],
+    ["airplay", "AIRPLAY_ENABLED", "AirPlay", function (v) { return v === "yes"; }],
+  ];
+  function spotifyState() {
+    const soloist = live.state.status && live.state.status.soloist.api;
+    if (!soloist) return "";
+    return soloist.reachable ? (soloist.logged_in ? "Online" : "Not logged in: choose this speaker in the Spotify app") : "Offline";
+  }
+  const spotifySub = el("span", "row-sub");
+  let installed = null;
+  const sources = configPart("Sources", function (data) {
+    const v = data.values;
+    const on = {};
+    SOURCES.forEach(function (s) { on[s[0]] = s[3](v[s[1]]); });
+    setText(spotifySub, on.spotify ? spotifyState() : "Off");
+    const subs = { spotify: spotifySub, radio: null, airplay: on.airplay ? "Turn it on or off on the Playing screen" : "Off" };
+    const rows = SOURCES.filter(function (s) { return !installed || installed[s[0]] !== false; }).map(function (s) {
+      const row = switchRow(s[2], subs[s[0]], async function (wanted) {
+        // music stops when its source is turned off, so ask only then
+        if (!wanted && live.playingSource() === s[0] && !await confirmAction("Turn off " + s[2] + "?", s[2] + " is in use now and stops.", "Turn off", true)) return false;
+        await saveConfig({ [s[1]]: wanted ? "yes" : "no" }, true);
+        return true;
+      });
+      row.setOn(on[s[0]]);
+      return row;
     });
-    if (!Object.keys(body).length) {
-      status.textContent = "Nothing changed.";
-      return;
+    const parts = [group(null, rows, "A source that is off is hidden in the app. At least one stays on.")];
+    if (on.spotify && (!installed || installed.spotify !== false)) {
+      parts.push(group("Spotify", [valueRow("API key", data.api_key_set ? "Saved" : "Not set", editKey)],
+        data.api_key_set ? "The key is stored on the box and is never shown." : "Spotify starts after the key is set."));
     }
-    $("save-updates").disabled = true;
-    try {
-      await api("/api/config", { body: body });
-      await loadConfig();
-      status.textContent = "Saved.";
-    } catch (err) {
-      showError(status, err);
-    } finally {
-      $("save-updates").disabled = false;
-    }
-  }
-
-  // ---- updates: Soloist and the code from GitHub show their state the same way ----
-  // view: {text, tone, detail, busy, update}. "update" is the label of the update button, or null to hide it.
-  function drawUpdate(name, view) {
-    const status = $(name + "-status");
-    if (status.textContent !== view.text) status.textContent = view.text;  // unchanged text is not read aloud again
-    status.className = "update-state " + view.tone;
-    $(name + "-detail").textContent = view.detail;
-    $(name + "-progress").hidden = !view.busy;
-    $(name + "-check").disabled = view.busy;
-    $(name + "-update").hidden = !view.update;
-    if (view.update) $(name + "-update").textContent = view.update;
-  }
-  function when(seconds) {
-    return new Date(seconds * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  }
-
-  // ---- Soloist: shown only when Spotify is on and Soloist is installed ----
-  const SOLOIST_STAGES = {
-    download: "Downloading the new version...",
-    install: "Installing the new version...",
-    restart: "Restarting Soloist..."
+    return parts;
+  });
+  let statusTimer = null;
+  const showSources = sources.show, hideSources = sources.hide;
+  sources.show = function (box) {
+    api("/api/features").then(function (f) { installed = f.installed; if (config) sources.drawConfig(config); }).catch(function () { /* all are shown */ });
+    showSources(box);
+    function ask() { if (!document.hidden) live.refreshStatus().then(function () { if (config && config.values.SPOTIFY_ENABLED !== "no") setText(spotifySub, spotifyState()); }); }
+    ask();
+    statusTimer = setInterval(ask, 15000);
   };
-  let soloistTimer = null;
-  let soloistStarted = false;  // an update was started or seen running on this page, and its result is awaited
-
-  function version(number) { return number ? "Soloist " + number : "Soloist"; }
-
-  function soloistView(info) {
-    const last = info.last_update;
-    const newer = info.check === "newer";
-    const installed = "Installed: " + (info.version || info.installed) + ".";
-    if (info.updating) {
-      return { text: SOLOIST_STAGES[info.stage] || "Starting the update...", tone: "", busy: true, update: null,
-        detail: "Spotify stops for a few seconds when Soloist restarts. You can leave this page; the update continues." };
-    }
-    if (soloistStarted && !last) {
-      return { text: "The update ended without a result.", tone: "warn", busy: false, update: null,
-        detail: installed + " Check for updates to see whether it worked." };
-    }
-    // a result is the headline until the next check
-    if (last && last.at >= (info.checked_at || 0)) {
-      if (last.state === "failed") {
-        return { text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: newer ? "Try again" : null,
-          detail: installed + " Tried " + when(last.at) + "." };
-      }
-      if (last.state === "installed") {
-        return { text: "Updated to " + version(last.to || info.version) + ".", tone: "ok", busy: false, update: null,
-          detail: (last.from ? "Previous version: " + last.from + ". " : "") + "Finished " + when(last.at) + "." };
-      }
-    }
-    if (newer) {
-      return { text: (info.latest ? version(info.latest) : "A newer Soloist") + " is available.", tone: "warn", busy: false,
-        update: info.latest ? "Update to " + info.latest : "Update Soloist",
-        detail: installed + " Spotify stops for a few seconds during the update." };
-    }
-    const checked = info.checked_at ? " Checked " + when(info.checked_at) + "." : "";
-    if (info.check === "up-to-date") {
-      return { text: "Soloist is up to date.", tone: "ok", busy: false, update: null, detail: installed + checked };
-    }
-    return { text: "Not checked for updates yet.", tone: "", busy: false, update: null, detail: installed };
-  }
-
-  // one refresh timer at a time: while an update runs, the page asks again every 2 seconds
-  function followSoloist() {
-    clearTimeout(soloistTimer);
-    soloistTimer = setTimeout(loadSoloist, 2000);
-  }
-
-  function showSoloist(info) {
-    $("soloist-block").hidden = !info.available && !info.updating;
-    if (info.updating) soloistStarted = true;
-    drawUpdate("soloist", soloistView(info));
-    if (info.updating) followSoloist();
-    else soloistStarted = false;
-  }
-
-  async function loadSoloist() {
-    try {
-      showSoloist(await api("/api/soloist"));
-    } catch (err) {
-      if (!soloistStarted) {
-        $("soloist-block").hidden = true;  // the section stays hidden when Soloist cannot be asked
-        return;
-      }
-      drawUpdate("soloist", { text: "Waiting for the Pi to answer...", tone: "warn", busy: true, update: null,
-        detail: "The update continues on the Pi. This page shows the result when the Pi answers." });
-      followSoloist();
-    }
-  }
-
-  async function checkSoloist() {
-    drawUpdate("soloist", { text: "Checking for a newer Soloist...", tone: "", busy: true, update: null, detail: "This can take a minute." });
-    try {
-      showSoloist(await api("/api/soloist/check", { body: {} }));
-    } catch (err) {
-      drawUpdate("soloist", { text: err.message || String(err), tone: "bad", busy: false, update: null, detail: "Nothing was changed." });
-    }
-  }
-
-  async function updateSoloist() {
-    const name = $("soloist-update").textContent.replace(/^Update to /, "Update to Soloist ");
-    const sure = await confirmAction(name === "Try again" ? "Try the Soloist update again?" : name + "?",
-      "Spotify stops playing for a few seconds while Soloist restarts. Your settings stay as they are.", "Update");
-    if (!sure) return;
-    drawUpdate("soloist", soloistView({ updating: true }));
-    try {
-      await api("/api/soloist/update", { body: {} });
-      soloistStarted = true;
-      followSoloist();
-    } catch (err) {
-      drawUpdate("soloist", { text: err.message || String(err), tone: "bad", busy: false, update: "Try again", detail: "Nothing was changed." });
-    }
-  }
-
-  // ---- Code from GitHub ----
-  const CODE_STAGES = {
-    download: "Downloading the update...",
-    check: "Checking that the new version starts...",
-    install: "Installing the new files...",
-    restart: "Restarting the web interface..."
-  };
-  const CODE_LOST_SECONDS = 90;     // a restart takes a few seconds; after this long something is wrong
-  let codeTimer = null;
-  let codeLostSince = null;
-
-  // justChecked: GitHub has answered now; otherwise this is what the Pi knows from the last check
-  function codeView(info, justChecked) {
-    const last = info.last_update;
-    if (info.error) return { text: info.error, tone: "bad", busy: false, update: null, detail: "" };
-    const now = "Installed: " + info.current + " (" + info.branch + ").";
-    const failed = last && last.state === "failed";
-    // like every result, a failure is the headline until the next check: that one can have found a repaired version
-    if (failed && info.update_available && !justChecked && last.at >= (info.checked_at || 0)) {
-      return { text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: "Try again",
-        detail: now + " Tried " + when(last.at) + "." };
-    }
-    if (info.update_available) {
-      return { text: info.count === 1 ? "An update is available." : "An update with " + info.count + " changes is available.",
-        tone: "warn", busy: false, update: "Update to " + info.latest,
-        detail: now + (failed && last.to === info.latest ? " This version could not be installed before: " + (last.reason || "") : "") +
-          " The web interface restarts during the update." };
-    }
-    // a result is the headline until the next check
-    if (last && last.state === "installed" && !justChecked && last.at >= (info.checked_at || 0)) {
-      return { text: "Updated to " + last.to + ".", tone: "ok", busy: false, update: null,
-        detail: (last.from ? "Previous version: " + last.from + ". " : "") + "Finished " + when(last.at) + "." };
-    }
-    if (justChecked) return { text: "The web interface is up to date.", tone: "ok", busy: false, update: null, detail: now };
-    if (info.checked_at) {
-      return { text: "Up to date at the last check.", tone: "", busy: false, update: null, detail: now + " Checked " + when(info.checked_at) + "." };
-    }
-    return { text: "Not checked for updates yet.", tone: "", busy: false, update: null, detail: now };
-  }
-
-  // the list is folded until the user opens it: it can be long, and the buttons are below it
-  function drawCommits(info) {
-    const rows = (info.update_available ? info.commits || [] : []).map(function (subject) {
-      const item = document.createElement("li");
-      item.textContent = subject;
-      return item;
+  sources.hide = function () { clearInterval(statusTimer); hideSources(); };
+  function editKey() {
+    const key = field("API key", { type: "password", autocomplete: "off", maxlength: 200 });
+    openForm({
+      title: "Spotify API key", fields: [key],
+      note: "Paste the Soloist key from developer.spotify.com. It is saved on the box and is never shown again.",
+      async save() {
+        const value = key.input.value.trim();
+        if (value.length < 8) throw new Error("The key has at least 8 characters.");
+        await saveConfig({ SOLOIST_API_KEY: value });
+      },
     });
-    if (rows.length && info.count > rows.length) {
-      const more = document.createElement("li");
-      more.textContent = "and " + (info.count - rows.length) + " more";
-      rows.push(more);
+  }
+
+  // ---- Device: name and default volume ----
+  const device = configPart("Name and volume", function (data) {
+    const v = data.values, level = v.DEFAULT_VOLUME || "25";
+    const slider = el("input", "slider"), value = el("span", "volume-value", level + "%"), box = el("div", "volume in-row");
+    slider.type = "range"; slider.min = 0; slider.max = 100; slider.step = 1; slider.value = level;
+    slider.setAttribute("aria-label", "Default volume");
+    function show() { slider.style.setProperty("--fill", slider.value + "%"); setText(value, slider.value + "%"); }
+    show();
+    slider.addEventListener("input", show);
+    slider.addEventListener("change", function () { saveConfig({ DEFAULT_VOLUME: slider.value }).catch(function (err) { toast(err.message, "bad"); }); });
+    box.append(slider, value);
+    return [
+      group("Name", [valueRow("Device name", v.DEVICE_NAME || "", function () {
+        const name = field("Device name", { value: v.DEVICE_NAME || "", maxlength: 32, autocomplete: "off", autocorrect: "off", spellcheck: "false" }, data.editable.DEVICE_NAME);
+        openForm({
+          title: "Device name", fields: [name], note: "Shown in the Spotify app, in AirPlay and here. Spotify restarts, so its music stops for a few seconds.",
+          async save() {
+            if (name.input.value !== v.DEVICE_NAME) { await saveConfig({ DEVICE_NAME: name.input.value }); await app.loadDevice(); }
+          },
+        });
+      })]),
+      group("Default volume", [box], "The level after every start of the box. It does not change the volume now."),
+    ];
+  });
+
+  // ---- Appearance: light or dark (this phone or computer), and the accent colour (the box) ----
+  const ACCENTS = { blue: ["#2f6fed", "#7aa7ff"], green: ["#1f8f4e", "#3ddc84"], amber: ["#b7791f", "#f5b041"], red: ["#c53030", "#ff7b7b"],
+    violet: ["#6b46c1", "#b98cff"], teal: ["#0f8a86", "#4fd1c5"], grey: ["#5b6270", "#9aa1ad"] };
+  const look = configPart("Appearance", function (data) {
+    const modes = el("div", "segments in-row");
+    modes.setAttribute("role", "group");
+    modes.setAttribute("aria-label", "Light or dark");
+    [[null, "System"], ["light", "Light"], ["dark", "Dark"]].forEach(function (mode) {
+      const button = textButton(mode[1], function () {
+        theme.choose(mode[0]);
+        Array.from(modes.children).forEach(function (b) { b.setAttribute("aria-pressed", String(b === button)); });
+      }, "segment");
+      button.setAttribute("aria-pressed", String(theme.choice() === mode[0]));
+      modes.append(button);
+    });
+    const chosen = data.values.ACCENT_COLOR || "blue";
+    const swatches = el("div", "swatches");
+    swatches.setAttribute("role", "group");
+    swatches.setAttribute("aria-label", "Accent colour");
+    Object.keys(ACCENTS).forEach(function (name) {
+      const label = name.charAt(0).toUpperCase() + name.slice(1);
+      const button = textButton("", async function () {
+        theme.setAccent(ACCENTS[name][0], ACCENTS[name][1]);
+        try { await saveConfig({ ACCENT_COLOR: name }, true); } catch (err) {
+          theme.setAccent(ACCENTS[chosen][0], ACCENTS[chosen][1]);
+          toast(err.message, "bad");
+        }
+      }, "swatch");
+      button.style.setProperty("--swatch-light", ACCENTS[name][0]);
+      button.style.setProperty("--swatch-dark", ACCENTS[name][1]);
+      button.setAttribute("aria-label", label);
+      button.title = label;
+      button.setAttribute("aria-pressed", String(name === chosen));
+      if (name === chosen) button.append(icon("check", 22));
+      swatches.append(button);
+    });
+    return [group("Light or dark", [modes], "Only on this phone or computer."), group("Accent colour", [swatches], "For everyone who uses this box.")];
+  });
+
+  // ---- Case and pins: saved together, because the pins are checked against each other ----
+  const pins = (function () {
+    let host = null, saved = null, draft = null;
+    const PINS = [["POWER_PIN", "power_pin", "Power switch"], ["RESET_PIN", "reset_pin", "Reset button"], ["LED_PIN", "led_pin", "Case LED"]];
+    function read(data) {
+      saved = data;
+      draft = { case: data.case, fan_enabled: data.fan.enabled, fan_pin: String(data.fan.pin) };
+      PINS.forEach(function (p) { draft[p[1]] = String(data.pins[p[0]]); });
     }
-    $("code-commits").replaceChildren.apply($("code-commits"), rows);
-    $("code-changes").open = false;
-    $("code-changes").hidden = !rows.length;
-    $("code-changes-title").textContent = "Show changes (" + (info.count || rows.length) + ")";
-  }
-
-  function showCodeProgress(info) {
-    drawCommits({});
-    $("code-installer").hidden = true;
-    drawUpdate("code", { text: CODE_STAGES[info.stage] || "Starting the update...", tone: "", busy: true, update: null,
-      detail: "This page reloads when the update is done." });
-  }
-
-  function followCode() {
-    clearTimeout(codeTimer);
-    codeTimer = setTimeout(pollCode, 1000);
-  }
-
-  // asks for the step until the update is over; the web service itself restarts on the way
-  async function pollCode() {
-    try {
-      const info = await api("/api/code/status");
-      codeLostSince = null;
-      if (info.updating) {
-        showCodeProgress(info);
-        followCode();
-      } else if (info.last_update && info.last_update.state === "failed") {
-        const last = info.last_update;
-        drawUpdate("code", { text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: "Try again",
-          detail: "Installed: " + last.from + "." });
-      } else {
-        reloadUpdates();  // the new page files; the reloaded page shows the result
+    function pinRow(label, key, changed) {
+      const row = el("label", "row"), input = el("input", "pin");
+      input.type = "text"; input.inputMode = "numeric"; input.maxLength = 2; input.value = draft[key];
+      input.addEventListener("input", function () { draft[key] = input.value.trim(); changed(); });
+      row.append(rowText(label), el("span", "row-value", "GPIO"), input);
+      return row;
+    }
+    function draw() {
+      if (!host) return;
+      const before = JSON.stringify((read(saved), draft));
+      const error = el("p", "form-error");
+      error.setAttribute("role", "alert");
+      const save = textButton("Save", async function () {
+        const body = { case: draft.case, fan_enabled: draft.fan_enabled };
+        const number = function (text) { return text === "" ? null : Number(text); };
+        body.fan_pin = number(draft.fan_pin);
+        if (draft.case === "nespi") PINS.forEach(function (p) { body[p[1]] = number(draft[p[1]]); });
+        save.disabled = true;
+        error.textContent = "";
+        try {
+          const result = await api("/api/hardware", { body });
+          toast("Saved" + (result.restarted.length ? ": " + result.restarted.join(", ") : ""));
+          saved = await api("/api/hardware");
+          draw();
+        } catch (err) { error.textContent = err.message; save.disabled = false; }
+      }, "btn main wide");
+      const form = el("div");
+      function changed() { save.disabled = JSON.stringify(draft) === before; }
+      function rows() {
+        const cases = [["nespi", "RetroFlag NESPi Case+"], ["none", "No case"]].map(function (c) {
+          const row = el("button", "row");
+          row.type = "button";
+          row.setAttribute("aria-pressed", String(draft.case === c[0]));
+          row.append(rowText(c[1]));
+          if (draft.case === c[0]) row.append(icon("check", 22));
+          row.addEventListener("click", function () { draft.case = c[0]; rows(); changed(); });
+          return row;
+        });
+        const fan = switchRow("Fan on a GPIO pin", null, async function (on) { draft.fan_enabled = on; rows(); changed(); });
+        fan.setOn(draft.fan_enabled);
+        form.replaceChildren(
+          group("Case", cases),
+          ...(draft.case === "nespi" ? [group("Case pins", PINS.map(function (p) { return pinRow(p[2], p[1], changed); }),
+            "Power enable is GPIO " + saved.power_enable_pin + ". It is set by the installer, not here.")] : []),
+          group("Fan", [fan, draft.fan_enabled ? pinRow("Fan", "fan_pin", changed) : null],
+            saved.hat ? "The sound card uses GPIO " + saved.hat_pins.join(", ") + ", so those pins can't be used here." : null));
       }
-    } catch (err) {
-      if (err.message === "sign in required") { reloadUpdates(); return; }  // the restart ended the session
-      codeLostSince = codeLostSince || Date.now();
-      if (Date.now() - codeLostSince > CODE_LOST_SECONDS * 1000) {
-        drawUpdate("code", { text: "The web interface has not come back.", tone: "bad", busy: true, update: null,
-          detail: "Restart the Pi, or check that this device is on the same network. This page keeps trying." });
-      } else {
-        showCodeProgress({ stage: "restart" });
-      }
-      followCode();
+      rows();
+      changed();
+      host.replaceChildren(form, save, error);
     }
-  }
+    return {
+      title: "Case and pins",
+      show(box) {
+        host = box;
+        host.replaceChildren(el("p", "empty", "Loading..."));
+        api("/api/hardware").then(function (data) { saved = data; draw(); })
+          .catch(function (err) { if (host) host.replaceChildren(el("p", "empty", "Cannot read the settings: " + err.message)); });
+      },
+      hide() { host = null; },
+    };
+  })();
 
-  function reloadUpdates() {
-    history.replaceState(null, "", "#updates");  // come back to this section, not to the top
-    window.location.reload();
+  // ---- the list ----
+  const PARTS = { status: statusScreen, sources, device, look, wifi: networkScreen, updates: updatesScreen, pins };
+  const links = {};
+  function link(name, iconName, title, sub) {
+    const row = el("a", "row link");
+    row.href = "#/settings/" + name;
+    row.append(icon(iconName, 24), rowText(title, sub), icon("chevron", 18));
+    links[name] = row;
+    return row;
   }
-
-  function showCode(info, justChecked) {
-    if (info.updating) {
-      showCodeProgress(info);
-      followCode();
-      return;
-    }
-    drawUpdate("code", codeView(info, justChecked));
-    drawCommits(info);
-    $("code-command").textContent = "sudo bash " + info.source + "/install.sh";
-    $("code-installer").hidden = !info.installer;
-  }
-
-  // when the page opens: what the Pi knows already, without asking GitHub
-  async function loadCode() {
-    try {
-      showCode(await api("/api/code/status"), false);
-    } catch (err) {
-      drawUpdate("code", { text: err.message || String(err), tone: "bad", busy: false, update: null, detail: "" });
-    }
-  }
-
-  async function checkCode() {
-    drawCommits({});
-    drawUpdate("code", { text: "Checking GitHub...", tone: "", busy: true, update: null, detail: "" });
-    try {
-      showCode(await api("/api/code/update"), true);
-    } catch (err) {
-      drawUpdate("code", { text: err.message || String(err), tone: "bad", busy: false, update: null, detail: "" });
-    }
-  }
-
-  async function updateCode() {
-    const sure = await confirmAction("Update the web interface?",
-      "It restarts during the update, and this page reloads when it is done. Changes on this page that you have not saved are lost.",
-      "Update");
-    if (!sure) return;
-    showCodeProgress({});
-    try {
-      await api("/api/code/update", { body: { confirm: true } });
-      followCode();
-    } catch (err) {
-      drawUpdate("code", { text: err.message || String(err), tone: "bad", busy: false, update: "Try again", detail: "Nothing was changed." });
-    }
-  }
-
-  // ---- wiring ----
-  $("toggle-spotify").addEventListener("click", function () {
-    setOn($("toggle-spotify"), !isOn($("toggle-spotify")));
-    showSpotifyFields();
-    refreshSpotifyStatus();
+  const statusSub = el("span", "row-sub", "");
+  const signOut = el("button", "row");
+  signOut.type = "button";
+  signOut.append(icon("signout", 24), rowText("Sign out"));
+  signOut.addEventListener("click", async function () {
+    try { await api("/api/logout", { method: "POST" }); location.reload(); } catch (err) { toast(err.message, "bad"); }
   });
-  $("open-key").addEventListener("click", function () {
-    $("key-input").value = "";
-    $("key-error").textContent = "";
-    $("key-dialog").showModal();
-    $("key-input").focus();
-  });
-  $("key-cancel").addEventListener("click", function () { $("key-dialog").close(); });
-  $("key-form").addEventListener("submit", function (e) {
-    e.preventDefault();
-    const value = $("key-input").value.trim();
-    api("/api/config", { body: { SOLOIST_API_KEY: value } }).then(function () {
-      $("key-dialog").close();
-      $("general-status").textContent = "API key saved.";
-      return loadConfig();
-    }).then(refreshSpotifyStatus).catch(function (err) { showError($("key-error"), err); });
-  });
-  $("toggle-radio").addEventListener("click", function () { setOn($("toggle-radio"), !isOn($("toggle-radio"))); });
-  $("toggle-airplay").addEventListener("click", function () { setOn($("toggle-airplay"), !isOn($("toggle-airplay"))); refreshAirplayStatus(); });
-  $("fan_enabled").addEventListener("click", function () { setOn($("fan_enabled"), !isOn($("fan_enabled"))); showGpioFields(); });
-  $("case").addEventListener("change", showGpioFields);
-  document.querySelectorAll("#accent-swatches [data-name]").forEach(function (b) {
-    b.addEventListener("click", function () { selectAccent(b.dataset.name); });
-  });
-  $("save-general").addEventListener("click", function () { saveGeneral(); });
-  $("save-gpio").addEventListener("click", function () { saveGpio(); });
-  $("save-updates").addEventListener("click", function () { saveUpdates(); });
-  $("code-check").addEventListener("click", checkCode);
-  $("code-update").addEventListener("click", updateCode);
-  $("soloist-check").addEventListener("click", checkSoloist);
-  $("soloist-update").addEventListener("click", updateSoloist);
+  const signOutGroup = group(null, [signOut]);
+  const listHead = el("header", "screen-head");
+  listHead.append(el("h1", "", "Settings"));
+  listPane.append(
+    listHead,
+    group(null, [link("status", "status", "Status", statusSub)]),
+    group(null, [link("sources", "playing", "Sources", "Spotify, radio, AirPlay"), link("device", "device", "Name and volume", null), link("look", "look", "Appearance", null)]),
+    group(null, [link("wifi", "wifi", "Wi-Fi and hotspot", null), link("updates", "update", "Updates", null), link("pins", "chip", "Case and pins", null)]),
+    signOutGroup);
 
-  loadConfig().catch(function (err) { showError($("general-status"), err); });
-  loadHardware().catch(function (err) { showError($("gpio-status"), err); });
-  setInterval(refreshSpotifyStatus, 15000);
-  setInterval(refreshAirplayStatus, 15000);
-  loadCode();
-  loadSoloist();
+  function closePart() {
+    if (!part) return;
+    part.screen.hide();
+    part = null;
+  }
+  function openPart(name) {
+    if (part && part.name === name) return;
+    closePart();
+    const screen = PARTS[name];
+    const head = el("header", "part-head"), body = el("div", "part-body");
+    const back = el("a", "back");
+    back.href = "#/settings";
+    back.append(icon("back", 26), el("span", "", "Settings"));
+    const heading = el("h1", "", screen.title);
+    head.append(back, heading, screen.action ? screen.action() : el("span", "head-space"));
+    detailPane.replaceChildren(head, body);
+    detailPane.classList.remove("enter");
+    void detailPane.offsetWidth;  // starts the animation again
+    detailPane.classList.add("enter");
+    part = { name, screen };
+    screen.show(body);
+  }
+
+  let shown = false, address = "";
+  function show(rest) {
+    shown = true;
+    address = PARTS[rest] ? rest : "";
+    const name = address || (wide.matches ? "status" : null);  // a wide screen always has a part next to the list
+    listPane.classList.toggle("covered", !!address);
+    detailPane.hidden = !name;
+    Object.keys(links).forEach(function (key) {
+      links[key].classList.toggle("active", key === name);
+      if (key === name) links[key].setAttribute("aria-current", "page"); else links[key].removeAttribute("aria-current");
+    });
+    if (name) openPart(name); else closePart();
+    if (!live.state.status) live.refreshStatus();
+    draw(live.state);
+  }
+  wide.addEventListener("change", function () { if (shown) show(address); });
+  function draw(state) {
+    setText(statusSub, statusScreen.summary(state.status).title);
+    statusSub.className = "row-sub tone-" + (state.status ? state.status.overall : "");
+    signOutGroup.hidden = !(app.device && app.device.password);
+  }
+
+  return { show, draw, hide() { shown = false; closePart(); }, valueRow, loadConfig, saveConfig };
 })();

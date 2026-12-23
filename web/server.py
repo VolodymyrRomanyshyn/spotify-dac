@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from api import airplay, auth, config, hardware, radio, soloist, spotify, status, update, volume, wifi  # noqa: E402
+from api import airplay, auth, config, hardware, now, radio, soloist, spotify, status, update, volume, wifi  # noqa: E402
 from api.common import MAX_BODY, ApiError, Request, feature_on  # noqa: E402
 
 STATIC = HERE / "static"
@@ -33,6 +33,7 @@ ROUTES = {
     ("POST", "/api/login"): auth.login,
     ("POST", "/api/logout"): auth.logout,
     ("GET", "/api/status"): status.get_status,
+    ("GET", "/api/now"): now.get_now,
     ("GET", "/api/spotify/now"): spotify.get_now,
     ("GET", "/api/spotify/queue"): spotify.get_queue,
     ("POST", "/api/spotify/control"): spotify.post_control,
@@ -63,6 +64,9 @@ ROUTES = {
     ("POST", "/api/config/apply"): config.post_apply,
 }
 PUBLIC = {("POST", "/api/login")}
+# the pages of the interface before it became one app: old bookmarks, and an update that started from the old
+# Settings page. The browser keeps the part after "#"; app.js turns both into a screen.
+OLD_PAGES = {"/radio.html": "radio", "/status.html": "status", "/settings.html": "settings", "/network.html": "network"}
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -135,6 +139,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _static(self, url_path):
+        if url_path in OLD_PAGES:
+            self.send_response(302)
+            self._common_headers()
+            self.send_header("Location", "/?page=" + OLD_PAGES[url_path])
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         rel = url_path.lstrip("/") or "index.html"
         target = (STATIC / rel).resolve()
         if STATIC.resolve() not in target.parents and target != STATIC.resolve():
@@ -145,7 +155,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self._common_headers()
         self.send_header("Content-Type", mimetypes.guess_type(str(target))[0] or "application/octet-stream")
-        self.send_header("Cache-Control", "no-cache")  # after an update the browser must not mix old and new files
+        # after an update the browser must not mix old and new files; station logos do not change
+        self.send_header("Cache-Control", "max-age=86400" if rel.startswith("logos/") else "no-cache")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

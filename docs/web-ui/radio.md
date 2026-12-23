@@ -92,6 +92,8 @@ Station record:
 - The stream plays through `mpv` to the PipeWire DAC sink. The installer must add `mpv` as a
   package (open question 1 in the plan).
 - Only one station plays at a time. Starting a new one stops the old one.
+- The level is set in `mpv` only. WirePlumber must not restore a level for its stream (`state.restore-props`): it
+  remembers levels by role, so the radio would also be turned down by Spotify's last level.
 
 ## When a stream drops
 

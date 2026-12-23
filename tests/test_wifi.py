@@ -618,6 +618,18 @@ class RadioPlayingProcessTests(unittest.TestCase):
             sleeper.wait()
 
 
+class RadioLevelTests(unittest.TestCase):
+    def test_player_has_one_level_the_shared_one(self):
+        from api import radio
+        user = unittest.mock.Mock(pw_uid=999)
+        with unittest.mock.patch.object(radio.subprocess, "Popen") as popen:
+            radio._start_mpv("/usr/bin/mpv", "http://a", user, 40)
+        argv = popen.call_args[0][0]
+        self.assertIn("--volume=40", argv)
+        # the sound system must not add the level it remembers from Spotify; a setting of env, so before mpv
+        self.assertLess(argv.index("PIPEWIRE_PROPS={ state.restore-props = false }"), argv.index("/usr/bin/mpv"))
+
+
 class RadioReconnectTests(unittest.TestCase):
     """The reconnect step itself: starts mpv on the next address, records success or a failed try."""
 

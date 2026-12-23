@@ -188,8 +188,11 @@ def get_now(req):
 
 def _start_mpv(mpv, url, user, level):
     env = f"XDG_RUNTIME_DIR=/run/user/{user.pw_uid}"
+    # WirePlumber restores a new stream's volume by its role, and Spotify's stream has the same role (Music): mpv would
+    # start turned down a second time, by Spotify's last level, and keep that whatever the slider does
+    own_level = "PIPEWIRE_PROPS={ state.restore-props = false }"
     # the shared level is given at start, so the stream never plays at mpv's default volume
-    argv = ["runuser", "-u", SOLOIST_USER, "--", "env", env, mpv, "--no-video", "--really-quiet",
+    argv = ["runuser", "-u", SOLOIST_USER, "--", "env", env, own_level, mpv, "--no-video", "--really-quiet",
             "--ao=pipewire", f"--volume={level}", f"--input-ipc-server={_mpv_socket()}", url]
     return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True)

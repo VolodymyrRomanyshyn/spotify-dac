@@ -63,8 +63,8 @@ const playingScreen = (function () {
   const volumeValue = el("span", "volume-value", "-");
   const volumeBox = el("div", "volume");
   volumeBox.append(
-    iconButton("quiet", "Quieter", function () { live.setVolume(live.state.volume - 2); }), volume,
-    iconButton("loud", "Louder", function () { live.setVolume(live.state.volume + 2); }), volumeValue);
+    iconButton("quiet", "Quieter", function () { stepVolume(-2); }), volume,
+    iconButton("loud", "Louder", function () { stepVolume(2); }), volumeValue);
 
   // the shelf has the same height for every source
   const strip = el("div", "strip");
@@ -275,6 +275,8 @@ const playingScreen = (function () {
   }
 
   // ---- sliders ----
+  // the level is not known before the first answer: a step from nothing would mute the box
+  function stepVolume(by) { if (live.state.volume !== null) live.setVolume(live.state.volume + by); }
   volume.addEventListener("input", function () { live.setVolume(Number(volume.value)); });
   progress.addEventListener("pointerdown", function () { seeking = true; });
   ["pointerup", "pointercancel"].forEach(function (name) {

@@ -119,10 +119,17 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 }
 .segment[aria-pressed="true"] { background: var(--pick); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
 /* the sources: the keys of a car radio. The name of the source that plays is lit white from behind, the others are not
-   lit; the key of the source that is shown is pressed in. In the light theme every key has the same light grey: light
-   enough for the black names, dark enough for the white light, whose letters have a thin dark edge. */
-.console { background: linear-gradient(#8d949c, #7d848c); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.6); }
-.console .segment, .console .segment[aria-pressed="true"] { background: linear-gradient(#a3a9b1, #8f959e); color: #15181c; transition: color 0.25s, text-shadow 0.25s; }
+   lit; the key of the source that is shown is pressed in. In the light theme every key has the accent colour, always at
+   the same lightness: light enough for the black names, dark enough for the white light, whose letters have a thin dark
+   edge. An old browser that cannot work out that colour shows grey keys. */
+.console {
+  background: linear-gradient(#8d949c, #7d848c); background: linear-gradient(oklch(from var(--accent) 0.58 calc(c * 0.9) h), oklch(from var(--accent) 0.53 calc(c * 0.9) h));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+.console .segment, .console .segment[aria-pressed="true"] {
+  background: linear-gradient(#a3a9b1, #8f959e); background: linear-gradient(oklch(from var(--accent) 0.74 calc(c * 0.95) h), oklch(from var(--accent) 0.67 c h));
+  color: #15181c; transition: color 0.25s, text-shadow 0.25s;
+}
 .console .segment { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.3); }
 .console .segment[aria-pressed="true"] { box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 0 rgba(255, 255, 255, 0.5); }
 .console .segment.live { color: #fff; text-shadow: 0 0 1px rgba(20, 30, 45, 0.8), 0 0 2px rgba(20, 30, 45, 0.45), 0 0 8px #fff, 0 0 14px rgba(240, 248, 255, 0.9); }

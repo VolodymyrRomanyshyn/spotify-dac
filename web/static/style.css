@@ -118,17 +118,16 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
   border-radius: 11px; color: var(--muted); font-size: 15px; font-weight: 600; text-align: center;
 }
 .segment[aria-pressed="true"] { background: var(--pick); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
-/* the sources: the keys of a car radio. The name of the source that plays is lit from behind. White light needs a dark
-   key: in the light theme the front is silver and only that key is dark glass. The other keys all have one colour there, and
-   the one that is shown is pressed in. */
+/* the sources: the keys of a car radio. The name of the source that plays is lit from behind. White light needs a
+   darker key: in the light theme that key is grey, and all the others are white; the one that is shown has dark text. */
 .console { background: linear-gradient(#cfd3d7, #b9bec4); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28), 0 1px 0 rgba(255, 255, 255, 0.7); }
 .console .segment {
-  background: linear-gradient(#f7f8f9, #e3e6e9); color: #626a74; box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, 0.25);
+  background: linear-gradient(#fff, #f5f6f8); color: #626a74; box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, 0.25);
   transition: color 0.25s, text-shadow 0.25s;
 }
-.console .segment[aria-pressed="true"] { color: var(--text); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.36), 0 1px 0 rgba(255, 255, 255, 0.6); }
+.console .segment[aria-pressed="true"] { background: linear-gradient(#fff, #f5f6f8); color: var(--text); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, 0.25); }
 .console .segment.live {
-  background: linear-gradient(#4a525b, #2b3137); color: #fff; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.6);
+  background: linear-gradient(#6c747d, #535b64); color: #fff; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.6);
   text-shadow: 0 0 1px rgba(255, 255, 255, 0.9), 0 0 6px rgba(225, 240, 255, 0.85), 0 0 14px rgba(170, 210, 255, 0.6);
 }
 .console .segment svg { transition: filter 0.25s; }

@@ -61,6 +61,8 @@ button:disabled { opacity: 0.4; cursor: default; }
 a { color: inherit; text-decoration: none; }
 svg { display: block; flex: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* after a tap or a click only text fields show it; common.js sets data-keys while the keyboard is used */
+html:not([data-keys]) :is(button, a, summary, dialog, [tabindex], [type="range"], [type="checkbox"]):focus { outline: none; }
 
 main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--bottom) + 20px); margin-left: var(--side); }
 .view { max-width: 720px; margin: 0 auto; }

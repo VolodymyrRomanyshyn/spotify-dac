@@ -32,6 +32,13 @@ const theme = (function () {
   return { choice, setAccent, choose(value) { store.set("theme", value); apply(); } };
 })();
 
+// ---- the focus frame: only for people who move with the keyboard ----
+// A dialog puts the focus on its first button, and Safari on the iPhone then draws a frame around it after a tap.
+window.addEventListener("keydown", function (event) {
+  if (event.key === "Tab" || event.key.startsWith("Arrow")) document.documentElement.setAttribute("data-keys", "");
+}, true);
+window.addEventListener("pointerdown", function () { document.documentElement.removeAttribute("data-keys"); }, true);
+
 // ---- API: resolves with the "data" part, rejects with a readable message (and err.status) ----
 async function api(path, options) {
   const opts = Object.assign({ cache: "no-store", credentials: "same-origin" }, options || {});

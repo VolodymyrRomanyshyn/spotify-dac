@@ -39,7 +39,7 @@ computer when there is more. How the server works: [../web-ui-plan.md](../web-ui
 
 - **Light and dark** follow the system, or the choice in Settings > Appearance, which is kept in the browser.
 - **The accent colour** is a setting of the box. Each colour has a light and a dark version.
-- **Touch:** controls are at least 44 px. The app keeps clear of the notch and the home bar.
+- **Touch:** controls are at least 44 px. The focus frame is drawn only while the keyboard is used. The app keeps clear of the notch and the home bar.
 - **Errors** of an action are shown for a few seconds at the bottom, in the words of the server. A form shows them
   under its fields and keeps what was typed.
 - **The Pi does not answer:** a note at the top says so. The last values stay, and the app keeps trying.

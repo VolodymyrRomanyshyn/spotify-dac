@@ -56,6 +56,7 @@ The backend is a small set of JSON endpoints, one per job.
 | GET | `/api/spotify/update` | Check for a newer Soloist build (SHA-256 of the latest archive vs installed) |
 | POST | `/api/spotify/update` | Install the newest Soloist build now (`{"confirm": true}`) |
 | GET | `/api/spotify/queue` | Next tracks (`soloist ctl queue`) |
+| POST | `/api/spotify/jump` | Play a track of the queue: `{uid}`; the tracks before it are skipped |
 | GET | `/api/radio/stations` | Station list from `radio.json` |
 | POST | `/api/radio/play` | Start a station with mpv on the DAC sink; pauses Spotify first |
 | POST | `/api/radio/stop` | Stop mpv |

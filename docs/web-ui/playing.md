@@ -44,7 +44,7 @@ On a computer, a tablet that is wide enough, and a phone held sideways, the cont
 |---|---|---|---|
 | Cover | the cover of the song | the logo, or the initials | the AirPlay sign |
 | Text | song, artists | station, the title the station sends | the name to choose on the Apple device, on / off / playing |
-| Button beside the text | Up next | My stations: a tap plays one | |
+| Button beside the text | Up next: a tap plays a song | My stations: a tap plays one | |
 | Line | position, seek, times | full and "Live" while it plays, genre | how to connect |
 | Controls | previous, play / pause, next | play / stop | on / off |
 | Row below the volume | the next song; a tap opens Up next | the stations: swipe, a tap plays one | |
@@ -52,6 +52,13 @@ On a computer, a tablet that is wide enough, and a phone held sideways, the cont
 A logo that is not square is shown whole on a blurred copy of itself. Without a picture the cover has the accent colour.
 
 A title that is only a file name (`playlist.m3u8`) is shown as "Live".
+
+## Up next
+
+The next 10 songs. A tap plays a song and keeps the playlist: Soloist has no command to jump to a song of the queue, so
+the Pi skips the songs before it, one by one. That takes a moment for a song further down, and the skipped songs
+can be heard for a very short time. Songs before the chosen one are gone from the queue, as with the next button.
+Another choice on the way (pause, next, a station, AirPlay) ends it: the newest choice wins.
 
 ## Volume
 
@@ -71,4 +78,4 @@ level is sent 0.3 s after the last move, and answers of the Pi do not move the s
 ## Requests
 
 `GET /api/now`, `POST /api/spotify/control` (`play`, `pause`, `next`, `prev`, `seek`), `GET /api/spotify/queue` (once for every song),
-`POST /api/radio/play`, `POST /api/radio/stop`, `POST /api/airplay`, `POST /api/volume`.
+`POST /api/spotify/jump` (`uid` of a song in the queue), `POST /api/radio/play`, `POST /api/radio/stop`, `POST /api/airplay`, `POST /api/volume`.

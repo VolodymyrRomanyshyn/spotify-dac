@@ -5,6 +5,7 @@ receiver. The receiver is never started at boot: the user turns it on in the app
 """
 import pwd
 
+from . import spotify
 from .common import systemctl, SOLOIST_CTL, SOLOIST_USER, ApiError, installed, read_config, run
 
 UNIT = "spotify-dac-airplay.service"
@@ -80,6 +81,7 @@ def post_airplay(req):
             raise ApiError(409, "AirPlay is not allowed: turn it on in Settings first")
         from .radio import stop_playback  # local import: radio imports this module
         stop_playback()
+        spotify.end_jump()
         run(SOLOIST_CTL + ["pause"], timeout=10)  # Spotify pauses; it may already be paused
         ok, detail = systemctl("start", UNIT)
         if not ok:

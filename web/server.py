@@ -36,6 +36,7 @@ ROUTES = {
     ("GET", "/api/now"): now.get_now,
     ("GET", "/api/spotify/now"): spotify.get_now,
     ("GET", "/api/spotify/queue"): spotify.get_queue,
+    ("POST", "/api/spotify/jump"): spotify.post_jump,
     ("POST", "/api/spotify/control"): spotify.post_control,
     ("GET", "/api/spotify/update"): spotify.get_update,
     ("POST", "/api/spotify/update"): spotify.post_update,

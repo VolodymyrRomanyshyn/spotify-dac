@@ -118,17 +118,29 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
   border-radius: 11px; color: var(--muted); font-size: 15px; font-weight: 600; text-align: center;
 }
 .segment[aria-pressed="true"] { background: var(--pick); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
-/* the sources: the keys of a car radio, dark in the light theme too. The key that is pressed is raised, and the name of
-   the source that plays is lit from behind. */
-.console { background: #0c0e10; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.12); }
-.console .segment { background: #16191d; color: #858e98; transition: color 0.25s, text-shadow 0.25s; }
-.console .segment[aria-pressed="true"] {
-  background: linear-gradient(#343a41, #1d2126); color: #b4bbc3;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+/* the sources: the keys of a car radio. The key that is pressed is raised, and the name of the source that plays is lit
+   from behind. White light needs a dark key: in the light theme the front is silver and only that key is dark glass. */
+.console { background: linear-gradient(#cfd3d7, #b9bec4); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28), 0 1px 0 rgba(255, 255, 255, 0.7); }
+.console .segment {
+  background: linear-gradient(#f4f5f7, #dcdfe3); color: #565e68; box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: color 0.25s, text-shadow 0.25s;
 }
-.console .segment.live { color: #fff; text-shadow: 0 0 1px rgba(255, 255, 255, 0.9), 0 0 6px rgba(225, 240, 255, 0.85), 0 0 14px rgba(170, 210, 255, 0.6); }
+.console .segment[aria-pressed="true"] { background: linear-gradient(#fff, #eceef1); color: var(--text); box-shadow: inset 0 1px 0 #fff, 0 2px 5px rgba(0, 0, 0, 0.32); }
+.console .segment.live {
+  background: linear-gradient(#4a525b, #2b3137); color: #fff; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.6);
+  text-shadow: 0 0 1px rgba(255, 255, 255, 0.9), 0 0 6px rgba(225, 240, 255, 0.85), 0 0 14px rgba(170, 210, 255, 0.6);
+}
 .console .segment svg { transition: filter 0.25s; }
 .console .segment.live svg { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.8)) drop-shadow(0 0 4px rgba(200, 225, 255, 0.8)); }
+/* the dark theme: every key is dark */
+:root[data-theme="dark"] .console { background: #0c0e10; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.12); }
+:root[data-theme="dark"] .console .segment { background: #16191d; box-shadow: none; }
+:root[data-theme="dark"] .console .segment:not(.live) { color: #858e98; }
+:root[data-theme="dark"] .console .segment[aria-pressed="true"] {
+  background: linear-gradient(#343a41, #1d2126);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+:root[data-theme="dark"] .console .segment[aria-pressed="true"]:not(.live) { color: #b4bbc3; }
 
 .thumb {
   width: 48px; height: 48px; flex: none; overflow: hidden; border-radius: 10px; display: flex; align-items: center; justify-content: center;

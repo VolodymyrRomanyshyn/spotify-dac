@@ -75,7 +75,7 @@ const live = (function () {
   async function loadStations() {
     stationsAsked = true;
     try {
-      state.stations = (await api("/api/radio/stations")).stations || [];
+      state.stations = (await api("/api/radio/stations", { timeout: ANSWER_MS })).stations || [];
       stationsRead = true;
     } catch (err) { /* radio is off, or no answer: checkStations() asks again */ }
     stationsAsked = false;

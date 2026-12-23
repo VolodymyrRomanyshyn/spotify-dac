@@ -592,14 +592,60 @@ class StartLevelTests(unittest.TestCase):
             self.v.set_level(30)
         self.assertEqual(self.v.get_level(), 30)
 
-    def test_service_gives_soloist_the_level(self):
+    def test_the_level_in_use_wins_over_the_config(self):
         lines = self.unit.splitlines()
-        start = next(line for line in lines if line.startswith("ExecStart="))
-        self.assertIn("--initial-volume ${DEFAULT_VOLUME}", start)
         # the later file wins in systemd: fallback, config, then the level in use, which may be missing
         order = [lines.index(line) for line in ("Environment=DEFAULT_VOLUME=25", "EnvironmentFile=/etc/spotify-dac/config",
                                                 "EnvironmentFile=-/run/spotify-dac-level.env")]
         self.assertEqual(order, sorted(order))
+
+    def start_soloist(self, level):
+        """Runs the start command of the service with a stand-in for Soloist. Returns the arguments it gets."""
+        import re
+        import shlex
+        import subprocess
+        fake = Path(self.tmp.name) / "soloist"
+        fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        fake.chmod(0o755)
+        command = re.search(r"^ExecStart=((?:.*\\\n)*.*)$", self.unit, re.M).group(1)
+        command = command.replace("\\\n", " ").replace("$$", "$").replace("/usr/local/bin/soloist", str(fake))  # as systemd reads it
+        env = {"DEVICE_NAME": "Living room", "SOLOIST_API_KEY": "k $HOME", "SOLOIST_WS_PORT": "9090", "DEFAULT_VOLUME": level}
+        return subprocess.run(shlex.split(command), env=env, capture_output=True, text=True, check=True).stdout.splitlines()
+
+    def test_service_gives_soloist_the_level(self):
+        for level in ("0", "7", "25", "99", "100"):
+            self.assertEqual(self.start_soloist(level), ["--device-name", "Living room", "--api-key", "k $HOME",
+                                                         "--ws", "127.0.0.1:9090", "--initial-volume", level])
+
+    def test_a_level_soloist_refuses_becomes_25(self):
+        for level in ("", "101", "250", "25%", "abc", "-5", "2 5", "1000"):
+            self.assertEqual(self.start_soloist(level)[-1], "25", level)
+
+    def first_pass(self, first_start):
+        """The first pass of the watcher, without Spotify and radio."""
+        from api import radio
+
+        class Stop(BaseException):
+            pass
+
+        with unittest.mock.patch.object(radio, "_reconnect_tick"), unittest.mock.patch.object(radio, "feature_on", return_value=False), \
+                unittest.mock.patch.object(radio, "_current", return_value=None), \
+                unittest.mock.patch.object(radio, "_radio_active", return_value=False), \
+                unittest.mock.patch.object(self.v, "first_start_since_boot", return_value=first_start), \
+                unittest.mock.patch.object(self.v, "default_level", return_value=25), \
+                unittest.mock.patch.object(radio.time, "sleep", side_effect=[None, Stop]):
+            self.assertRaises(Stop, radio.watch_sources)
+
+    def test_saved_level_is_ready_after_a_restart_of_the_web_service(self):
+        self.v.set_level(15)
+        self.v.START_FILE.unlink()  # as after the install of this version
+        self.first_pass(first_start=False)
+        self.assertEqual((self.v.get_level(), self.v.START_FILE.read_text()), (15, "DEFAULT_VOLUME=15\n"))
+
+    def test_default_is_ready_after_a_boot(self):
+        self.v.set_level(60)
+        self.first_pass(first_start=True)
+        self.assertEqual((self.v.get_level(), self.v.START_FILE.read_text()), (25, "DEFAULT_VOLUME=25\n"))
 
 
 class RadioPlayingProcessTests(unittest.TestCase):

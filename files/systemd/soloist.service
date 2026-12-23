@@ -23,7 +23,10 @@ Environment=XDG_RUNTIME_DIR=/run/user/@UID@
 StateDirectory=soloist
 CacheDirectory=soloist
 ExecStartPre=+/usr/local/sbin/dac-update --if-missing
-ExecStart=/usr/local/bin/soloist --device-name ${DEVICE_NAME} --api-key ${SOLOIST_API_KEY} --ws 127.0.0.1:${SOLOIST_WS_PORT} --initial-volume ${DEFAULT_VOLUME}
+# Soloist does not start with a level that is not 0-100 (a config edited by hand): 25 is used then
+ExecStart=/bin/sh -c 'case "$$DEFAULT_VOLUME" in [0-9]|[1-9][0-9]|100) ;; *) DEFAULT_VOLUME=25 ;; esac; \
+  exec /usr/local/bin/soloist --device-name "$$DEVICE_NAME" --api-key "$$SOLOIST_API_KEY" \
+  --ws "127.0.0.1:$$SOLOIST_WS_PORT" --initial-volume "$$DEFAULT_VOLUME"'
 # exit code 10 = build expired -> fetch a new build, then Restart= brings it back
 ExecStopPost=+/usr/local/sbin/dac-update --expired-hook
 Restart=always

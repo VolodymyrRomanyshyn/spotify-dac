@@ -46,11 +46,10 @@ On a computer, a tablet that is wide enough, and a phone held sideways, the cont
 | Text | song, artists | station, the title the station sends | the name to choose on the Apple device, on / off / playing |
 | Button beside the text | Up next | My stations: a tap plays one | |
 | Line | position, seek, times | full and "Live" while it plays, genre | how to connect |
-| Controls | previous, play / pause, next | previous station, play / stop, next station | on / off |
+| Controls | previous, play / pause, next | play / stop | on / off |
 | Row below the volume | the next song; a tap opens Up next | the stations: swipe, a tap plays one | |
 
 A logo that is not square is shown whole on a blurred copy of itself. Without a picture the cover has the accent colour.
-Starting a station takes seconds, so of several quick taps on next only the last station is started.
 
 A title that is only a file name (`playlist.m3u8`) is shown as "Live".
 

@@ -1,7 +1,8 @@
 // The Playing screen: the source, what it plays, its controls, and the shared volume.
 // The screen is built once; a poll only changes the parts that differ, so nothing flashes under a finger.
 // Every source uses the same frame: the cover, two lines of text, a button beside them, a line with times or a hint,
-// three controls, the volume, and a shelf: the stations, or the next song. A part that a source does not need keeps its place, so nothing moves between sources.
+// three controls, the volume, and a shelf: the stations, or the next song. A part that a source does not need
+// keeps its place, so nothing moves between sources.
 const playingScreen = (function () {
   const root = document.getElementById("view-playing");
   const NAMES = { spotify: "Spotify", radio: "Radio", airplay: "AirPlay" };
@@ -51,11 +52,10 @@ const playingScreen = (function () {
   slot.append(progressBox, hint);
 
   const controls = el("div", "controls");
-  const previous = iconButton("prev", "Previous", function () { skip("prev"); }, "icon-btn", 34);
+  const previous = iconButton("prev", "Previous", function () { live.spotifyControl("prev"); }, "icon-btn", 34);
   const main = iconButton("play", "Play", function () { live.mainAction(live.state.source); }, "main-control", 38);
-  const next = iconButton("next", "Next", function () { skip("next"); }, "icon-btn", 34);
+  const next = iconButton("next", "Next", function () { live.spotifyControl("next"); }, "icon-btn", 34);
   controls.append(previous, main, next);
-  function skip(action) { if (live.state.source === "radio") live.skipStation(action === "next" ? 1 : -1); else live.spotifyControl(action); }
 
   const volume = el("input", "slider");
   volume.type = "range"; volume.min = 0; volume.max = 100; volume.step = 1; volume.value = 0;
@@ -245,15 +245,14 @@ const playingScreen = (function () {
     sub.classList.toggle("waiting", !!view.waiting);
     drawArt(view);
 
-    const radio = source === "radio", withLists = source !== "airplay";
+    const radio = source === "radio", spotify = source === "spotify", withLists = radio || spotify;
     progressBox.hidden = !!view.hint || !withLists || !!view.off;
     hint.hidden = !progressBox.hidden;
     setText(hint, view.hint || "");
-    [listButton, previous, next].forEach(function (button) { button.classList.toggle("empty-place", !withLists); });
+    listButton.classList.toggle("empty-place", !withLists);
+    [previous, next].forEach(function (button) { button.classList.toggle("empty-place", !spotify); });
     setLabel(listButton, radio ? "My stations" : "Up next");
-    setLabel(previous, radio ? "Previous station" : "Previous");
-    setLabel(next, radio ? "Next station" : "Next");
-    previous.disabled = next.disabled = radio ? state.stations.length < 2 : !view.action;
+    previous.disabled = next.disabled = !view.action;
     const labels = { play: "Play", pause: "Pause", stop: "Stop", power: view.playing ? "Turn AirPlay off" : "Turn AirPlay on" };
     const key = source + view.action + view.playing;
     if (key !== mainKey) {
@@ -267,8 +266,7 @@ const playingScreen = (function () {
     if (radio) drawRadioLine(view); else drawProgress();
     strip.hidden = !radio;
     if (radio) drawStrip(state);
-    if (source === "spotify") drawUpNext(state); else upNext.hidden = true;
-    if (source !== "spotify") nextFor = null;
+    if (spotify) drawUpNext(state); else { upNext.hidden = true; nextFor = null; }
     if (state.volume !== null) {
       setSlider(volume, state.volume);
       setText(volumeValue, state.volume + "%");

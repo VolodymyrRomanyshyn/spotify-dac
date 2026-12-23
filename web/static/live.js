@@ -20,7 +20,7 @@ const live = (function () {
   let spotifyAt = 0;            // when the track position was read; it moves on by itself between answers
   let timer = null, fast = true, stopped = false;
   let busy = 0, changes = 0;    // an answer that was asked before a change must not undo what the page shows
-  let volumeTimer = null, volumeHeld = false, skipTimer = null;
+  let volumeTimer = null, volumeHeld = false;
   let lastStation = store.get("lastStation");
   let statusAt = 0, wasPlaying = null;
 
@@ -188,7 +188,6 @@ const live = (function () {
     });
   }
   async function playStation(id) {
-    clearTimeout(skipTimer);
     state.connecting = id;
     state.lastActive = "radio";
     changed();
@@ -206,19 +205,7 @@ const live = (function () {
       schedule(300);
     }
   }
-  // The next or the previous station of the list. Starting one takes seconds, so only the last of several quick taps is played.
-  function skipStation(step) {
-    const list = state.stations, id = state.connecting || (state.radio && state.radio.playing) || lastStation;
-    if (!list.length) return;
-    const at = list.findIndex(function (s) { return s.id === id; });
-    const next = list[at < 0 ? 0 : (at + step + list.length) % list.length].id;
-    state.connecting = next;
-    changed();
-    clearTimeout(skipTimer);
-    skipTimer = setTimeout(function () { playStation(next); }, 600);
-  }
   function stopRadio() {
-    clearTimeout(skipTimer);
     state.connecting = null;
     if (state.radio) state.radio = { playing: null, title: null, reconnecting: false };
     return act(function () { return api("/api/radio/stop", { method: "POST" }); });
@@ -252,7 +239,7 @@ const live = (function () {
 
   return {
     state, refresh, refreshStatus, loadStations, saveStations, playingSource, enabledSources, setSource, showWhatPlays, describe, position,
-    spotifyControl, playStation, skipStation, stopRadio, mainAction, setVolume,
+    spotifyControl, playStation, stopRadio, mainAction, setVolume,
     onChange(listener) { listeners.push(listener); },
     setFast(on) { const was = fast; fast = on; if (on && !was) refresh(); },
     stop() { stopped = true; clearTimeout(timer); },

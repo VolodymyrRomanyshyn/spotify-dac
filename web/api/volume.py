@@ -33,13 +33,26 @@ def get_level():
         return None
 
 
-def set_level(percent):
-    VOLUME_FILE.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(VOLUME_FILE.parent), prefix=".volume-")
+def _write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".volume-")
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump({"percent": int(percent)}, handle)
+        handle.write(text)
     os.chmod(tmp, 0o644)
-    os.replace(tmp, VOLUME_FILE)
+    os.replace(tmp, path)
+
+
+# soloist.service reads this, so a Soloist that restarts begins at the level in use, not at its own 40.
+# After a boot the file is missing, and it begins at DEFAULT_VOLUME from the config.
+START_FILE = Path(os.environ.get("SPOTIFY_DAC_START_LEVEL", "/run/spotify-dac-level.env"))
+
+
+def set_level(percent):
+    _write(VOLUME_FILE, json.dumps({"percent": int(percent)}))
+    try:
+        _write(START_FILE, f"DEFAULT_VOLUME={int(percent)}\n")
+    except OSError as err:  # the level itself is saved; only the start of Soloist would not know it
+        print(f"volume: cannot write {START_FILE}: {err}", flush=True)
 
 
 # /run is cleared at boot, so this marker is missing only on the first start of the web service after a boot.

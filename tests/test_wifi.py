@@ -564,6 +564,44 @@ class BootMarkTests(unittest.TestCase):
         self.assertTrue(self.v.first_start_since_boot())
 
 
+class StartLevelTests(unittest.TestCase):
+    """Soloist starts at the level in use, or at the default after a boot; never at its own 40."""
+
+    def setUp(self):
+        from api import volume
+        self.v = volume
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        folder = Path(self.tmp.name)
+        for name, path in (("VOLUME_FILE", folder / "volume.json"), ("START_FILE", folder / "level.env")):
+            patch = unittest.mock.patch.object(volume, name, path)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.unit = (Path(__file__).resolve().parents[1] / "files/systemd/soloist.service").read_text()
+
+    def test_every_change_of_the_level_is_ready_for_the_next_start(self):
+        for level in (25, 0, 62):
+            self.v.set_level(level)
+            self.assertEqual(self.v.START_FILE.read_text(), f"DEFAULT_VOLUME={level}\n")
+            self.assertEqual(self.v.get_level(), level)
+
+    def test_level_is_saved_when_the_start_file_cannot_be_written(self):
+        blocked = Path(self.tmp.name) / "file"
+        blocked.write_text("")
+        with unittest.mock.patch.object(self.v, "START_FILE", blocked / "level.env"), unittest.mock.patch("builtins.print"):
+            self.v.set_level(30)
+        self.assertEqual(self.v.get_level(), 30)
+
+    def test_service_gives_soloist_the_level(self):
+        lines = self.unit.splitlines()
+        start = next(line for line in lines if line.startswith("ExecStart="))
+        self.assertIn("--initial-volume ${DEFAULT_VOLUME}", start)
+        # the later file wins in systemd: fallback, config, then the level in use, which may be missing
+        order = [lines.index(line) for line in ("Environment=DEFAULT_VOLUME=25", "EnvironmentFile=/etc/spotify-dac/config",
+                                                "EnvironmentFile=-/run/spotify-dac-level.env")]
+        self.assertEqual(order, sorted(order))
+
+
 class RadioPlayingProcessTests(unittest.TestCase):
     """An mpv that exited is seen as stopped even before its runuser parent is reaped (poll reaps it)."""
 

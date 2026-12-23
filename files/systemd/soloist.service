@@ -11,15 +11,19 @@ Type=simple
 User=soloist
 Group=soloist
 SupplementaryGroups=audio
+# The level Soloist starts at (its own default is 40). The last line that has it wins: 25, the default from the
+# settings, or the level in use now. The web interface writes that file, and /run is empty after a boot.
+Environment=DEFAULT_VOLUME=25
 EnvironmentFile=/etc/spotify-dac/config
 EnvironmentFile=/etc/spotify-dac/soloist.env
+EnvironmentFile=-/run/spotify-dac-level.env
 # PipeWire runs in the soloist user's (lingering) session
 Environment=XDG_RUNTIME_DIR=/run/user/@UID@
 # sets $STATE_DIRECTORY / $CACHE_DIRECTORY, which soloist uses for session + cache
 StateDirectory=soloist
 CacheDirectory=soloist
 ExecStartPre=+/usr/local/sbin/dac-update --if-missing
-ExecStart=/usr/local/bin/soloist --device-name ${DEVICE_NAME} --api-key ${SOLOIST_API_KEY} --ws 127.0.0.1:${SOLOIST_WS_PORT}
+ExecStart=/usr/local/bin/soloist --device-name ${DEVICE_NAME} --api-key ${SOLOIST_API_KEY} --ws 127.0.0.1:${SOLOIST_WS_PORT} --initial-volume ${DEFAULT_VOLUME}
 # exit code 10 = build expired -> fetch a new build, then Restart= brings it back
 ExecStopPost=+/usr/local/sbin/dac-update --expired-hook
 Restart=always

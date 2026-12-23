@@ -132,6 +132,7 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 .console .segment { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.3); }
 .console .segment[aria-pressed="true"] { box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4), 0 1px 0 rgba(255, 255, 255, 0.5); }
 .console .segment.live { color: #fff; text-shadow: 0 0 1px rgba(20, 30, 45, 0.8), 0 0 2px rgba(20, 30, 45, 0.45), 0 0 8px #fff, 0 0 14px rgba(240, 248, 255, 0.9); }
+.console .segment:focus-visible { outline-color: var(--text); }  /* the accent colour does not show on keys that have it */
 .console .segment svg { transition: filter 0.25s; }
 .console .segment.live svg { filter: drop-shadow(0 0 1px rgba(20, 30, 45, 0.55)) drop-shadow(0 0 4px rgba(255, 255, 255, 0.9)); }
 /* the dark theme: every key is dark, and the one that is shown is raised */

@@ -261,7 +261,8 @@ validate() {
   [[ "$WEB_PORT" =~ ^[0-9]+$ ]] && [ "$WEB_PORT" -ge 1024 ] && [ "$WEB_PORT" -le 65535 ] || die "WEB_PORT must be 1024-65535"
   case "$HOTSPOT_ENABLED" in yes|no) ;; *) die "HOTSPOT_ENABLED must be yes or no" ;; esac
   [[ "$HOTSPOT_FALLBACK_SECONDS" =~ ^[0-9]+$ ]] && [ "$HOTSPOT_FALLBACK_SECONDS" -ge 60 ] && [ "$HOTSPOT_FALLBACK_SECONDS" -le 300 ] || die "HOTSPOT_FALLBACK_SECONDS must be 60-300"
-  if [ "$HOTSPOT_ENABLED" = yes ]; then
+  # an empty answer keeps the stored password
+  if [ "$HOTSPOT_ENABLED" = yes ] && { [ -n "$HOTSPOT_PASSWORD" ] || [ ! -f "$CONF_DIR/hotspot.env" ]; }; then
     [ "${#HOTSPOT_PASSWORD}" -ge 8 ] && [ "${#HOTSPOT_PASSWORD}" -le 63 ] || die "The hotspot password must be 8 to 63 characters"
     case "$HOTSPOT_PASSWORD" in *[\"\\\$\`]*) die "The hotspot password may not contain quotes, backslashes, \$ or backticks" ;; esac
   fi

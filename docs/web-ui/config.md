@@ -72,6 +72,13 @@ Desktop: section list on the left, the open section on the right.
 ### Updates
 - Update trigger (`poweroff`, `boot`, `none`), Soloist update days, APT upgrade and its days.
 - Changes are applied at the next update run.
+- **Code from GitHub:** when the branch on GitHub is ahead, the page lists the changes and offers **Update to
+  (commit)**. The page shows each step: download, check that the new version starts, copy the files, restart.
+  It reloads when the restarted web service answers, and then shows "Updated to (commit)". A failed update
+  shows the reason and **Try again**; a version that cannot start is not installed.
+- The update copies only `web/` and `radio/`. When it also changes `install.sh`, `bin/`, `files/` or `lib/`,
+  the page shows the installer command until the installer has run.
+- The result is kept in `/var/lib/spotify-dac/code.update`.
 
 ### Web interface
 - Port, and the web password (change; needs the current password).

@@ -278,6 +278,7 @@ const playingScreen = (function () {
   return {
     draw,
     show() {
+      live.showWhatPlays();
       draw(live.state);
       clearInterval(ticker);
       ticker = setInterval(drawProgress, 500);  // moves the bar between answers; asks nothing

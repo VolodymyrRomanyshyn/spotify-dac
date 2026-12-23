@@ -35,7 +35,8 @@ On a computer, a tablet that is wide enough, and a phone held sideways, the cont
 - The switch shows the sources that are on in Settings. With one source it is hidden.
 - It changes only what the screen shows. What plays changes when a play button is pressed: starting one source
   stops the others.
-- When the app opens it shows Spotify or AirPlay if they play, else the source used last, else the radio or Spotify.
+- When the screen opens, from another tab or from another app, it shows the source that plays, or the one that
+  played last. While the screen is open, only the user changes the source.
 
 | Place | Spotify | Radio | AirPlay |
 |---|---|---|---|

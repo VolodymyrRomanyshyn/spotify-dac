@@ -12,7 +12,7 @@ const live = (function () {
     volume: null,
     stations: [],
     connecting: null,   // the station that was tapped and is being started (this takes a few seconds)
-    source: null,       // what the Playing screen shows; only the user changes it
+    source: null,       // what the Playing screen shows; the user changes it, and it is what plays when the screen opens
     lastActive: null,   // the source that played last while the app was open
     status: null,       // the last answer of /api/status
   };
@@ -49,6 +49,8 @@ const live = (function () {
       wasPlaying = playing;
       state.lastActive = playing || state.lastActive;
       if (state.source === null || !state.features[state.source]) state.source = firstSource();
+      if (follow) followPlayer();
+      follow = false;
       state.ready = true;
     } catch (err) {
       if (err.status === 401) return;  // the sign-in screen is shown; the app starts again after it
@@ -83,18 +85,26 @@ const live = (function () {
     return null;
   }
   function enabledSources() { return SOURCES.filter(function (name) { return state.features[name]; }); }
-  // When the app opens: Spotify or AirPlay while it plays, else the source used last, else radio or Spotify.
+  // When the app opens: what plays, else the source used last, else the first one that is on.
   function firstSource() {
-    const on = enabledSources();
-    if (state.features.spotify && state.spotify && state.spotify.status === "playing") return "spotify";
-    if (state.features.airplay && state.airplay && state.airplay.playing) return "airplay";
-    const last = store.get("source");
-    if (on.includes(last)) return last;
-    if (state.features.radio && state.radio && state.radio.playing) return "radio";
-    return on[0] || null;
+    const on = enabledSources(), last = store.get("source");
+    return playingSource() || (on.includes(last) ? last : on[0] || null);
+  }
+  // Whoever comes to the player sees what plays, or played last (like the mini player), not the source they looked at. Used when the Playing screen opens
+  // and when the app is shown again; the next answer decides, because what is known here can be old by then.
+  let follow = false;
+  function followPlayer() {
+    const name = playingSource() || state.lastActive;
+    if (name && state.features[name]) state.source = name;
+  }
+  function showWhatPlays() {
+    follow = true;
+    followPlayer();
+    changed();
   }
   // only shows another source; what plays changes only with a control
   function setSource(name) {
+    follow = false;
     state.source = name;
     store.set("source", name);
     changed();
@@ -238,10 +248,10 @@ const live = (function () {
     }, 300);
   }
 
-  document.addEventListener("visibilitychange", function () { if (!document.hidden && !stopped) refresh(); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && !stopped) { showWhatPlays(); refresh(); } });
 
   return {
-    state, refresh, refreshStatus, loadStations, saveStations, playingSource, enabledSources, setSource, describe, position,
+    state, refresh, refreshStatus, loadStations, saveStations, playingSource, enabledSources, setSource, showWhatPlays, describe, position,
     spotifyControl, playStation, skipStation, stopRadio, mainAction, setVolume,
     onChange(listener) { listeners.push(listener); },
     setFast(on) { const was = fast; fast = on; if (on && !was) refresh(); },

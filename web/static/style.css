@@ -45,7 +45,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scrollbar-gutter: stable; }
-html:has(body[data-view="playing"]) { scrollbar-gutter: auto; }  /* its background goes to the edge */
+/* the player is exactly one screen: nothing to scroll, and its background goes to the edge */
+html:has(body[data-view="playing"]) { overflow: hidden; scrollbar-gutter: auto; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 17px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -68,7 +69,7 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 .tabs {
   position: fixed; inset: auto 0 0 0; z-index: 5; display: flex; height: calc(var(--tabs) + var(--bottom)); padding-bottom: var(--bottom);
   background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6);
-  border-top: 1px solid var(--line); -webkit-user-select: none; user-select: none;
+  border-top: 1px solid var(--line); -webkit-user-select: none; user-select: none; touch-action: none;
 }
 .brand { display: none; }
 .tab {
@@ -145,13 +146,13 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 .slider.thin:disabled::-moz-range-thumb { visibility: hidden; }
 
 /* ---- Playing ---- */
+/* Always exactly the space above the tabs. Every part keeps its height, and the cover takes what is left. */
 #view-playing {
-  --extra: 0px;  /* the height of the warning line, so that the volume stays on the screen */
-  --art: clamp(120px, calc(100dvh - var(--top) - var(--bottom) - var(--extra) - 456px), min(100vw - 72px, 420px));
-  position: relative; display: flex; flex-direction: column; min-height: calc(100dvh - var(--tabs) - var(--top) - var(--bottom) - 20px);
+  position: fixed; inset: 0 0 calc(var(--tabs) + var(--bottom)) var(--side); max-width: 720px; margin: 0 auto;
+  padding: var(--top) var(--gutter) 0; display: flex; flex-direction: column; overflow: hidden;
+  touch-action: pan-x;  /* a finger moves the stations sideways, never the page */
 }
-#view-playing[data-source="radio"] { --art: clamp(130px, calc(100dvh - var(--top) - var(--bottom) - var(--extra) - 510px), min(100vw - 72px, 360px)); }
-#view-playing:has(.warning:not([hidden])) { --extra: 52px; }
+#view-playing > * { flex: none; }
 /* the colours of the cover, far out of focus, behind the player */
 .backdrop {
   position: fixed; inset: -60px -60px 35% -60px; z-index: -1; background: center / cover no-repeat; filter: blur(70px) saturate(1.5); opacity: 0.32;
@@ -160,14 +161,16 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 :root[data-theme="dark"] .backdrop { opacity: 0.4; }
 .device-name { padding: 12px 0 10px; text-align: center; font-size: 14px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .warning { display: block; margin-top: 10px; padding: 10px 14px; border-radius: 12px; background: var(--surface); color: var(--warn); font-size: 15px; font-weight: 500; }
-.player { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 18px 8px 0; }
+#view-playing > .player { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 18px 8px 0; }
+.art-box { flex: 0 1 420px; min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
 .art {
-  width: var(--art); height: var(--art); margin: 0 auto; border-radius: 18px; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  --art: min(100cqw - 40px, 100cqh); width: var(--art); height: var(--art); flex: none; border-radius: 18px; overflow: hidden; display: flex; align-items: center; justify-content: center;
   background: var(--surface); color: var(--muted); box-shadow: var(--shadow);
 }
 .art img { width: 100%; height: 100%; object-fit: cover; }
 .art.logo img { object-fit: contain; }
 .art-initials { font-size: calc(var(--art) * 0.3); font-weight: 700; }
+.player-side { flex: none; display: flex; flex-direction: column; gap: 12px; }
 .track { display: flex; align-items: center; gap: 8px; min-height: 56px; }
 .track-names { flex: 1; min-width: 0; }
 .track-title { font-size: 23px; line-height: 1.2; font-weight: 700; letter-spacing: -0.01em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
@@ -379,9 +382,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
 
 /* ---- wider screens: the tabs are a column at the side ---- */
 @media (min-width: 768px) {
-  :root { --tabs: 0px; --side: 96px; --gutter: 28px; }
+  :root { --tabs: 0px; --notch: env(safe-area-inset-left, 0px); --side: calc(96px + var(--notch)); --gutter: max(28px, env(safe-area-inset-right, 0px)); }
   .setup { --side: 0px; }
-  .tabs { inset: 0 auto 0 0; width: var(--side); height: auto; flex-direction: column; gap: 6px; padding: calc(var(--top) + 20px) 10px 20px; border-top: 0; border-right: 1px solid var(--line); }
+  .tabs { inset: 0 auto 0 0; width: var(--side); height: auto; flex-direction: column; gap: 6px; padding: calc(var(--top) + 20px) 10px 20px calc(10px + var(--notch)); border-top: 0; border-right: 1px solid var(--line); }
   .tab { flex: none; min-height: 64px; border-radius: 14px; }
   .tab.active { background: var(--raised); color: var(--text); }
   .mini { left: calc(var(--side) + 50% - var(--side) / 2); right: auto; width: min(560px, calc(100vw - var(--side) - 40px)); transform: translateX(-50%); bottom: 16px; }
@@ -393,26 +396,51 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
 }
 /* the player beside the cover */
 @media (min-width: 900px), (orientation: landscape) and (max-height: 520px) {
-  #view-playing { max-width: 940px; --art: min(38vw, 100dvh - 260px, 400px); }
-  #view-playing[data-source="radio"] { --art: min(34vw, 100dvh - 320px, 340px); }
-  .player { flex-direction: row; align-items: center; justify-content: center; gap: 48px; }
-  .art { margin: 0; flex: none; }
-  .player-side { flex: 1; min-width: 0; max-width: 440px; }
-  .player-side { display: flex; flex-direction: column; gap: 16px; }
+  #view-playing { max-width: 996px; }
+  #view-playing > .player { flex-direction: row; align-items: center; gap: 48px; }
+  .art-box { flex: 0 1 400px; align-self: stretch; }
+  .art { --art: min(100cqw, 100cqh); }
+  .player-side { flex: 1; min-width: 0; max-width: 440px; gap: 16px; }
 }
-.player-side { display: flex; flex-direction: column; gap: 12px; }
-@media (min-width: 900px) {
+@media (min-width: 900px) and (min-height: 521px) {
   .strip-box { margin-inline: 0; }
-  .strip { flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .strip { flex-wrap: wrap; justify-content: center; gap: 10px; max-height: 30vh; overflow: hidden auto; scrollbar-width: thin; touch-action: pan-y; }
   .strip-item { width: 92px; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
-  #view-playing, #view-playing[data-source="radio"] { --art: min(34vw, 100dvh - 190px); }
+  .device-name, .readout, .strip-box { display: none; }  /* the stations are one tap away, on their tab */
+  #view-playing > .segments { margin-top: 8px; }
+  #view-playing > .warning { margin-top: 6px; padding-block: 4px; }
+  #view-playing > .player { padding: 8px 8px; gap: 32px; }
+  .art-box { flex-basis: 34vw; }
+  .player-side { gap: 0; }
+  .track { min-height: 48px; }
+  .track-title { font-size: 20px; -webkit-line-clamp: 1; }
+  .track-sub { margin-top: 0; -webkit-line-clamp: 1; }
+  .progress .slider { height: 24px; }
+  .controls .icon-btn { width: 52px; height: 52px; }
+  .main-control { width: 56px; height: 56px; }
+  .warning { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* a small phone, or Safari with both of its bars: closer together, so that the cover keeps a good size */
+@media (orientation: portrait) and (max-height: 720px) {
   .device-name { display: none; }
   #view-playing > .segments { margin-top: 10px; }
+  #view-playing > .player { padding-top: 14px; gap: 10px; }
+  .player-side { gap: 8px; }
+  .main-control { width: 64px; height: 64px; }
+  .strip-box { margin-top: 4px; }
+  .strip-item .thumb { width: 52px; height: 52px; margin-bottom: 4px; }
+  .readout { min-height: 24px; padding-top: 2px; }
+}
+/* the smallest space: long names keep one line, and the cover stays */
+@media (orientation: portrait) and (max-height: 600px) {
+  .track-title { font-size: 21px; }
+  .track-title, .track-sub { -webkit-line-clamp: 1; }
+  .warning { padding-block: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (min-width: 1000px) {
-  :root { --side: 210px; }
+  :root { --side: calc(210px + var(--notch)); }
   .brand { display: block; padding: 0 12px 16px; font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tab { flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 48px; padding: 0 12px; font-size: 16px; }
   .tab-dot { position: static; margin-left: auto; }

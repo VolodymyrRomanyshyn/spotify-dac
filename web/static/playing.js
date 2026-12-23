@@ -25,6 +25,8 @@ const playingScreen = (function () {
 
   const art = el("div", "art");
   art.setAttribute("aria-hidden", "true");
+  const artBox = el("div", "art-box");  // the space that is left; the cover is the largest square in it
+  artBox.append(art);
   const title = el("h1", "track-title", "Loading...");
   const sub = el("p", "track-sub");
   const names = el("div", "track-names");
@@ -67,7 +69,7 @@ const playingScreen = (function () {
   const panel = el("div", "player");
   const side = el("div", "player-side");
   side.append(track, progressBox, controls, volumeBox);
-  panel.append(art, side);
+  panel.append(artBox, side);
   root.append(backdrop, deviceName, switcher, warning, panel, stripBox, readout);
 
   // ---- drawing ----

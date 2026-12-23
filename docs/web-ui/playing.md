@@ -21,7 +21,11 @@ The player, and the first screen of the app.
 +----------------------------------+
 ```
 
-On a computer, a tablet that is wide enough, and a phone held sideways, the controls are beside the cover.
+The player is always exactly one screen high and does not scroll. Every part keeps its height, and the cover takes the space
+that is left. On a small phone, or when Safari shows its bars, the parts are closer together and the device name is hidden.
+
+On a computer, a tablet that is wide enough, and a phone held sideways, the controls are beside the cover. A phone held
+sideways does not show the strip with the stations.
 
 ## Sources
 

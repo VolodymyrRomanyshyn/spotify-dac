@@ -1,408 +1,225 @@
-// Wi-Fi page: shows the Pi's network state and lets you save a Wi-Fi network.
-// Reads and changes go through the /api/network routes (web/api/wifi.py).
-(function () {
+// Wi-Fi and hotspot. A screen of the app (Settings > Wi-Fi), and the whole of network.html, the setup page a phone
+// opens when it joins the hotspot. That page has only common.js and style.css, so nothing else may be used here.
+const networkScreen = (function () {
   // what the Pi reported last
-  const state = { mode: "none", current: null, ethernet: false, hotspot: { on: false, name: "device" }, saved: [], nearby: [] };
-  let pending = null;  // the nearby network whose Save dialog is open
+  const state = { mode: null, current: null, hotspot: { on: false, name: "device" }, saved: [], nearby: [] };
+  let host = null, failed = null, scanning = false, scanNote = "", scanBad = false, joining = null, scannedAt = 0;
 
-  const $ = (id) => document.getElementById(id);
-
-  // signal strength as four bars (filled up to the level)
-  function signalBars(signal) {
-    const level = signal >= 70 ? 4 : signal >= 50 ? 3 : signal >= 30 ? 2 : 1;
-    const box = el("span", "signal");
-    box.setAttribute("aria-label", "signal " + level + " of 4");
-    for (let i = 1; i <= 4; i++) box.append(el("i", i <= level ? "on" : ""));
+  // ---- drawing: the state changes only after an action, so everything is drawn again each time ----
+  function connection() {
+    const h = state.hotspot;
+    if (state.mode === "hotspot") return ["hotspot", "Hotspot is on", "Not on a Wi-Fi network. Choose one below to leave hotspot mode.", "warning"];
+    if (state.mode === "ethernet") return ["cable", "Connected by cable", "You can also save a Wi-Fi network. The cable keeps working.", "ok"];
+    if (state.mode === "none") return ["offline", "Not connected", h.allowed ? "The hotspot starts by itself after a moment." : "Choose a network below.", "error"];
+    return ["wifi", state.current || "Wi-Fi", "Connected", "ok"];
+  }
+  function savedGroup() {
+    if (!state.saved.length) return group("My networks", [el("p", "empty", "Nothing saved yet. Choose a network below.")]);
+    return group("My networks", state.saved.map(function (name, index) {
+      const row = el("button", "row");
+      row.type = "button";
+      const on = name === state.current;
+      row.append(el("span", "row-number", String(index + 1)), rowText(name, joining === name ? "Connecting..." : on ? "Connected" : index === 0 ? "First choice" : null));
+      if (on) row.append(icon("check", 22));
+      row.append(icon("more", 22));
+      row.addEventListener("click", function () { showSaved(name); });
+      return row;
+    }), "The box joins the first network in this list that it can see.");
+  }
+  function nearbyGroup() {
+    const rows = state.nearby.map(function (net) {
+      const row = el("button", "row");
+      row.type = "button";
+      row.append(rowText(net.name, net.saved ? "Saved" : net.secure ? null : "Open, no password"));
+      if (net.secure) { const lock = icon("lock", 18); lock.classList.add("dim"); row.append(lock); }
+      row.append(signalBars(net.signal));
+      row.setAttribute("aria-label", net.name + ", " + (net.secure ? "secured" : "open") + (net.saved ? ", saved" : ""));
+      row.addEventListener("click", function () { if (net.saved) showSaved(net.name); else join(net); });
+      return row;
+    });
+    const box = group("Networks nearby", rows.length ? rows : [el("p", "empty", scanning ? "Looking for networks..." : "No networks found.")]);
+    const again = textButton(scanning ? "Scanning..." : "Scan again", scan, "text-btn");
+    again.disabled = scanning;
+    const head = el("div", "group-head");
+    box.firstChild.before(head);
+    head.append(box.querySelector(".group-title"), again);
+    const note = el("p", "group-note" + (scanBad ? " bad" : ""), scanNote);
+    note.setAttribute("role", "status");
+    box.append(note);
     return box;
   }
-
-  // hotspot card: the switch decides; the controls show only when it is on
-  function drawHotspot() {
-    const h = state.hotspot;
-    const allowed = !!h.allowed;
-    const toggle = $("hotspot-allowed");
-    toggle.setAttribute("aria-pressed", String(allowed));
-    toggle.querySelector(".state").textContent = allowed ? "On" : "Off";
-    $("hotspot-controls").hidden = !allowed;
-    if (!allowed) {
-      $("hotspot-status").textContent = "Off. The box will not start a hotspot, even with no network or the reset button.";
-      return;
+  function hotspotGroup() {
+    const h = state.hotspot, allowed = !!h.allowed;
+    const allow = switchRow("Allow the hotspot", null, setAllowed);
+    allow.setOn(allowed);
+    const rows = [allow];
+    if (allowed) {
+      const toggle = el("button", "row action");
+      toggle.type = "button";
+      toggle.append(rowText(h.on ? "Turn off the hotspot" : "Turn on the hotspot now"));
+      toggle.addEventListener("click", toggleHotspot);
+      rows.push(toggle);
     }
-    $("hotspot-status").textContent = h.on
-      ? "Running now. Join \"" + h.name + "\" on your phone to reach this page."
-      : "On. It starts by itself when there is no network, or with the button below.";
-    $("hotspot-toggle").textContent = h.on ? "Turn off hotspot" : "Turn on hotspot";
+    // the password can also be set while the hotspot is not allowed: allowing it needs one first
+    const password = el("button", "row action");
+    password.type = "button";
+    password.append(rowText(h.has_password === false ? "Set the hotspot password" : "Change the hotspot password"));
+    password.addEventListener("click", changePassword);
+    if (allowed || h.has_password === false) rows.push(password);
+    return group("Hotspot", rows, !allowed ? "The box will not start a hotspot, even with no network or with the reset button."
+      : h.on ? "Running now. Join \"" + h.name + "\" on your phone to reach the box."
+      : "It starts by itself when there is no network, so that you can always reach the box.");
   }
-
-  function drawCurrent() {
-    if (state.mode === "hotspot") {
-      $("current-name").textContent = "nothing (hotspot on)";
-      $("current-type").textContent = "";
-      $("current-note").textContent = "Save a network below to leave hotspot mode.";
-      return;
-    }
-    if (state.mode === "ethernet") {
-      $("current-name").textContent = "Ethernet cable";
-      $("current-type").textContent = "online";
-      $("current-type").className = "status ok";
-      $("current-note").textContent = "You can also save a Wi-Fi network below. The cable keeps working.";
-      return;
-    }
-    if (state.mode === "none") {
-      $("current-name").textContent = "nothing";
-      $("current-type").textContent = "offline";
-      $("current-type").className = "status bad";
-      $("current-note").textContent = "The hotspot starts after the fallback time.";
-      return;
-    }
-    $("current-name").textContent = state.current || "Wi-Fi";
-    $("current-type").textContent = "Wi-Fi";
-    $("current-type").className = "status ok";
-    $("current-note").textContent = "You can switch to another network below.";
-  }
-
-  // one row per network: name, secured or open, signal, and Save (or "saved")
-  function drawNearby() {
-    const list = $("nearby");
-    list.replaceChildren();
-    if (state.nearby.length === 0) {
-      list.append(el("li", "muted", "No networks found. Press Scan again."));
-      return;
-    }
-    state.nearby.forEach(function (net) {
-      const row = el("li", "nearby-row");
-      row.append(el("span", "nearby-name", net.name));
-      row.append(el("span", "nearby-muted", net.secure ? "secured" : "open"));
-      row.append(signalBars(net.signal));
-      if (net.saved) {
-        row.append(el("span", "nearby-muted nearby-action", "saved"));
-      } else {
-        const save = el("button", "ctl small nearby-action", "Save");
-        save.type = "button";
-        save.addEventListener("click", function () { openSave(net); });
-        row.append(save);
-      }
-      list.append(row);
-    });
-  }
-
-  // priority order: the Pi joins the first one it can see
-  function drawPriority() {
-    const list = $("priority");
-    list.replaceChildren();
-    if (state.saved.length === 0) {
-      list.append(el("li", "muted", "No saved networks yet. Use Save next to a network above."));
-      return;
-    }
-    state.saved.forEach(function (name, index) {
-      const row = el("li", "saved-row");
-      row.append(el("span", "saved-order", String(index + 1)));
-      row.append(el("span", "saved-name", name));
-      if (index === 0) row.append(el("span", "badge", "first"));
-      const actions = el("span", "saved-actions");
-      actions.append(
-        smallButton("Up", index === 0, function () { moveNetwork(name, "up"); }),
-        smallButton("Down", index === state.saved.length - 1, function () { moveNetwork(name, "down"); })
-      );
-      row.append(actions);
-      list.append(row);
-    });
-  }
-
-  // saved networks: connect now, or forget
-  function drawSaved() {
-    const list = $("saved");
-    list.replaceChildren();
-    if (state.saved.length === 0) {
-      list.append(el("li", "muted", "Nothing saved."));
-      return;
-    }
-    state.saved.forEach(function (name) {
-      const row = el("li", "saved-row");
-      row.append(el("span", "saved-name", name));
-      if (name === state.current) row.append(el("span", "badge", "connected"));
-      const actions = el("span", "saved-actions");
-      actions.append(
-        smallButton("Connect", name === state.current, function () { switchNetwork(name); }),
-        smallButton("Forget", false, function () { forgetNetwork(name); })
-      );
-      row.append(actions);
-      list.append(row);
-    });
-  }
-
-  function smallButton(label, disabled, onClick) {
-    const button = el("button", "ctl small", label);
-    button.type = "button";
-    button.disabled = disabled;
-    button.addEventListener("click", onClick);
-    return button;
-  }
-
   function draw() {
-    drawHotspot();
-    drawCurrent();
-    drawNearby();
-    drawPriority();
-    drawSaved();
+    if (!host) return;
+    if (state.mode === null) {
+      host.replaceChildren(el("p", "empty", failed ? "Cannot reach the Pi (" + failed + ")." : "Reading the Wi-Fi state..."));
+      if (failed) host.append(textButton("Try again", start, "btn main"));
+      return;
+    }
+    const [name, title, text, tone] = connection();
+    const hero = el("div", "status-hero " + tone);
+    hero.append(icon(name, 28), rowText(title, text));
+    // without a network, choosing one comes first
+    const lists = state.mode === "hotspot" || state.mode === "none" ? [nearbyGroup(), savedGroup()] : [savedGroup(), nearbyGroup()];
+    host.replaceChildren(hero, ...lists, hotspotGroup());
   }
 
   // ---- talking to the Pi ----
-  function apply(data) {
-    state.mode = data.mode;
-    state.current = data.current;
-    state.ethernet = data.ethernet;
-    state.hotspot = data.hotspot;
-    state.saved = data.saved || [];
-    state.nearby = data.nearby || state.nearby;
+  async function load() {
+    try {
+      const data = await api("/api/network");
+      Object.assign(state, { mode: data.mode, current: data.current, hotspot: data.hotspot, saved: data.saved || [], nearby: data.nearby || state.nearby });
+      failed = null;
+    } catch (err) { failed = err.message; }
+    draw();
+    return !failed;
+  }
+  async function scan() {
+    if (scanning) return;
+    scanning = true; scanBad = false; scanNote = "";
+    draw();
+    try {
+      state.nearby = (await api("/api/network/scan", { method: "POST" })).nearby || [];
+      scannedAt = Date.now();
+    } catch (err) { scanBad = true; scanNote = err.message; }
+    scanning = false;
     draw();
   }
 
-  // returns true when the state has loaded; otherwise the loading block says so
-  async function load() {
-    try {
-      apply(await api("/api/network"));
-      return true;
-    } catch (err) {
-      const note = $("page-loading");
-      note.replaceChildren();
-      note.className = "status bad page-loading";
-      note.textContent = "Cannot reach the Pi (" + err.message + "). Check that it is on, then reload this page.";
-      return false;
-    }
+  // ---- saved networks ----
+  function showSaved(name) {
+    const index = state.saved.indexOf(name), on = name === state.current;
+    openSheet(name, [
+      { label: on ? "Connected" : "Connect", icon: "wifi", disabled: on, run() { connect(name); } },
+      { label: "Move up", icon: "up", disabled: index <= 0, run() { move(name, "up"); } },
+      { label: "Move down", icon: "down", disabled: index === state.saved.length - 1, run() { move(name, "down"); } },
+      { label: "Forget this network", icon: "trash", danger: true, run() { forget(name); } },
+    ]);
   }
-
-  async function scan() {
-    $("scan").disabled = true;
-    $("scan-status").className = "muted";
-    $("scan-status").textContent = "Scanning...";
-    try {
-      const data = await api("/api/network/scan", { method: "POST" });
-      state.nearby = data.nearby || [];
-      drawNearby();
-      $("scan-status").textContent = "Found " + state.nearby.length + " networks.";
-    } catch (err) {
-      $("scan-status").className = "status bad";
-      $("scan-status").textContent = err.message;
-    } finally {
-      $("scan").disabled = false;
-    }
-  }
-
   // the list changes at once; the Pi confirms the order in the background
-  async function moveNetwork(name, direction) {
-    const index = state.saved.indexOf(name);
-    const target = direction === "up" ? index - 1 : index + 1;
-    if (target < 0 || target >= state.saved.length) return;
-    const order = state.saved.slice();
+  async function move(name, direction) {
+    const order = state.saved.slice(), index = order.indexOf(name), target = direction === "up" ? index - 1 : index + 1;
+    if (index < 0 || target < 0 || target >= order.length) return;
     order[index] = order[target];
     order[target] = name;
     state.saved = order;
     draw();
     try {
-      const data = await api("/api/network/move", { body: { name: name, direction: direction } });
-      state.saved = data.saved;
-      drawPriority();
-    } catch (err) {
-      $("scan-status").className = "status bad";
-      $("scan-status").textContent = err.message;
-      await load();
-    }
-  }
-
-  async function switchNetwork(name) {
-    $("scan-status").className = "muted";
-    $("scan-status").textContent = "Connecting to " + name + "...";
-    try {
-      const result = await api("/api/network/switch", { body: { name: name } });
-      $("scan-status").className = "status ok";
-      $("scan-status").textContent = "Connected to " + result.current + ".";
-      await load();
-    } catch (err) {
-      $("scan-status").className = "status bad";
-      $("scan-status").textContent = err.message;
-      await load();
-    }
-  }
-
-  async function forgetNetwork(name) {
-    try {
-      await api("/api/network/forget", { body: { name: name } });
-      await load();
-    } catch (err) {
-      $("scan-status").className = "status bad";
-      $("scan-status").textContent = err.message;
-    }
-  }
-
-  function hotspotMessage(text, bad) {
-    $("hotspot-message").className = bad ? "status bad" : "muted";
-    $("hotspot-message").textContent = text;
-  }
-
-  async function setAllowed(allowed) {
-    if (!allowed) {
-      const sure = await confirmAction(
-        "Turn off hotspot functionality?",
-        "The hotspot will stop, and the box will not start one by itself or with the reset button. If the box has no network, you will reach it only by its home address.",
-        "Turn off");
-      if (!sure) { await load(); return; }
-    }
-    try {
-      const data = await api("/api/network/hotspot-allowed", { body: { allowed: allowed } });
-      state.hotspot = data;
-      hotspotMessage(allowed ? "Hotspot functionality is on." : "Hotspot functionality is off.", false);
+      state.saved = (await api("/api/network/move", { body: { name, direction } })).saved;
       draw();
-    } catch (err) {
-      hotspotMessage(err.message, true);
-      await load();
-    }
+    } catch (err) { toast(err.message, "bad"); await load(); }
   }
-
-  // a message with an OK button; the text may have several lines
-  function showInfo(title, lines) {
-    $("info-title").textContent = title;
-    const box = $("info-text");
-    box.replaceChildren();
-    lines.forEach(function (line) { box.append(el("p", "", line)); });
-    $("info-dialog").showModal();
-  }
-
-  async function toggleHotspot() {
-    const turnOn = !state.hotspot.on;
-    const sure = await confirmAction(
-      turnOn ? "Turn on the hotspot?" : "Turn off the hotspot?",
-      turnOn
-        ? "This box will leave your home Wi-Fi and start the hotspot \"" + state.hotspot.name + "\". Your phone must join that network to reach this page. Continue?"
-        : "This box will stop the hotspot. If it has no home Wi-Fi or cable, it cannot be reached until one is connected. Continue?",
-      turnOn ? "Turn on" : "Turn off");
-    if (!sure) return;
+  async function connect(name) {
+    joining = name;
+    draw();
     try {
-      await api("/api/network/hotspot", { body: { on: turnOn } });
-      hotspotMessage(turnOn ? "Starting the hotspot." : "Hotspot off.", false);
-      if (turnOn) {
-        showInfo("Hotspot is starting", [
-          "Wait about 10 seconds, then on your phone join the Wi-Fi network \"" + state.hotspot.name + "\".",
-          "Use the hotspot password you set on this page.",
-          "Then open http://10.42.0.1 (or https://" + location.hostname + ":8443) to reach this page.",
-        ]);
-      }
-      setTimeout(load, turnOn ? 8000 : 0);
-    } catch (err) {
-      hotspotMessage(err.message, true);
-    }
+      toast("Connected to " + (await api("/api/network/switch", { body: { name } })).current);
+    } catch (err) { toast(err.message, "bad"); }
+    joining = null;
+    await load();
   }
-
-  // change the password: type it twice, then confirm
-  function openPassword() {
-    $("password-new").value = "";
-    $("password-repeat").value = "";
-    $("password-show").checked = false;
-    $("password-new").type = "password";
-    $("password-repeat").type = "password";
-    $("password-error").textContent = "";
-    $("password-dialog").showModal();
-    $("password-new").focus();
+  async function forget(name) {
+    if (!await confirmAction("Forget this network?", "The box will not join \"" + name + "\" any more, and its password is deleted."
+      + (name === state.current ? " It is connected to it now, so you may lose the connection to the box." : ""), "Forget", true)) return;
+    try { await api("/api/network/forget", { body: { name } }); } catch (err) { toast(err.message, "bad"); }
+    await load();
   }
-
-  async function submitPassword(event) {
-    event.preventDefault();
-    const first = $("password-new").value;
-    const second = $("password-repeat").value;
-    const error = $("password-error");
-    if (first.length < 8 || first.length > 63) { error.textContent = "The password must be 8 to 63 characters."; return; }
-    if (first !== second) { error.textContent = "The two passwords do not match."; return; }
-    $("password-submit").disabled = true;
-    try {
-      const data = await api("/api/network/hotspot-password", { body: { password: first } });
-      state.hotspot = data;
-      $("password-dialog").close();
-      hotspotMessage("Hotspot password changed. It is used the next time the hotspot starts.", false);
-      draw();
-    } catch (err) {
-      error.textContent = err.message;
-    } finally {
-      $("password-submit").disabled = false;
-    }
-  }
-
-  // ---- Save dialog ----
-  function openSave(net) {
-    pending = net;
-    $("save-title").textContent = "Save " + net.name;
-    $("save-name").textContent = net.secure ? "Enter the password for this network." : "This network is open, no password needed.";
-    $("save-password-field").hidden = !net.secure;
-    $("save-show-field").hidden = !net.secure;
-    $("save-password").value = "";
-    $("save-password").type = "password";
-    $("save-show").checked = false;
-    $("save-error").textContent = "";
-    $("save-submit").disabled = false;
-    $("save-dialog").showModal();
-    if (net.secure) $("save-password").focus();
-  }
-
-  function closeSave() {
-    $("save-dialog").close();
-    pending = null;
-  }
-
   // Save: the Pi tries the password on the network. If it is accepted, the network is saved and joined.
-  async function submitSave(event) {
-    event.preventDefault();
-    if (!pending) return;
-    const net = pending;
-    const password = net.secure ? $("save-password").value : null;
-    const error = $("save-error");
-    error.className = "status bad";
-    if (net.secure && (password.length < 8 || password.length > 63)) {
-      error.textContent = "Password must be 8 to 63 characters.";
-      return;
-    }
-    $("save-submit").disabled = true;
-    error.className = "muted";
-    error.textContent = "Connecting, this can take up to 30 seconds...";
+  function join(net) {
+    const password = field("Password", { type: "password", maxlength: 63, autocomplete: "off" }, "8 to 63 characters.");
+    openForm({
+      title: net.name, saveLabel: "Join", busyText: "Connecting, this can take up to 30 seconds...",
+      note: net.secure ? "Enter the password for this network. The box tries it and then stays on this network."
+        : "This network is open, no password needed. The box joins it now.",
+      fields: net.secure ? [password, showPassword([password])] : [],
+      async save() {
+        const value = net.secure ? password.input.value : null;
+        if (net.secure && (value.length < 8 || value.length > 63)) throw new Error("The password must be 8 to 63 characters.");
+        const result = await api("/api/network/save", { body: { name: net.name, password: value } });
+        toast(result.hotspot ? "Saved" : "Connected to " + net.name);
+        load().then(scan);
+      },
+    });
+  }
+
+  // ---- hotspot ----
+  async function setAllowed(allowed) {
+    if (!allowed && !await confirmAction("Turn off the hotspot?",
+      "The hotspot will stop, and the box will not start one by itself or with the reset button. If the box has no network, you will reach it only by its home address.",
+      "Turn off", true)) return false;
+    state.hotspot = await api("/api/network/hotspot-allowed", { body: { allowed } });
+    draw();
+    return true;
+  }
+  async function toggleHotspot() {
+    const on = !state.hotspot.on, name = state.hotspot.name;
+    if (!await confirmAction(on ? "Turn on the hotspot?" : "Turn off the hotspot?",
+      on ? "This box will leave your home Wi-Fi and start the hotspot \"" + name + "\". Your phone must join that network to reach it."
+        : "This box will stop the hotspot. If it has no home Wi-Fi or cable, it cannot be reached until one is connected.",
+      on ? "Turn on" : "Turn off")) return;
     try {
-      const result = await api("/api/network/save", { body: { name: net.name, password: password } });
-      closeSave();
-      $("scan-status").className = "status ok";
-      $("scan-status").textContent = result.hotspot ? "Saved." : "Connected to " + net.name + ".";
-      await load();
-      await scan();
-    } catch (err) {
-      error.className = "status bad";
-      error.textContent = err.message;
-    } finally {
-      $("save-submit").disabled = false;
-    }
+      await api("/api/network/hotspot", { body: { on } });
+      if (on) {
+        showInfo("The hotspot is starting", [
+          "Wait about 10 seconds, then on your phone join the Wi-Fi network \"" + name + "\".",
+          "Use the hotspot password you set on this screen.",
+          "Then open http://10.42.0.1 (or https://" + location.hostname + ":8443).",
+        ]);
+      } else toast("Hotspot off");
+      setTimeout(load, on ? 8000 : 0);
+    } catch (err) { toast(err.message, "bad"); }
+  }
+  function changePassword() {
+    const attributes = { type: "password", maxlength: 63, autocomplete: "new-password" };
+    const first = field("New password", attributes, "8 to 63 characters.");
+    const second = field("Repeat the new password", attributes);
+    openForm({
+      title: "Hotspot password", fields: [first, second, showPassword([first, second])],
+      note: state.hotspot.on ? "The hotspot restarts with the new password, so your phone must join it again." : "It is used the next time the hotspot starts.",
+      async save() {
+        const value = first.input.value;
+        if (value.length < 8 || value.length > 63) throw new Error("The password must be 8 to 63 characters.");
+        if (value !== second.input.value) throw new Error("The two passwords do not match.");
+        state.hotspot = await api("/api/network/hotspot-password", { body: { password: value } });
+        toast("Hotspot password changed");
+        draw();
+      },
+    });
   }
 
-  $("save-show").addEventListener("change", function () {
-    $("save-password").type = this.checked ? "text" : "password";
-  });
-  $("save-cancel").addEventListener("click", closeSave);
-  $("save-form").addEventListener("submit", submitSave);
-  $("scan").addEventListener("click", scan);
-  $("hotspot-allowed").addEventListener("click", function () {
-    setAllowed(this.getAttribute("aria-pressed") !== "true");
-  });
-  $("hotspot-toggle").addEventListener("click", toggleHotspot);
-  $("hotspot-password-open").addEventListener("click", openPassword);
-  $("password-form").addEventListener("submit", submitPassword);
-  $("password-cancel").addEventListener("click", function () { $("password-dialog").close(); });
-  $("password-show").addEventListener("change", function () {
-    const type = this.checked ? "text" : "password";
-    $("password-new").type = type;
-    $("password-repeat").type = type;
-  });
-
-  // the cards appear as soon as the saved state has loaded; the scan runs after, and shows its own status
+  // the screen appears with what the Pi knows already; the scan runs after it
   async function start() {
-    const loaded = await load();
-    if (!loaded) return;  // the loading block shows the error and the cards stay hidden
-    $("page-loading").remove();
-    document.querySelector("main").classList.remove("is-loading");
-    await scan();
+    failed = null;
+    draw();
+    if (await load() && Date.now() - scannedAt > 60000) scan();
   }
-  start();
+  return {
+    title: "Wi-Fi and hotspot",
+    show(box) { host = box; start(); },
+    hide() { host = null; },
+  };
 })();
+
+const setupPage = document.getElementById("wifi-setup");
+if (setupPage) networkScreen.show(setupPage);

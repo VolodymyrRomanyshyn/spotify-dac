@@ -1,27 +1,72 @@
-# Web UI page drafts
+# The web app
 
-Draft layouts for the web UI. Plan: [../web-ui-plan.md](../web-ui-plan.md).
+The web interface is one app with three tabs. It is made for a phone first, and uses the space of a tablet or a
+computer when there is more. How the server works: [../web-ui-plan.md](../web-ui-plan.md).
 
-| Page | File | Endpoints used |
+| Screen | Address | File |
 |---|---|---|
-| Login | [login.md](login.md) | `POST /api/login` |
-| Home | [home.md](home.md) | `GET /api/status` |
-| Spotify | [spotify.md](spotify.md) | `GET /api/spotify/now`, `POST /api/spotify/control`, `GET /api/spotify/queue` |
-| Internet radio | [radio.md](radio.md) | `GET /api/radio/stations`, `POST /api/radio/play`, `POST /api/radio/stop` |
-| Config | [config.md](config.md) | `GET /api/config`, `POST /api/config`, `POST /api/config/apply` |
-| Status | [status.md](status.md) | `GET /api/status` |
+| Playing: the player for Spotify, radio and AirPlay | `#/playing` | [playing.md](playing.md) |
+| Stations: my stations, and finding new ones | `#/stations`, `#/stations/find` | [stations.md](stations.md) |
+| Settings: a list, and one screen for each part | `#/settings`, `#/settings/<part>` | [config.md](config.md) |
+| Status, inside Settings | `#/settings/status` | [status.md](status.md) |
+| Sign-in, only with a password | any | [sign-in.md](sign-in.md) |
+| Wi-Fi setup on the hotspot, a page of its own | `http://10.42.0.1` | [../network-settings.md](../network-settings.md) |
+
+## The frame
+
+```
++----------------------------------+
+|                                  |
+|            the screen            |
+|                                  |
+|  +----------------------------+  |
+|  | [cover] Song - Artist   || |  |   mini player: on every tab but Playing
+|  +----------------------------+  |
+|  Playing    Stations    Settings |   tabs
++----------------------------------+
+```
+
+- **Tabs** are at the bottom on a phone. From 768 px wide they are a column at the side, and from 1000 px the
+  Settings list and the open part are next to each other.
+- **The mini player** shows what plays, with its main button. A tap opens the Playing screen.
+- **Sheets and questions** open inside the app, never as a browser window. Esc closes them. A question that deletes
+  something starts on Cancel.
+- **The address** has the open screen, so Back works and a screen can be bookmarked. The pages of the old interface
+  (`/radio.html`, `/status.html`, `/settings.html`, `/network.html`) open the matching screen.
+- The Stations tab is hidden while the radio is off.
 
 ## Shared rules
 
-- **Layout:** one column on a phone (16 px side margins, no horizontal scroll). Two columns on a
-  desktop (from 900 px wide) where a page has a list next to a detail area.
-- **Navigation:** a top bar with the app name, four tabs (Home, Spotify, Radio, Config) and a
-  Status link. On a phone the tabs move into a bottom bar.
-- **Theme:** dark and light colours are CSS variables. Default follows the system setting. A
-  toggle in the top bar switches it and remembers the choice in the browser.
-- **Errors:** a failed request shows a banner with the message from the API. The page stays usable.
-- **Refresh:** Spotify refreshes every 2 s while playing, and Status every 10 s. Other pages refresh
-  on action only.
-- **Units:** temperatures in °C, times as `m:ss`, volume as a percentage.
-- **Names:** the device name from the config is shown in the top bar, so you can see which Pi you
-  are on.
+- **Light and dark** follow the system, or the choice in Settings > Appearance, which is kept in the browser.
+- **The accent colour** is a setting of the box. Each colour has a light and a dark version.
+- **Touch:** controls are at least 44 px. The focus frame is drawn only while the keyboard is used. The app keeps clear of the notch and the home bar.
+- **Errors** of an action are shown for a few seconds at the bottom, in the words of the server. A form shows them
+  under its fields and keeps what was typed.
+- **The Pi does not answer:** a note at the top says so. The last values stay, and the app keeps trying.
+
+## What the app asks from the Pi
+
+Every request is a new TLS connection, which is work for a Pi 3. So there is one request for the whole player.
+
+| Request | How often |
+|---|---|
+| `GET /api/now`: what plays on each source, and the volume | 2 s on Playing, 5 s on the other screens |
+| `GET /api/status` | 30 s on Playing, 10 s on Status, 15 s on Sources |
+| `GET /api/device`: name, colour, version of the files | 60 s |
+| everything else | when a screen opens, or after an action |
+
+Nothing is asked while the page is hidden. When the version of the files changes, an open app reloads itself.
+GitHub and Spotify are asked for updates only when the user presses "Check for updates".
+
+## The files
+
+In `web/static/`: plain HTML, CSS and JavaScript, no framework and no build step.
+
+| File | What it has |
+|---|---|
+| `index.html` | the frame, and the scripts in their order |
+| `common.js` | requests, light and dark, icons, buttons, rows, sheets, questions, forms |
+| `live.js` | the shared state, the polling, and the actions of the player |
+| `playing.js`, `stations.js`, `settings.js`, `status.js`, `network.js`, `updates.js` | one screen each |
+| `app.js` | tabs, addresses, mini player, sign-in |
+| `network.html` | the setup page on the hotspot; it uses only `network.js`, `common.js` and `style.css` |

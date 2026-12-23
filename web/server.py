@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from api import airplay, auth, config, hardware, radio, soloist, spotify, status, update, volume, wifi  # noqa: E402
+from api import airplay, auth, config, hardware, now, radio, soloist, spotify, status, update, volume, wifi  # noqa: E402
 from api.common import MAX_BODY, ApiError, Request, feature_on  # noqa: E402
 
 STATIC = HERE / "static"
@@ -33,6 +33,7 @@ ROUTES = {
     ("POST", "/api/login"): auth.login,
     ("POST", "/api/logout"): auth.logout,
     ("GET", "/api/status"): status.get_status,
+    ("GET", "/api/now"): now.get_now,
     ("GET", "/api/spotify/now"): spotify.get_now,
     ("GET", "/api/spotify/queue"): spotify.get_queue,
     ("POST", "/api/spotify/control"): spotify.post_control,
@@ -63,6 +64,9 @@ ROUTES = {
     ("POST", "/api/config/apply"): config.post_apply,
 }
 PUBLIC = {("POST", "/api/login")}
+# the pages of the interface before it became one app: old bookmarks, and an update that started from the old
+# Settings page. The browser keeps the part after "#"; app.js turns both into a screen.
+OLD_PAGES = {"/radio.html": "radio", "/status.html": "status", "/settings.html": "settings", "/network.html": "network"}
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -70,9 +74,11 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": "default-src 'self'; img-src 'self' https:; style-src 'self'; script-src 'self'",
 }
+HANDSHAKE_SECONDS = 15
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 60  # a connection that says nothing for this long is closed; it does not limit how long an answer takes
     server_version = "spotify-dac-web"
     sys_version = ""
 
@@ -135,6 +141,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _static(self, url_path):
+        if url_path in OLD_PAGES:
+            self.send_response(302)
+            self._common_headers()
+            self.send_header("Location", "/?page=" + OLD_PAGES[url_path])
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         rel = url_path.lstrip("/") or "index.html"
         target = (STATIC / rel).resolve()
         if STATIC.resolve() not in target.parents and target != STATIC.resolve():
@@ -145,7 +157,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self._common_headers()
         self.send_header("Content-Type", mimetypes.guess_type(str(target))[0] or "application/octet-stream")
-        self.send_header("Cache-Control", "no-cache")  # after an update the browser must not mix old and new files
+        # after an update the browser must not mix old and new files; station logos do not change
+        self.send_header("Cache-Control", "max-age=86400" if rel.startswith("logos/") else "no-cache")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -153,6 +166,34 @@ class Handler(BaseHTTPRequestHandler):
     def _common_headers(self):
         for name, value in SECURITY_HEADERS.items():
             self.send_header(name, value)
+
+
+class WebServer(ThreadingHTTPServer):
+    """HTTPS with the TLS handshake in the thread of each connection, not in the loop that accepts them.
+
+    A browser opens many connections at once, and some that say nothing for a long time. In the loop, one silent
+    connection stops the whole server; with the default queue of 5, a page can come without its stylesheet.
+    """
+    request_queue_size = 128
+    daemon_threads = True
+
+    def __init__(self, address, handler, tls=None):
+        super().__init__(address, handler)
+        self.tls = tls
+
+    def process_request_thread(self, request, client_address):
+        if self.tls:
+            try:
+                request.settimeout(HANDSHAKE_SECONDS)
+                request = self.tls.wrap_socket(request, server_side=True)
+            except OSError:  # it said nothing, left, or did not accept the certificate
+                return self.shutdown_request(request)
+        super().process_request_thread(request, client_address)
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], OSError):
+            return  # the browser closed the connection; not worth a traceback in the journal
+        super().handle_error(request, client_address)
 
 
 def main():
@@ -166,7 +207,7 @@ def main():
 
     radio.restore_wanted()
     threading.Thread(target=radio.watch_sources, daemon=True).start()
-    httpd = ThreadingHTTPServer((args.host, args.port), Handler)
+    context = None
     if not args.http:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -174,7 +215,7 @@ def main():
             context.load_cert_chain(args.cert, args.key)
         except OSError as err:
             sys.exit(f"cannot load the certificate ({err}); run the installer or use --http for development")
-        httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    httpd = WebServer((args.host, args.port), Handler, context)
     scheme = "http" if args.http else "https"
     print(f"spotify-dac web on {scheme}://{args.host}:{args.port}", flush=True)
     try:

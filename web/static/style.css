@@ -206,6 +206,21 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 .volume-value { width: 46px; flex: none; text-align: right; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .readout { display: block; min-height: 32px; padding: 8px 0 0; text-align: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+/* below the volume: the stations, or the next song; the same height for every source */
+.shelf { height: 96px; margin: 8px calc(-1 * var(--gutter)) 0; display: flex; align-items: center; }
+.strip { flex: 1; min-width: 0; position: relative; display: flex; gap: 6px; overflow-x: auto; padding: 4px 12px; scrollbar-width: none; overscroll-behavior-x: contain; }
+.strip::-webkit-scrollbar { display: none; }
+.strip-item { width: 76px; flex: none; padding: 4px 2px; text-align: center; }
+.strip-item .thumb { width: 60px; height: 60px; margin: 0 auto 6px; border-radius: 14px; }
+.strip-item.on .thumb { box-shadow: 0 0 0 3px var(--accent); }
+.strip-item.waiting .thumb { animation: pulse 1.4s ease-in-out infinite; }
+.strip-name { display: block; font-size: 12px; line-height: 1.2; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip-item.on .strip-name { color: var(--text); font-weight: 600; }
+.up-next { flex: 1; min-width: 0; min-height: 52px; margin: 0 var(--gutter); padding: 0 12px 0 16px; display: flex; align-items: center; gap: 12px; border-radius: 14px; background: var(--surface); color: var(--text); text-align: left; }
+.up-next-label { flex: none; font-size: 13px; color: var(--muted); }
+.up-next-song { flex: 1; min-width: 0; font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-next .icon { flex: none; color: var(--muted); }
+
 .station-row { min-height: 64px; }
 
 /* ---- screen heads ---- */
@@ -400,6 +415,9 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
   .sheet, .form-sheet { width: min(480px, calc(100vw - 60px)); height: fit-content; max-height: calc(100dvh - 80px); margin: auto; border-radius: 22px; padding-bottom: 20px; }
   .segments { max-width: 440px; }
   #view-playing > .segments { width: 100%; margin: 0 auto; }
+  .up-next { max-width: 440px; margin-inline: auto; }
+  .strip-item:first-child { margin-left: auto; }  /* a few stations are in the middle */
+  .strip-item:last-child { margin-right: auto; }
 }
 /* the player beside the cover */
 @media (min-width: 900px), (orientation: landscape) and (max-height: 520px) {
@@ -410,7 +428,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
   .player-side { flex: 1; min-width: 0; max-width: 440px; gap: 16px; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
-  .device-name, .readout { display: none; }
+  .device-name, .readout, .shelf { display: none; }  /* the stations are behind the button beside the title */
   #view-playing > .segments { margin-top: 8px; }
   #view-playing > .warning { margin-top: 6px; padding-block: 4px; }
   #view-playing > .player { padding: 8px 8px; gap: 32px; }
@@ -424,16 +442,23 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
   .main-control { width: 56px; height: 56px; }
   .warning { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
-/* a small phone, or Safari with both of its bars: closer together, so that the cover keeps a good size */
-@media (orientation: portrait) and (max-height: 720px) {
+/* a phone: closer together, so that the cover keeps a good size */
+@media (orientation: portrait) and (max-height: 900px) {
   .device-name { display: none; }
+  .readout { min-height: 24px; padding-top: 0; }
   #view-playing > .segments { margin-top: 10px; }
+  .shelf { height: 80px; margin-top: 2px; }
+  .strip-item .thumb { width: 52px; height: 52px; margin-bottom: 4px; }
   #view-playing > .player { padding-top: 14px; gap: 10px; }
   .player-side { gap: 8px; }
   .main-control { width: 64px; height: 64px; }
-  .readout { min-height: 24px; padding-top: 2px; }
+}
+/* a small phone, or Safari with both of its bars */
+@media (orientation: portrait) and (max-height: 720px) {
+  .readout { display: none; }
 }
 @media (orientation: portrait) and (max-height: 600px) {
+  .shelf { display: none; }
   .warning { padding-block: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (min-width: 1000px) {

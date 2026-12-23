@@ -16,6 +16,7 @@ The player, and the first screen of the app.
 |  1:21                     -1:16  |
 |        |<     ( || )     >|      |
 |  <)  -------o--------------  25% |   one level for every source
+|  [ ] [ ] [*] [ ] [ ] [ ] [ ]     |   radio: the stations; Spotify: the next song
 |         IQaudIODAC - 44.1 kHz    |   a tap opens Status
 |  Playing    Stations    Settings |
 +----------------------------------+
@@ -25,7 +26,8 @@ The player, and the first screen of the app.
 Spotify, radio and AirPlay, so nothing moves when the source is changed. A part a source does not need keeps its place.
 
 The player is always exactly one screen high and does not scroll. Every part keeps its height, and the cover takes the space
-that is left. On a small phone, or when Safari shows its bars, the parts are closer together and the device name is hidden.
+that is left. On a phone the parts are closer together and the device name is hidden; when there is little height, the line
+with the sound card and then the row below the volume are hidden too.
 Text that is too long for its line slides to its end and back.
 
 On a computer, a tablet that is wide enough, and a phone held sideways, the controls are beside the cover.
@@ -45,6 +47,7 @@ On a computer, a tablet that is wide enough, and a phone held sideways, the cont
 | Button beside the text | Up next | My stations: a tap plays one | |
 | Line | position, seek, times | full and "Live" while it plays, genre | how to connect |
 | Controls | previous, play / pause, next | previous station, play / stop, next station | on / off |
+| Row below the volume | the next song; a tap opens Up next | the stations: swipe, a tap plays one | |
 
 A logo that is not square is shown whole on a blurred copy of itself. Without a picture the cover has the accent colour.
 Starting a station takes seconds, so of several quick taps on next only the last station is started.
@@ -68,5 +71,5 @@ level is sent 0.3 s after the last move, and answers of the Pi do not move the s
 
 ## Requests
 
-`GET /api/now`, `POST /api/spotify/control` (`play`, `pause`, `next`, `prev`, `seek`), `GET /api/spotify/queue`,
+`GET /api/now`, `POST /api/spotify/control` (`play`, `pause`, `next`, `prev`, `seek`), `GET /api/spotify/queue` (once for every song),
 `POST /api/radio/play`, `POST /api/radio/stop`, `POST /api/airplay`, `POST /api/volume`.

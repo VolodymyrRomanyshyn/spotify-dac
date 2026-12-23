@@ -1,7 +1,7 @@
 // The Playing screen: the source, what it plays, its controls, and the shared volume.
 // The screen is built once; a poll only changes the parts that differ, so nothing flashes under a finger.
 // Every source uses the same frame: the cover, two lines of text, a button beside them, a line with times or a hint,
-// three controls, the volume. A part that a source does not need keeps its place, so nothing moves between sources.
+// three controls, the volume, and a shelf: the stations, or the next song. A part that a source does not need keeps its place, so nothing moves between sources.
 const playingScreen = (function () {
   const root = document.getElementById("view-playing");
   const NAMES = { spotify: "Spotify", radio: "Radio", airplay: "AirPlay" };
@@ -66,6 +66,22 @@ const playingScreen = (function () {
     iconButton("quiet", "Quieter", function () { live.setVolume(live.state.volume - 2); }), volume,
     iconButton("loud", "Louder", function () { live.setVolume(live.state.volume + 2); }), volumeValue);
 
+  // the shelf has the same height for every source
+  const strip = el("div", "strip");
+  strip.setAttribute("role", "group");
+  strip.setAttribute("aria-label", "My stations");
+  // a mouse wheel turns up and down only; a trackpad and a finger move the row by themselves
+  strip.addEventListener("wheel", function (event) {
+    if (event.deltaX || strip.scrollWidth <= strip.clientWidth) return;
+    strip.scrollLeft += event.deltaY;
+    event.preventDefault();
+  }, { passive: false });
+  const upNext = textButton("", function () { showQueue(); }, "up-next");
+  const upNextSong = el("span", "up-next-song");
+  upNext.append(el("span", "up-next-label", "Up next"), upNextSong, icon("chevron", 20));
+  const shelf = el("div", "shelf");
+  shelf.append(strip, upNext);
+
   const readout = el("a", "readout");
   readout.href = "#/settings/status";
 
@@ -73,7 +89,7 @@ const playingScreen = (function () {
   const side = el("div", "player-side");
   side.append(track, slot, controls, volumeBox);
   panel.append(artBox, side);
-  root.append(backdrop, deviceName, switcher, warning, panel, readout);
+  root.append(backdrop, deviceName, switcher, warning, panel, shelf, readout);
 
   // ---- drawing ----
   function setSlider(input, value) {
@@ -165,6 +181,40 @@ const playingScreen = (function () {
     setText(warning, "Check the status: " + (issues.join(", ") || status.overall));
   }
 
+  let stripKey = null, stripShown = null;
+  function drawStrip(state) {
+    const radio = state.radio || {}, chosen = state.connecting || radio.playing || null;
+    const key = JSON.stringify([state.stations, chosen, state.connecting, radio.reconnecting]);
+    if (key !== stripKey) {
+      stripKey = key;
+      strip.replaceChildren(...state.stations.map(function (station) {
+        const on = station.id === chosen;
+        const button = el("button", "strip-item" + (on ? " on" : "") + (on && (state.connecting || radio.reconnecting) ? " waiting" : ""));
+        button.type = "button";
+        button.setAttribute("aria-pressed", String(on));
+        button.append(stationThumb(station), el("span", "strip-name", station.name));
+        button.addEventListener("click", function () { if (!on) live.playStation(station.id); });
+        return button;
+      }));
+    }
+    // a station that starts to play comes into view
+    if (chosen === stripShown || !strip.clientWidth) return;
+    stripShown = chosen;
+    const active = strip.querySelector(".on");
+    if (!active) return;
+    const hidden = active.offsetLeft < strip.scrollLeft || active.offsetLeft + active.offsetWidth > strip.scrollLeft + strip.clientWidth;
+    if (hidden) strip.scrollLeft = active.offsetLeft - strip.clientWidth / 2 + active.offsetWidth / 2;
+  }
+  // asked once for every song, and only where the shelf is shown
+  let nextFor = null;
+  function drawUpNext(state) {
+    const uri = state.spotify && state.spotify.uri;
+    if (!uri) { nextFor = null; upNext.hidden = true; return; }
+    if (uri === nextFor || !shelf.clientHeight) return;
+    nextFor = uri;
+    loadQueue().catch(function () { if (nextFor === uri) upNext.hidden = true; });
+  }
+
   let mainKey = null;
   function draw(state) {
     setText(deviceName, (app.device && app.device.name) || store.get("deviceName") || "DAC");
@@ -215,6 +265,10 @@ const playingScreen = (function () {
       main.classList.toggle("off", view.action === "power" && !view.playing);
     }
     if (radio) drawRadioLine(view); else drawProgress();
+    strip.hidden = !radio;
+    if (radio) drawStrip(state);
+    if (source === "spotify") drawUpNext(state); else upNext.hidden = true;
+    if (source !== "spotify") nextFor = null;
     if (state.volume !== null) {
       setSlider(volume, state.volume);
       setText(volumeValue, state.volume + "%");
@@ -255,17 +309,26 @@ const playingScreen = (function () {
       if (on) requestAnimationFrame(function () { row.scrollIntoView({ block: "center" }); });
     });
   }
-  // asked only when the list is opened
+  // resolves with the songs as [title, artist], and puts the first one on the shelf
+  async function loadQueue() {
+    const data = await api("/api/spotify/queue");
+    const songs = data.lines.map(function (line) {
+      const text = line.replace(/^\s*\d+\.\s*/, "");
+      const cut = text.lastIndexOf(" - ");  // "Title - 2004 Remaster - Artist"
+      return cut > 0 ? [text.slice(0, cut), text.slice(cut + 3)] : [text, null];
+    });
+    setText(upNextSong, songs.length ? songs[0].filter(Boolean).join(" · ") : "");
+    upNext.hidden = !songs.length || live.state.source !== "spotify";
+    return songs;
+  }
   function showQueue() {
     const list = el("div", "queue");
     list.append(el("p", "empty", "Loading..."));
     openSheet("Up next", list);
-    api("/api/spotify/queue").then(function (data) {
-      const rows = data.lines.map(function (line) {
-        const text = line.replace(/^\s*\d+\.\s*/, "");
-        const cut = text.lastIndexOf(" - ");  // "Title - 2004 Remaster - Artist"
+    loadQueue().then(function (songs) {
+      const rows = songs.map(function (song) {
         const row = el("div", "row");
-        row.append(rowText(cut > 0 ? text.slice(0, cut) : text, cut > 0 ? text.slice(cut + 3) : null));
+        row.append(rowText(song[0], song[1]));
         return row;
       });
       const box = el("div", "group-rows");

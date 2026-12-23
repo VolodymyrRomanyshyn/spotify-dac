@@ -354,7 +354,7 @@ def watch_sources(interval=2):
     - Volume changed on Spotify (phone or page): the shared level follows it, and the radio gets it.
     - Volume changed on the radio: the shared level follows it, and Spotify gets it.
     The first pass only records the current values, so starting the service doesn't change them."""
-    from .volume import apply_to_spotify, default_level, effective_level, first_start_since_boot, get_level, new_sync, next_sync, record_apply, set_level, spotify_volume, start_guard
+    from .volume import apply_to_spotify, default_level, effective_level, first_start_since_boot, get_level, level_ready, new_sync, next_sync, record_apply, set_level, spotify_volume, start_guard
     was_playing = None
     last_spotify = None
     last_radio = None
@@ -381,6 +381,7 @@ def watch_sources(interval=2):
                 # saved in both cases: soloist.service reads the level from a file that is not there after a boot or an install
                 level = get_level()
                 set_level(default_level() if first_start_since_boot() or level is None else level)
+                level_ready.set()
                 if spotify_now is not None:
                     sync = record_apply(sync, apply_to_spotify(effective_level()))
                 continue

@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -192,6 +193,7 @@ class StartGuard:
 
 
 start_guard = StartGuard()
+level_ready = threading.Event()  # radio.watch_sources has set the level: until then the file has the one from before the boot
 
 
 def follow_soloist(guard=start_guard):
@@ -217,6 +219,7 @@ def follow_soloist(guard=start_guard):
 
 def watch_starts(pause=2):
     """Runs beside radio.watch_sources, which looks only every 2 seconds: too late for the start of a song."""
+    level_ready.wait(30)
     last_error = None
     while True:
         try:

@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -717,6 +718,35 @@ class StartLevelTests(unittest.TestCase):
         self.v.set_level(60)
         self.first_pass(first_start=True)
         self.assertEqual((self.v.get_level(), self.v.START_FILE.read_text()), (25, "DEFAULT_VOLUME=25\n"))
+
+    def test_the_start_of_spotify_is_followed_only_when_the_level_is_ready(self):
+        class Stop(BaseException):
+            pass
+
+        self.v.set_level(60)  # from before the boot
+        seen = []
+        ready = threading.Event()
+
+        def follow():
+            seen.append(self.v.get_level())
+            raise Stop
+
+        def watch():
+            try:
+                self.v.watch_starts()
+            except Stop:
+                pass
+
+        with unittest.mock.patch.object(self.v, "level_ready", ready), \
+                unittest.mock.patch.object(self.v, "follow_soloist", follow), \
+                unittest.mock.patch.object(self.v, "feature_on", return_value=True):
+            thread = threading.Thread(target=watch, daemon=True)
+            thread.start()
+            thread.join(0.2)
+            self.assertEqual(seen, [])
+            self.first_pass(first_start=True)
+            thread.join(5)
+        self.assertEqual(seen, [25])
 
 
 class RadioPlayingProcessTests(unittest.TestCase):

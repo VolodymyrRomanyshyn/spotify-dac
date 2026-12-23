@@ -21,7 +21,9 @@ const playingScreen = (function () {
   const sourceButtons = {};
   Object.keys(NAMES).forEach(function (name) {
     const button = textButton("", function () { live.setSource(name); }, "segment");
-    button.append(icon(name, 20), el("span", "", NAMES[name]), el("span", "live-dot"));
+    const sign = el("span", "segment-icon");  // the dot of the source that plays sits on the icon: the label never moves
+    sign.append(icon(name, 20), el("span", "live-dot"));
+    button.append(sign, el("span", "", NAMES[name]));
     sourceButtons[name] = button;
     switcher.append(button);
   });

@@ -118,7 +118,12 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
   border-radius: 11px; color: var(--muted); font-size: 15px; font-weight: 600; text-align: center;
 }
 .segment[aria-pressed="true"] { background: var(--pick); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
-.segment .live-dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.segment-icon { position: relative; flex: none; }
+.segment .live-dot {
+  display: none; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
+  box-shadow: 0 0 0 2px var(--raised);  /* a gap between the dot and the icon, in the colour behind them */
+}
+.segment[aria-pressed="true"] .live-dot { box-shadow: 0 0 0 2px var(--pick); }
 .segment.live .live-dot { display: block; }
 
 .thumb {

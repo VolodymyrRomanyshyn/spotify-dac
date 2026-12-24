@@ -22,7 +22,9 @@ HOTSPOT_ADDRESS = "10.42.0.1"
 SETUP_PAGE = "/network.html"
 SETUP_FILES = {"/network.html", "/network.js", "/style.css", "/common.js"}
 API_ROUTES = wifi.ROUTES
-last_used = None  # time.monotonic() of the last request for the setup page, not of a phone that only looks for the internet
+# time.monotonic() of the last request the setup page made. The page itself does not count: every name leads here,
+# so a phone that only looks for the internet gets it again and again, and the box would never look for its own network.
+last_used = None
 
 
 def decide(method, path):
@@ -59,7 +61,7 @@ class CaptiveHandler(BaseHTTPRequestHandler):
         global last_used
         path = urlsplit(self.path).path
         kind, target = decide(method, path)
-        if kind != "redirect":
+        if kind == "api":
             last_used = time.monotonic()
         if kind == "redirect":
             return self._send(302, b"", "text/plain", {"Location": target})

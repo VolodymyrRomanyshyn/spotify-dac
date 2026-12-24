@@ -560,41 +560,51 @@ class Watcher:
         self.hotspot_was_on = False
         self.setup_page_used = lambda: None  # when somebody last used the setup page, on the same clock, or None
 
+    def ask_for_hotspot(self):
+        """The user wants the hotspot (the app, or the reset button). It stays on until a network is saved."""
+        if not self.service.backend.hotspot:
+            self.service.backend.start_hotspot()
+        self.forced = True
+
     def tick(self):
         backend = self.service.backend
         now = self.clock()
+        # Each of these asks NetworkManager. Asked once: when the user turns the hotspot off in the middle of a tick,
+        # two different answers would start it again at once.
+        hotspot, ethernet, wifi = backend.hotspot, backend.ethernet, backend.current is not None
         if not self.service.allowed():
-            if backend.hotspot:
+            if hotspot:
                 backend.stop_hotspot()
-            self.forced = False
-            self.offline_since = None
+            self.forced = self.hotspot_was_on = False
+            self.offline_since = self.last_retry = None
             return "disabled"
-        if self.hotspot_was_on and not backend.hotspot:
+        if self.hotspot_was_on and not hotspot:
             # Somebody turned it off, or a network is being tried from the setup page. The box gets the whole
             # fallback time to join a network; without this the hotspot was back before it could.
             self.offline_since = None
-        online = backend.ethernet or backend.current is not None
-        if online:
+        if ethernet or wifi:
             self.offline_since = None
         elif self.offline_since is None:
             self.offline_since = now
-        offline = 0 if online else now - self.offline_since
-        mode = next_mode(backend.ethernet, backend.current is not None, offline, self.fallback_seconds)
-        if mode == "hotspot" and not backend.hotspot:
+        offline = 0 if self.offline_since is None else now - self.offline_since
+        mode = next_mode(ethernet, wifi, offline, self.fallback_seconds)
+        if mode == "hotspot" and not hotspot:
             backend.start_hotspot()
+            hotspot = backend.hotspot
             self.last_retry = now
-        elif mode in ("ethernet", "wifi") and backend.hotspot and not self.forced:
+        elif mode in ("ethernet", "wifi") and hotspot and not self.forced:
             backend.stop_hotspot()
-            self.last_retry = None
-        elif backend.hotspot and not self.forced:
+            hotspot = False
+        elif hotspot and not self.forced:
             if self.last_retry is None:
                 self.last_retry = now  # the hotspot was on before this service started: retry from now on
             elif now - self.last_retry >= RETRY_SECONDS and not self.setup_page_in_use(now):
                 self.last_retry = now
                 if self.retry_saved() is None and not backend.hotspot:
                     backend.start_hotspot()  # the tries took the radio from it
-        self.hotspot_was_on = backend.hotspot
-        if not self.hotspot_was_on:
+                hotspot = backend.hotspot
+        self.hotspot_was_on = hotspot
+        if not hotspot:
             self.forced = False
             self.last_retry = None  # an old time would end the next hotspot, which the user may have asked for
         return mode

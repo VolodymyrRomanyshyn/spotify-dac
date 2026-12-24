@@ -1,11 +1,15 @@
 """Tests for the Wi-Fi settings backend, with a fake Wi-Fi (no Pi needed): python3 -m unittest discover -s tests"""
 import contextlib
+import http.client
+import importlib.machinery
+import importlib.util
 import io
 import json
 import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -381,8 +385,36 @@ class HotspotOnThePiTests(unittest.TestCase):
 
     def test_it_is_back_after_a_retry_that_failed(self):
         backend, _, watcher = self.make()
-        self.run_for(watcher, 400)
-        self.assertEqual(backend.log, ["hotspot on", "hotspot on"])
+        while len(backend.log) < 2 and self.clock < 1500:
+            self.run_for(watcher, 5)
+        self.assertEqual(backend.log, ["hotspot on", "hotspot on"])  # on again in the same tick, not in the next one
+        self.assertEqual(self.clock, 1000 + 60 + wifi.RETRY_SECONDS + 5)
+        self.run_for(watcher, 200)
+        self.assertTrue(backend.hotspot)
+
+    def test_turned_off_in_the_middle_of_a_tick(self):
+        for moment in range(1, 8):
+            backend, _, watcher = self.make()
+            self.run_for(watcher, 200)
+            real, asked = backend._run, []
+
+            def run(args, timeout=60):
+                asked.append(args)
+                if len(asked) == moment:
+                    backend.active = None  # by the web server, which is another process
+                return real(args, timeout)
+            backend._run = run
+            self.run_for(watcher, 50)
+            self.assertFalse(backend.hotspot, f"back at once, turned off at question {moment}")
+            self.run_for(watcher, 30)
+            self.assertTrue(backend.hotspot)
+
+    def test_the_reset_button_keeps_an_automatic_hotspot_on(self):
+        backend, _, watcher = self.make(reachable=["home-profile"])
+        self.run_for(watcher, 100)
+        watcher.ask_for_hotspot()
+        self.run_for(watcher, 1000)
+        self.assertEqual(backend.log, ["hotspot on"])
         self.assertTrue(backend.hotspot)
 
     def test_after_the_user_turns_it_off_there_is_time_to_join_a_network(self):
@@ -399,7 +431,7 @@ class HotspotOnThePiTests(unittest.TestCase):
         watcher.setup_page_used = lambda: used
         used = 1000.0 + 350
         self.run_for(watcher, 520)
-        self.assertEqual(backend.log, ["hotspot on"])
+        self.assertEqual(backend.active, wifi.HOTSPOT_CON)
         self.run_for(watcher, 30)
         self.assertEqual(backend.active, "home-profile")
 
@@ -517,6 +549,33 @@ class CaptiveRoutingTests(unittest.TestCase):
     def test_port_80_and_port_8443_serve_the_same_wi_fi_routes(self):
         from api import wifi
         self.assertIs(self.captive.API_ROUTES, wifi.ROUTES)
+
+    def ask(self, address, path):
+        connection = http.client.HTTPConnection(*address, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("GET", path)
+        return connection.getresponse().status
+
+    def test_only_a_page_in_use_holds_up_the_search_for_a_network(self):
+        loader = importlib.machinery.SourceFileLoader("dac_netwatch", str(Path(wifi.__file__).parents[2] / "bin/dac-netwatch"))
+        netwatch = importlib.util.module_from_spec(importlib.util.spec_from_loader("dac_netwatch", loader))
+        sys.dont_write_bytecode, before = True, sys.dont_write_bytecode
+        try:
+            loader.exec_module(netwatch)
+        finally:
+            sys.dont_write_bytecode = before
+        watcher = netwatch.make_watcher(wifi.WifiService(wifi.FakeWifi()))
+        page = self.captive.CaptiveServer(port=0, host="127.0.0.1")
+        self.addCleanup(page.stop)
+        routes = {("GET", "/api/network"): lambda req: (200, {})}
+        with unittest.mock.patch.object(self.captive, "last_used", None), unittest.mock.patch.object(self.captive, "API_ROUTES", routes):
+            page.start()
+            address = page.httpd.server_address
+            self.assertEqual([self.ask(address, path) for path in ("/", "/hotspot-detect.html", "/network.html")], [200, 302, 200])
+            self.assertFalse(watcher.setup_page_in_use(time.monotonic()))
+            self.assertEqual(self.ask(address, "/api/network"), 200)
+            self.assertTrue(watcher.setup_page_in_use(time.monotonic()))
+            self.assertFalse(watcher.setup_page_in_use(time.monotonic() + wifi.QUIET_SECONDS + 1))
 
     def test_anything_else_redirects_to_the_setup_page(self):
         self.assertEqual(self.captive.decide("GET", "/settings.html"), ("redirect", "http://10.42.0.1/network.html"))

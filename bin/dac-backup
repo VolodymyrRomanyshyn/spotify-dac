@@ -32,6 +32,7 @@ STORE = "var/backups/spotify-dac"
 KEEP, KEEP_BEFORE_RESTORE = 5, 2
 NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore)?\.tar\.gz")
 MANIFEST = "manifest.json"
+UNFINISHED = ".unfinished"
 
 # put back as a whole: files that came later are gone after a restore
 FOLDERS = ["etc/spotify-dac", "var/lib/spotify-dac", "var/lib/soloist", "opt/spotify-dac"]
@@ -88,18 +89,23 @@ def add(tar, name):
     return tar.addfile(info, io.BytesIO(data))
 
 
+def unit_states():
+    return {unit: [run("systemctl", "is-enabled", unit), run("systemctl", "is-active", unit)] for unit in UNITS}
+
+
 def make_backup(kind=""):
     store = ROOT / STORE
     store.mkdir(parents=True, exist_ok=True)
     store.chmod(0o700)
+    for left in store.glob("*.tar.gz.new"):
+        left.unlink()  # from a backup that was cut off; only one runs at a time
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     taken = [int(NAME.fullmatch(p.name).group(3) or 1) for p in store.glob(stamp + "*.tar.gz") if NAME.fullmatch(p.name)]
     target = store / f"{stamp}{f'-{max(taken) + 1}' if taken else ''}{kind}.tar.gz"
     manifest = {"version": 1, "host": socket.gethostname(), "at": int(time.time()),
                 "absent": [name for name in FILES if not (ROOT / name).exists()],
-                "units": {unit: [run("systemctl", "is-enabled", unit), run("systemctl", "is-active", unit)] for unit in UNITS}}
+                "units": unit_states()}
     new = target.with_name(target.name + ".new")
-    new.unlink(missing_ok=True)
     try:
         # nobody else may read it, not even while it is written
         with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
@@ -135,8 +141,19 @@ def backups(before_restore=False):
     return [entry[-1] for entry in sorted(found, reverse=True)]
 
 
+def unfinished():
+    """After a restore that was cut off: the backup of the state before it. A later restore saves only a mixture
+    of the two states, so this one is what "undo" must lead to, and it is not deleted."""
+    try:
+        path = ROOT / STORE / (ROOT / STORE / UNFINISHED).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return path if NAME.fullmatch(path.name) and path.is_file() else None
+
+
 def remove_old(*needed):
     """The needed ones stay in any case: after a wrong clock the newest backup may have the oldest name."""
+    needed += (unfinished(),)
     for old in backups()[KEEP:] + backups(before_restore=True)[KEEP_BEFORE_RESTORE:]:
         if old not in needed:
             old.unlink()
@@ -250,11 +267,14 @@ def start_services(units):
     for unit, (enabled, active) in units.items():
         if (ROOT / f"etc/systemd/system/{unit}.service").exists():
             run("systemctl", "enable" if enabled == "enabled" else "disable", unit)
-            if active == "active" and unit != "spotify-dac-airplay":  # AirPlay is only turned on in the app
+            # "activating" is a Soloist that waits for its next try. AirPlay is only turned on in the app, and the
+            # boot services would start an update.
+            if active in ("active", "activating") and not unit.startswith(("spotify-dac-airplay", "spotify-dac-boot-")):
                 run("systemctl", "restart", unit)
 
 
-def restore(path, manifest, wifi):
+def restore(path, manifest, wifi, before):
+    units = unit_states()  # for the services after an error; those of the backup may not know a newer service
     # unpack everything first, on the same disk: a full disk is found before anything is changed
     stage = ROOT / STORE / ".restore"
     shutil.rmtree(stage, ignore_errors=True)
@@ -270,9 +290,17 @@ def restore(path, manifest, wifi):
             # Not nespi-power: it holds the pin that keeps the case powered, so it is only restarted at the end.
             run("systemctl", "stop", *(unit for unit in UNITS if not unit.startswith("nespi-")))
             with update_lock():
-                return put_back(stage, manifest, wifi)
+                if not unfinished():
+                    (ROOT / STORE / UNFINISHED).write_text(before.name + "\n", encoding="utf-8")
+                    os.sync()
+                reboot = put_back(stage, manifest, wifi)
+            units = manifest["units"]
+            return reboot
         finally:
-            start_services(manifest["units"])  # also after an error: the box must not stay silent and out of reach
+            # Also after an error, and not to be stopped: the box must not stay silent and out of reach.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            start_services(units)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
@@ -324,15 +352,17 @@ def restore_command(args):
     signal.signal(signal.SIGTERM, end_on_signal)
     before = make_backup("-before-restore")
     say(f"The present state is saved first: {before.name}")
-    undo = f"sudo dac-backup --restore {before.name}" + (" --wifi" if args.wifi else "")
+    undo = f"sudo dac-backup --restore {(unfinished() or before).name}" + (" --wifi" if args.wifi else "")
     try:
-        reboot = restore(path, manifest, args.wifi)
+        reboot = restore(path, manifest, args.wifi, before)
     except (Exception, KeyboardInterrupt, SystemExit) as err:
         say(f"The restore did not finish: {type(err).__name__}: {err}")
         say(f"Try again: sudo dac-backup --restore {path.name}" + (" --wifi" if args.wifi else ""))
         say(f"Or go back to the state before it: {undo}")
+        remove_old(path, before)
         sys.exit(1)
     remove_old(path, before)
+    (ROOT / STORE / UNFINISHED).unlink(missing_ok=True)
     say(f"Done. To undo it: {undo}")
     if reboot:
         say("Some of it works only after a restart of the box: sudo reboot")

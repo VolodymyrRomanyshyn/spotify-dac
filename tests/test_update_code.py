@@ -193,6 +193,30 @@ class VersionTests(unittest.TestCase):
         self.assertEqual((info["updating"], info["last_update"]["state"]), (False, "failed"))
         self.assertIn("Nothing was changed", info["last_update"]["reason"])
 
+    def test_the_lock_stays_when_the_program_becomes_another_one(self):
+        after = f"""
+import os, sys, fcntl
+sys.path.insert(0, {str(ROOT)!r})
+from dac.setup import record
+with record.take():
+    other = open(record.paths.LOCK, "ab")
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        print("free")
+    except BlockingIOError:
+        print("held", "SPOTIFY_DAC_LOCK" in os.environ)
+"""
+        before = f"""
+import os, sys
+sys.path.insert(0, {str(ROOT)!r})
+from dac.setup import record
+with record.take() as lock:
+    os.execve(sys.executable, [sys.executable, "-B", "-c", {after!r}], {{**os.environ, **record.pass_on(lock)}})
+"""
+        done = subprocess.run([sys.executable, "-B", "-c", before], capture_output=True, text=True, check=False,
+                              env={**os.environ, "SPOTIFY_DAC_ROOT": str(self.dir / "root")})
+        self.assertEqual((done.stdout, done.stderr), ("held False\n", ""))
+
     def test_a_switch_that_was_cut_off_goes_on_after_the_start(self):
         paths.SWITCHING.parent.mkdir(exist_ok=True)
         paths.SWITCHING.write_text("{}")

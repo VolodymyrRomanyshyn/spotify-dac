@@ -2,7 +2,7 @@
 # Every system program that the setup starts, for tests/test_setup.py. The name it is called by decides what it does.
 #   $FAKE/calls   what was called       $FAKE/fail   a call that starts with one of these lines does not succeed
 #   $FAKE/cut     the power goes off at a call that starts with this line
-# A version with the file bin/BROKEN: the services named in it stop right after their start.
+# A version with the file bin/BROKEN: the services named in it stop right after their start, and systemd tries again and again.
 FAKE="$SPOTIFY_DAC_ROOT/fake"
 me="$(basename "$0")"
 call="$me $*"
@@ -15,8 +15,8 @@ unit() { basename "$1" .service; }
 known() { [ -f "$SPOTIFY_DAC_ROOT/etc/systemd/system/$1.service" ] || [ "$1" = shairport-sync ]; }
 start() {
   broken="$SPOTIFY_DAC_ROOT/opt/spotify-dac/current/bin/BROKEN"
-  if [ -f "$broken" ] && grep -qx "$1" "$broken"; then rm -f "$FAKE/active/$1"
-  elif known "$1" || [ "${1#user@}" != "$1" ]; then touch "$FAKE/active/$1"
+  if [ -f "$broken" ] && grep -qx "$1" "$broken"; then rm -f "$FAKE/active/$1"; touch "$FAKE/failing/$1"
+  elif known "$1" || [ "${1#user@}" != "$1" ]; then touch "$FAKE/active/$1"; rm -f "$FAKE/failing/$1"
   else return 1; fi
 }
 case "$me" in
@@ -29,9 +29,9 @@ case "$me" in
         "enable "*) known "$name" && touch "$FAKE/enabled/$name" ;;
         "disable "*) rm -f "$FAKE/enabled/$name"; case "$*" in *--now*) rm -f "$FAKE/active/$name" ;; esac ;;
         "start "*|"restart "*) start "$name" || exit 5 ;;
-        "stop "*) rm -f "$FAKE/active/$name" ;;
+        "stop "*) rm -f "$FAKE/active/$name" "$FAKE/failing/$name" ;;
         "is-enabled "*) if [ -f "$FAKE/enabled/$name" ]; then echo enabled; elif known "$name"; then echo disabled; exit 1; else echo not-found; exit 4; fi ;;
-        "is-active "*) if [ -f "$FAKE/active/$name" ]; then echo active; else echo inactive; exit 3; fi ;;
+        "is-active "*) if [ -f "$FAKE/active/$name" ]; then echo active; elif [ -f "$FAKE/failing/$name" ]; then echo activating; exit 3; else echo inactive; exit 3; fi ;;
       esac
     done ;;
   dpkg-query)

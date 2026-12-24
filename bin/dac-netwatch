@@ -43,12 +43,14 @@ def hotspot_requested():
 def main():
     service = wifi.WifiService(wifi.NmcliWifi(), fallback_seconds(), store=FileStore())
     watcher = wifi.Watcher(service, fallback_seconds=fallback_seconds())
+    watcher.setup_page_used = lambda: captive.last_used
     setup_page = captive.CaptiveServer()
     last_error = None
     while True:
         try:
-            if hotspot_requested() and not service.backend.hotspot and service.allowed():
-                service.backend.start_hotspot()
+            if hotspot_requested() and service.allowed():
+                if not service.backend.hotspot:
+                    service.backend.start_hotspot()
                 watcher.forced = True  # stays on until a network is saved on the Wi-Fi page
             watcher.tick()
             # port 80 (the setup page) is open only while the hotspot is on; it retries until the address is up

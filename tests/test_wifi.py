@@ -385,6 +385,29 @@ class HotspotOnThePiTests(unittest.TestCase):
         self.assertEqual(backend.log, ["hotspot on", "hotspot on"])
         self.assertTrue(backend.hotspot)
 
+    def test_after_the_user_turns_it_off_there_is_time_to_join_a_network(self):
+        backend, service, watcher = self.make()
+        self.run_for(watcher, 200)
+        service.set_hotspot_on(False)
+        self.run_for(watcher, 55)
+        self.assertFalse(backend.hotspot)
+        self.run_for(watcher, 20)  # nothing was joined: it is needed again
+        self.assertTrue(backend.hotspot)
+
+    def test_no_retry_while_somebody_uses_the_setup_page(self):
+        backend, _, watcher = self.make(reachable=["home-profile"])
+        watcher.setup_page_used = lambda: used
+        used = 1000.0 + 350
+        self.run_for(watcher, 520)
+        self.assertEqual(backend.log, ["hotspot on"])
+        self.run_for(watcher, 30)
+        self.assertEqual(backend.active, "home-profile")
+
+    def test_after_a_new_name_the_old_hotspot_is_not_a_saved_network(self):
+        backend, service, _ = self.make()
+        with unittest.mock.patch.object(wifi, "hotspot_name", lambda path=None: "a-new-name"):
+            self.assertEqual(service.state()["saved"], ["Home"])
+
     def test_a_restarted_watcher_still_looks_for_the_saved_networks(self):
         backend, service, _ = self.make(reachable=["home-profile"])
         backend.start_hotspot()

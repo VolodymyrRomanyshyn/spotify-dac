@@ -121,7 +121,7 @@ are kept. They hold the API key and the Wi-Fi passwords, so only root can read t
 
 ```bash
 sudo dac-backup --list
-sudo dac-backup --restore latest          # asks first; the present state is saved too, so it can be undone
+sudo dac-backup --restore latest          # asks first, and says at the end how to undo it
 sudo dac-backup --restore latest --wifi   # the Wi-Fi networks too
 ```
 

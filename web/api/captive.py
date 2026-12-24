@@ -7,6 +7,7 @@ to the Wi-Fi page, so a phone that joins the hotspot opens the page by itself.
 import json
 import mimetypes
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,6 +22,7 @@ HOTSPOT_ADDRESS = "10.42.0.1"
 SETUP_PAGE = "/network.html"
 SETUP_FILES = {"/network.html", "/network.js", "/style.css", "/common.js"}
 API_ROUTES = wifi.ROUTES
+last_used = None  # time.monotonic() of the last request for the setup page, not of a phone that only looks for the internet
 
 
 def decide(method, path):
@@ -54,8 +56,11 @@ class CaptiveHandler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8")
 
     def _dispatch(self, method):
+        global last_used
         path = urlsplit(self.path).path
         kind, target = decide(method, path)
+        if kind != "redirect":
+            last_used = time.monotonic()
         if kind == "redirect":
             return self._send(302, b"", "text/plain", {"Location": target})
         if kind == "file":

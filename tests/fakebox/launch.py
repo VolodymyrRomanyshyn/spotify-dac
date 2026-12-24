@@ -8,6 +8,7 @@ import json
 import os
 import pwd
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -113,6 +114,7 @@ class QuickTime:
 
 status.Path, status.glob, radio.time = ProcPath, ProcGlob, QuickTime
 threading.Thread(target=volume.watch_starts, daemon=True).start()
+signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))  # so that "finally" runs
 httpd = server.WebServer(("127.0.0.1", 0), server.Handler)
 print(httpd.server_address[1], flush=True)
 try:

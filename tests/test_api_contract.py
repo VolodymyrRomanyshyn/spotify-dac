@@ -1,7 +1,10 @@
 """Every route the app uses, asked over the network from the real server on a fake box. See contract.py."""
 import hashlib
 import json
+import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,7 +22,8 @@ class ContractTests(unittest.TestCase):
         self.log = tempfile.TemporaryFile("w+")
         self.addCleanup(self.log.close)
         self.server = subprocess.Popen([sys.executable, str(HERE / "fakebox/launch.py"), str(self.box)],
-                                       stdout=subprocess.PIPE, stderr=self.log, text=True)
+                                       stdout=subprocess.PIPE, stderr=self.log, text=True, start_new_session=True)
+        self.address = None
         self.addCleanup(self.stop)
         port = self.server.stdout.readline().strip()
         if not port:
@@ -28,11 +32,20 @@ class ContractTests(unittest.TestCase):
         self.address = "http://127.0.0.1:" + port
 
     def stop(self):
-        contract.ask(self.address, "POST", "/api/radio/stop")  # ends the fake mpv
-        self.server.terminate()
-        self.server.wait()
-        self.server.stdout.close()
-        subprocess.run(["rm", "-rf", str(self.box)], check=True)
+        try:
+            if self.address:
+                contract.ask(self.address, "POST", "/api/radio/stop", timeout=5)  # ends the fake mpv
+        except OSError:
+            pass
+        finally:
+            for number in (signal.SIGTERM, signal.SIGKILL):  # the server, and every program it has started
+                try:
+                    os.killpg(self.server.pid, number)
+                    self.server.wait(timeout=5)
+                except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
+                    pass
+            self.server.stdout.close()
+            shutil.rmtree(self.box, ignore_errors=True)
 
     def ask(self, *args, **kwargs):
         return contract.ask(self.address, *args, **kwargs)

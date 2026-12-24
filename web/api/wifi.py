@@ -282,6 +282,8 @@ class NmcliWifi:
             return []
         result = []
         for item in parse_wifi_names(out):
+            if item["name"] == HOTSPOT_CON:
+                continue  # the box's own hotspot, which keeps the old name of a box that was renamed
             rc, detail = self._run(["-s", "-g", "802-11-wireless.ssid,802-11-wireless-security.psk,802-11-wireless-security.key-mgmt",
                                     "connection", "show", item["name"]])
             lines = detail.splitlines() if rc == 0 else []
@@ -541,6 +543,7 @@ class WifiService:
 
 
 RETRY_SECONDS = 300  # while in hotspot mode, try the saved networks this often
+QUIET_SECONDS = 180  # but not so soon after somebody used the setup page: a retry takes the hotspot away from the phone
 
 
 class Watcher:
@@ -553,7 +556,9 @@ class Watcher:
         self.clock = clock
         self.offline_since = None
         self.last_retry = None
-        self.forced = False  # True when the reset button asked for the hotspot: it stays on until a network is saved
+        self.forced = False  # True when the user asked for the hotspot: it stays on until a network is saved
+        self.hotspot_was_on = False
+        self.setup_page_used = lambda: None  # when somebody last used the setup page, on the same clock, or None
 
     def tick(self):
         backend = self.service.backend
@@ -564,6 +569,10 @@ class Watcher:
             self.forced = False
             self.offline_since = None
             return "disabled"
+        if self.hotspot_was_on and not backend.hotspot:
+            # Somebody turned it off, or a network is being tried from the setup page. The box gets the whole
+            # fallback time to join a network; without this the hotspot was back before it could.
+            self.offline_since = None
         online = backend.ethernet or backend.current is not None
         if online:
             self.offline_since = None
@@ -580,13 +589,19 @@ class Watcher:
         elif backend.hotspot and not self.forced:
             if self.last_retry is None:
                 self.last_retry = now  # the hotspot was on before this service started: retry from now on
-            elif now - self.last_retry >= RETRY_SECONDS:
+            elif now - self.last_retry >= RETRY_SECONDS and not self.setup_page_in_use(now):
                 self.last_retry = now
-                self.retry_saved()
-        if not backend.hotspot:
+                if self.retry_saved() is None and not backend.hotspot:
+                    backend.start_hotspot()  # the tries took the radio from it
+        self.hotspot_was_on = backend.hotspot
+        if not self.hotspot_was_on:
             self.forced = False
             self.last_retry = None  # an old time would end the next hotspot, which the user may have asked for
         return mode
+
+    def setup_page_in_use(self, now):
+        used = self.setup_page_used()
+        return used is not None and now - used < QUIET_SECONDS
 
     def retry_saved(self):
         """Tries each saved network once. The first one that accepts its password ends the hotspot."""

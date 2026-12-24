@@ -7,7 +7,8 @@
   sudo dac-backup --restore latest --wifi  the Wi-Fi networks too
 
 The backups are in /var/backups/spotify-dac, readable by root only: they hold the API key and the Wi-Fi passwords.
-The newest 5 are kept. Before a restore the present state is saved as well, so a restore can be undone.
+The newest 5 are kept. Before a restore the present state is saved as well, as "...-before-restore", so that a restore
+can be undone; "latest" never means one of those. The time in the names is UTC.
 """
 import argparse
 import fcntl
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -27,8 +29,8 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("SPOTIFY_DAC_ROOT", "/"))  # another folder in the tests
 STORE = "var/backups/spotify-dac"
-KEEP = 5
-NAME = re.compile(r"\d{8}-\d{6}(-\d+)?\.tar\.gz")
+KEEP, KEEP_BEFORE_RESTORE = 5, 2
+NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore)?\.tar\.gz")
 MANIFEST = "manifest.json"
 
 # put back as a whole: files that came later are gone after a restore
@@ -45,10 +47,15 @@ FILES = ["usr/local/bin/soloist", "boot/firmware/config.txt",
          *(f"etc/systemd/system/{unit}.service" for unit in UNITS),
          "etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "etc/wireplumber/wireplumber.conf.d/50-spotify-dac.conf",
          "etc/NetworkManager/conf.d/99-spotify-dac-wifi.conf", "etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf"]
+# read only when the box or its sound starts
+NEEDS_REBOOT = ("boot/", "etc/pipewire/", "etc/wireplumber/", "etc/NetworkManager/conf.d/")
 
 
 def say(text):
-    print(f"[dac-backup] {text}", flush=True)
+    try:
+        print(f"[dac-backup] {text}", flush=True)
+    except OSError:
+        pass  # the terminal is gone; a restore goes on without it
 
 
 def run(*args):
@@ -81,15 +88,13 @@ def add(tar, name):
     return tar.addfile(info, io.BytesIO(data))
 
 
-def make_backup():
+def make_backup(kind=""):
     store = ROOT / STORE
     store.mkdir(parents=True, exist_ok=True)
     store.chmod(0o700)
-    stamp, number = time.strftime("%Y%m%d-%H%M%S"), 1
-    target = store / f"{stamp}.tar.gz"
-    while target.exists():
-        number += 1
-        target = store / f"{stamp}-{number}.tar.gz"
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    taken = [int(NAME.fullmatch(p.name).group(3) or 1) for p in store.glob(stamp + "*.tar.gz") if NAME.fullmatch(p.name)]
+    target = store / f"{stamp}{f'-{max(taken) + 1}' if taken else ''}{kind}.tar.gz"
     manifest = {"version": 1, "host": socket.gethostname(), "at": int(time.time()),
                 "absent": [name for name in FILES if not (ROOT / name).exists()],
                 "units": {unit: [run("systemctl", "is-enabled", unit), run("systemctl", "is-active", unit)] for unit in UNITS}}
@@ -122,17 +127,18 @@ def make_backup():
     return target
 
 
-def backups():
-    """All backups, the newest first."""
+def backups(before_restore=False):
+    """The backups that were asked for, or those made before a restore. The newest first."""
     store = ROOT / STORE
-    found = [p for p in store.glob("*.tar.gz") if NAME.fullmatch(p.name)] if store.is_dir() else []
-    # 20261224-120000-2 is newer than 20261224-120000
-    return sorted(found, key=lambda p: [int(part) for part in p.name[:-len(".tar.gz")].split("-")], reverse=True)
+    found = [(NAME.fullmatch(p.name), p) for p in (store.glob("*.tar.gz") if store.is_dir() else [])]
+    found = [(m.group(1), m.group(2), int(m.group(3) or 1), p) for m, p in found if m and bool(m.group(4)) == before_restore]
+    return [entry[-1] for entry in sorted(found, reverse=True)]
 
 
-def remove_old(keep_too=None):
-    for old in backups()[KEEP:]:
-        if old != keep_too:
+def remove_old(*needed):
+    """The needed ones stay in any case: after a wrong clock the newest backup may have the oldest name."""
+    for old in backups()[KEEP:] + backups(before_restore=True)[KEEP_BEFORE_RESTORE:]:
+        if old not in needed:
             old.unlink()
 
 
@@ -174,78 +180,105 @@ def replace_folder(new, target):
 
 
 def put_file(new, target):
-    """Copies one file with its owner and rights. True when it was different."""
+    """Moves a file of the unpacked backup to its place, with its owner and rights. True when the content is another."""
+    same = target.exists() and target.read_bytes() == new.read_bytes()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(new, target)
+    return not same
+
+
+def put_boot_file(new, target):
+    """The boot partition is another disk, and has no owners and rights: a copy first, then the same."""
     if target.exists() and target.read_bytes() == new.read_bytes():
         return False
-    target.parent.mkdir(parents=True, exist_ok=True)
     beside = target.with_name(target.name + ".restore")
-    shutil.copyfile(new, beside)
-    info = new.stat()
     try:
-        os.chown(beside, info.st_uid, info.st_gid)
-        os.chmod(beside, info.st_mode & 0o7777)
-    except PermissionError:
-        if not str(target).startswith(str(ROOT / "boot")):
-            raise  # the boot partition has no owners and rights; everything else has
-    os.replace(beside, target)
+        shutil.copyfile(new, beside)
+        os.replace(beside, target)
+    finally:
+        beside.unlink(missing_ok=True)
     return True
 
 
-def update_lock():
-    """The lock of dac-update, so that no update of Soloist runs into a restore. Released when it is closed."""
+def take_lock(name, waiting):
+    """Released when it is closed, or when this program ends."""
     (ROOT / "run").mkdir(exist_ok=True)
-    lock = open(ROOT / "run/spotify-dac-update.lock", "a", encoding="utf-8")
+    lock = open(ROOT / "run" / name, "a", encoding="utf-8")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        say("An update is running, waiting for its end")
+        say(waiting)
         fcntl.flock(lock, fcntl.LOCK_EX)
     return lock
 
 
-def restore(path, wifi):
-    manifest = read_backup(path)
-    if manifest["host"] != socket.gethostname():
-        sys.exit(f"This backup is from {manifest['host']}, not from this box. Nothing was changed.")
-    # unpack everything first, on the same disk: a full disk is found before anything is changed
-    stage = ROOT / STORE / ".restore"
-    shutil.rmtree(stage, ignore_errors=True)
-    stage.mkdir(mode=0o700)
-    lock = update_lock()
-    try:
-        with tarfile.open(path, "r:gz") as tar:
-            tar.extraction_filter = getattr(tarfile, "fully_trusted_filter", None)  # read_backup has checked the names
-            tar.extractall(stage, numeric_owner=True)
-        say("Stopping the services")
-        # not nespi-power: it holds the pin that keeps the case powered, so it is only restarted at the end
-        run("systemctl", "stop", *(unit for unit in UNITS if not unit.startswith("nespi-")))
-        for folder in FOLDERS:
-            if (stage / folder).is_dir():
-                (ROOT / folder).parent.mkdir(parents=True, exist_ok=True)
-                replace_folder(stage / folder, ROOT / folder)
-        reboot = False
-        for name in FILES:
-            if (stage / name).exists():
-                reboot = put_file(stage / name, ROOT / name) and name.startswith("boot/") or reboot
-            elif name in manifest["absent"]:
-                (ROOT / name).unlink(missing_ok=True)
-        if wifi:
-            for folder in WIFI:
-                for new in sorted((stage / folder).glob("*")) if (stage / folder).is_dir() else []:
-                    put_file(new, ROOT / folder / new.name)
-            run("netplan", "generate")
-            run("nmcli", "connection", "reload")
-    finally:
-        shutil.rmtree(stage, ignore_errors=True)
-        lock.close()  # before the start of Soloist, which may want it
+def update_lock():
+    """The lock of dac-update, so that no update of Soloist runs into a restore."""
+    return take_lock("spotify-dac-update.lock", "An update is running, waiting for its end")
+
+
+def put_back(stage, manifest, wifi):
+    """Everything from the unpacked backup to its place. True when the box needs a restart."""
+    changed = []
+    # the boot file first: it is the only copy, so the only step that can still find a full disk
+    for name in sorted(FILES, key=lambda name: not name.startswith("boot/")):
+        if (stage / name).exists():
+            if (put_boot_file if name.startswith("boot/") else put_file)(stage / name, ROOT / name):
+                changed.append(name)
+        elif name in manifest["absent"] and (ROOT / name).exists() and not name.endswith("/dac-backup"):  # it is needed to undo this
+            if name.endswith(".service"):
+                run("systemctl", "disable", Path(name).stem)
+            (ROOT / name).unlink()
+            changed.append(name)
+    for folder in FOLDERS:
+        if (stage / folder).is_dir():
+            (ROOT / folder).parent.mkdir(parents=True, exist_ok=True)
+            replace_folder(stage / folder, ROOT / folder)
+    if wifi:
+        for folder in WIFI:
+            for new in sorted((stage / folder).glob("*")) if (stage / folder).is_dir() else []:
+                put_file(new, ROOT / folder / new.name)
+        run("netplan", "generate")
+        run("nmcli", "connection", "reload")
+    os.sync()
+    return any(name.startswith(NEEDS_REBOOT) for name in changed)
+
+
+def start_services(units):
     run("systemctl", "daemon-reload")
     say("Starting the services")
-    for unit, (enabled, active) in manifest["units"].items():
+    for unit, (enabled, active) in units.items():
         if (ROOT / f"etc/systemd/system/{unit}.service").exists():
             run("systemctl", "enable" if enabled == "enabled" else "disable", unit)
             if active == "active" and unit != "spotify-dac-airplay":  # AirPlay is only turned on in the app
                 run("systemctl", "restart", unit)
-    return reboot
+
+
+def restore(path, manifest, wifi):
+    # unpack everything first, on the same disk: a full disk is found before anything is changed
+    stage = ROOT / STORE / ".restore"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(mode=0o700)
+    try:
+        with tarfile.open(path, "r:gz") as tar:
+            tar.extraction_filter = getattr(tarfile, "fully_trusted_filter", None)  # read_backup has checked the names
+            tar.extractall(stage, numeric_owner=True)
+        update_lock().close()  # an update that runs may finish
+        say("Stopping the services")
+        try:
+            # Without the lock: the stop of Soloist runs dac-update, which wants it.
+            # Not nespi-power: it holds the pin that keeps the case powered, so it is only restarted at the end.
+            run("systemctl", "stop", *(unit for unit in UNITS if not unit.startswith("nespi-")))
+            with update_lock():
+                return put_back(stage, manifest, wifi)
+        finally:
+            start_services(manifest["units"])  # also after an error: the box must not stay silent and out of reach
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def end_on_signal(number, frame):
+    raise SystemExit(f"ended by signal {number}")
 
 
 def main():
@@ -259,29 +292,50 @@ def main():
         sys.exit("Run with sudo: sudo dac-backup")
 
     if args.list:
-        for path in backups():
-            print(f"{path.name}  {path.stat().st_size / 1e6:.1f} MB")
+        for path in backups() + backups(before_restore=True):
+            info = path.stat()
+            print(f"{path.name}  {info.st_size / 1e6:.1f} MB  {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.st_mtime))}")
         return
-    if not args.restore:
-        path = make_backup()
-        remove_old()
-        say(f"Saved: {path} ({path.stat().st_size / 1e6:.1f} MB)")
-        return
+    with take_lock("spotify-dac-backup.lock", "Another backup or restore is running, waiting for its end"):
+        if args.restore:
+            restore_command(args)
+        else:
+            path = make_backup()
+            remove_old(path)
+            say(f"Saved: {path} ({path.stat().st_size / 1e6:.1f} MB)")
 
+
+def restore_command(args):
     found = backups()
-    path = (found[0] if found else None) if args.restore == "latest" else next((p for p in found if p.name == args.restore), None)
+    path = (found[0] if found else None) if args.restore == "latest" else next(
+        (p for p in found + backups(before_restore=True) if p.name == args.restore), None)
     if path is None:
         sys.exit("There is no such backup. See: sudo dac-backup --list")
-    if not args.yes and input(f"Put back {path.name}? The music stops. Type yes: ").strip() != "yes":
-        sys.exit("Nothing was changed.")
     try:
-        read_backup(path)
+        manifest = read_backup(path)
     except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as err:
         sys.exit(f"The backup cannot be read, nothing was changed: {err}")
-    say(f"The present state is saved first: {make_backup().name}")
-    reboot = restore(path, args.wifi)
-    remove_old(keep_too=path)
-    say("Done." + (" The boot settings changed: restart the box with sudo reboot" if reboot else ""))
+    if manifest["host"] != socket.gethostname():
+        sys.exit(f"This backup is from {manifest['host']}, not from this box. Nothing was changed.")
+    if not args.yes and input(f"Put back {path.name}? The music stops. Type yes: ").strip() != "yes":
+        sys.exit("Nothing was changed.")
+    # a closed terminal does not stop a restore, and a stop from outside still starts the services
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, end_on_signal)
+    before = make_backup("-before-restore")
+    say(f"The present state is saved first: {before.name}")
+    undo = f"sudo dac-backup --restore {before.name}" + (" --wifi" if args.wifi else "")
+    try:
+        reboot = restore(path, manifest, args.wifi)
+    except (Exception, KeyboardInterrupt, SystemExit) as err:
+        say(f"The restore did not finish: {type(err).__name__}: {err}")
+        say(f"Try again: sudo dac-backup --restore {path.name}" + (" --wifi" if args.wifi else ""))
+        say(f"Or go back to the state before it: {undo}")
+        sys.exit(1)
+    remove_old(path, before)
+    say(f"Done. To undo it: {undo}")
+    if reboot:
+        say("Some of it works only after a restart of the box: sudo reboot")
 
 
 if __name__ == "__main__":

@@ -39,6 +39,7 @@ On a box:
 /opt/spotify-dac/current, previous    links to the version in use and to the one before
 /etc/spotify-dac/                     settings, passwords, my stations, certificate
 /var/lib/spotify-dac/                 state: volume, updates
+/var/lib/spotify-dac-setup/           only during a switch: what to do, so that the next start can finish it after a power cut
 /var/lib/soloist/                     the Spotify login
 /var/backups/spotify-dac/             backups
 /var/log/spotify-dac-install.log      what each installation and update did

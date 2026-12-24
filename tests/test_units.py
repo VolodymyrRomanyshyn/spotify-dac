@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dac.api import auth, common, config  # noqa: E402
 from dac.api import radio  # noqa: E402
 from dac.api.common import ApiError  # noqa: E402
+from dac.setup.steps import BootConfig  # noqa: E402
 
 
 class DeviceNameTests(unittest.TestCase):
@@ -221,45 +222,14 @@ class ConfigValueTests(unittest.TestCase):
 
 
 class BootConfigTests(unittest.TestCase):
-    """Runs lib/common.sh's bootcfg_set_block in bash on a temporary config.txt.
-    Needs GNU sed and sha256sum (the Pi has both; macOS does not), so it is skipped elsewhere."""
-
-    LIB = Path(__file__).resolve().parents[1] / "lib" / "common.sh"
-
-    def setUp(self):
-        if not shutil.which("sha256sum") or not shutil.which("bash"):
-            self.skipTest("needs sha256sum and bash")
-        probe = subprocess.run(["sed", "--version"], capture_output=True, text=True)
-        if probe.returncode != 0:
-            self.skipTest("needs GNU sed")
-        self.tmp = tempfile.mkdtemp(prefix="dac-boot-")
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.cfg = Path(self.tmp) / "config.txt"
-        self.cfg.write_text("[pi4]\narm_boost=1\n", encoding="utf-8")
-
-    def run_block(self, block):
-        script = (
-            f'. "{self.LIB}"\n'
-            f'boot_config_path() {{ echo "{self.cfg}"; }}\n'
-            f'bootcfg_set_block "{block}"\n'
-        )
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout.strip()
-
     def test_adds_replaces_and_removes_one_managed_block(self):
-        self.assertEqual(self.run_block("dtparam=audio=off"), "changed")
-        text = self.cfg.read_text(encoding="utf-8")
-        self.assertEqual(text.count("dtparam=audio=off"), 1)
-        self.assertIn("arm_boost=1", text)
-        self.assertEqual(self.run_block("dtparam=audio=off"), "")  # same content: no change reported
-        self.assertEqual(self.run_block("dtoverlay=gpio-fan"), "changed")
-        text = self.cfg.read_text(encoding="utf-8")
-        self.assertNotIn("dtparam=audio=off", text)
-        self.assertEqual(text.count("dtoverlay=gpio-fan"), 1)
-        self.assertEqual(self.run_block(""), "changed")
-        text = self.cfg.read_text(encoding="utf-8")
-        self.assertNotIn("spotify-dac", text)
-        self.assertIn("arm_boost=1", text)
-        self.assertTrue(Path(str(self.cfg) + ".spotify-dac.bak").exists())
+        with_block = BootConfig.with_block
+        old = "[pi4]\narm_boost=1\n"
+        first = with_block(old, ["dtparam=audio=off"])
+        self.assertEqual(first, old + "\n# >>> spotify-dac (managed block, edit via install.sh) >>>\n[all]\ndtparam=audio=off\n# <<< spotify-dac <<<\n")
+        self.assertEqual(with_block(first, ["dtparam=audio=off"]), first)
+        self.assertEqual(with_block(first, ["dtoverlay=gpio-fan"]), first.replace("dtparam=audio=off", "dtoverlay=gpio-fan"))
+        self.assertEqual(with_block(first, []), old)
 
 
 if __name__ == "__main__":

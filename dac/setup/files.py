@@ -1,4 +1,6 @@
 """Writing files so that a power cut leaves the old one or the new one, never half of one."""
+import contextlib
+import fcntl
 import os
 import shutil
 
@@ -35,6 +37,15 @@ def link(path, target):
     os.replace(new, path)
 
 
+@contextlib.contextmanager
+def settings_lock():
+    """The app takes the same lock when it saves a setting (dac/api/common.py)."""
+    paths.CONF.mkdir(parents=True, exist_ok=True)
+    with open(paths.CONFIG.with_name("config.lock"), "a", encoding="utf-8") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
 def read(path):
     """The text, or None when there is no such file."""
     try:
@@ -52,4 +63,4 @@ def remove(path):
 
 def is_installed():
     """Whether this box has an installation, with versions or from before them."""
-    return paths.CONFIG.exists() and (paths.CURRENT.exists() or (paths.OPT / "web").exists())
+    return paths.CONFIG.exists() and (paths.CURRENT.exists() or (paths.OPT / "web").exists() or (paths.UNITS / "soloist.service").exists())

@@ -144,8 +144,8 @@ const updatesScreen = (function () {
     const now = "Installed: " + info.current + " (" + info.branch + ").";
     const failed = last && last.state === "failed";
     // like every result, a failure is the headline until the next check: that one can have found a repaired version
-    if (failed && info.update_available && !justChecked && last.at >= (info.checked_at || 0)) {
-      return { text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: "Try again",
+    if (failed && !justChecked && last.at >= (info.checked_at || 0)) {
+      return { text: "It did not work. " + (last.reason || ""), tone: "bad", busy: false, update: info.update_available ? "Try again" : null,
         detail: now + " Tried " + when(last.at) + "." };
     }
     if (info.update_available) {
@@ -195,8 +195,8 @@ const updatesScreen = (function () {
       if (info.last_update && info.last_update.state === "failed") {
         const last = info.last_update;
         codeRunning = false;
-        code.draw({ text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: "Try again", detail: "Installed: " + info.current + "." });
-        drawBack(info);
+        if (info.error) code.draw({ text: "It did not work. " + (last.reason || ""), tone: "bad", busy: false, update: null, detail: "" });
+        else showCode(info, false);
         return;
       }
       location.reload();  // the new files; the app opens on the same screen, and Updates shows the result

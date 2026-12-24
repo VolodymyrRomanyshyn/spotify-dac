@@ -1,6 +1,7 @@
 """Runs the steps of the setup: shows them, logs them, and stops with a clear text when one does not succeed."""
 import contextlib
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -104,13 +105,17 @@ class Commands:
         self.log.last.clear()
         output = []
         try:
-            process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
                                        errors="replace", env={**os.environ, "LC_ALL": "C.UTF-8", **(env or {})})
         except OSError as err:
             self._out(f"{args[0]}: {err.strerror}", output)
             return False, output[0]
         with process:
-            timer = threading.Timer(timeout, process.kill)
+            def end(number=signal.SIGKILL):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(process.pid, number)  # with the programs that it has started
+
+            timer = threading.Timer(timeout, end)
             timer.start()
             try:
                 for text in process.stdout:
@@ -119,7 +124,7 @@ class Commands:
                         line(text.strip())
                 code = process.wait()
             except BaseException:
-                process.terminate()
+                end(signal.SIGTERM)
                 raise
             finally:
                 timer.cancel()

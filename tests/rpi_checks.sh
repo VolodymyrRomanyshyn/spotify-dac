@@ -41,7 +41,7 @@ fi
 
 echo "== 2. the version in use is complete, and the setup has nothing to do"
 [ -f "$OPT/current/version.json" ] && [ -f "$OPT/current/system.json" ] && ok "version $(basename "$(readlink "$OPT/current")")" || bad "no complete version in $OPT/current"
-[ ! -e /var/lib/spotify-dac/code.switching ] && ok "no unfinished switch" || bad "an unfinished switch"
+[ ! -e /var/lib/spotify-dac-setup/switching.json ] && ok "no unfinished switch" || bad "an unfinished switch"
 broken=$(find /usr/local/sbin -xtype l)
 [ -z "$broken" ] && ok "every program is there" || bad "links that lead nowhere: $broken"
 

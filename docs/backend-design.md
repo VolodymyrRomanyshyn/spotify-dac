@@ -250,6 +250,10 @@ What phase 1 does differently from the text above:
 
 - System files belong to a version: it has a list of them, and step 7 only prepares that list. Step 10 writes them. So going back
   brings the old services too, and really nothing is touched before step 10.
-- There is no helper service yet (phase 4). The switch after a power cut is finished by `spotify-dac-setup.service`.
+- There is no helper service yet (phase 4). The switch after a power cut is finished by `spotify-dac-setup.service`. It also finishes a
+  restore of `dac-backup` that was cut off.
+- Settings are written in step 5, and boot settings in step 8. When a later step fails, or the box does not work with them, they go back.
+- The web interface and the network watcher restart at every update, because they read files of their version while they run.
+- The cleanup of services from before Soloist (raspotify, librespot) is gone: neither box has them.
 - The box as it was before it had versions comes back only with `sudo dac rollback` in a terminal, not with the button, because its
   settings and stations go back too.

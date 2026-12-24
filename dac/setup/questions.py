@@ -1,5 +1,6 @@
 """The questions of the first installation and of "Change settings", as dialogs in the terminal (whiptail)."""
 import re
+import shutil
 import subprocess
 
 from .. import paths, settings
@@ -179,8 +180,10 @@ def confirm(box, todo):
     head = f"Version {box.version.id}: {box.version.subject}"[:70]
     work = "\n".join(f"- {step.name}" for step, _ in todo) or "- nothing: everything is as it should be"
     text = f"{head}\n\n{summary(box)}\n\nTo do:\n{work}"
-    lines = sum(len(re.findall(r".{1,72}", line)) or 1 for line in text.splitlines())
-    code, _ = dialog("--yes-button", "Install", "--no-button", "Change settings", "--yesno", text, min(lines + 7, 40), 78)
+    height = 7 + sum(len(re.findall(r".{1,72}", line)) or 1 for line in text.splitlines())
+    rows = shutil.get_terminal_size().lines
+    code, _ = dialog("--yes-button", "Install", "--no-button", "Change settings", *(["--scrolltext"] if height > rows else []),
+                     "--yesno", text, min(height, rows), 78)
     if code not in (0, 1):
         raise Cancelled
     return "install" if code == 0 else "settings"

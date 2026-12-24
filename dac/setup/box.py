@@ -10,7 +10,7 @@ import traceback
 from .. import paths, settings
 from . import files, record, services, source, versions
 from .engine import Commands, Log, Screen, SetupError, Step, run_steps
-from .steps import STEPS, BootConfig, Check, Packages, Soloist
+from .steps import STEPS, BootConfig, Check, Packages, Settings, Soloist, check_free_space
 
 TITLE = "Spotify DAC installer"
 
@@ -27,41 +27,61 @@ class Box:
         self.origin = origin
         self.version = source.identify(origin) if origin else None
         self.was_installed = files.is_installed()
-        self.stored = files.read(paths.CONFIG) or ""
+        self.changed, self.warnings = [], []
         self.old_key = settings.parse(files.read(paths.API_KEY) or "").get("SOLOIST_API_KEY", "")
         self.set_answers(given or {})
         self._uid = None
         self.active_before = set()
         # what the steps have done
-        self.backup = self.new_soloist = self.old_boot = self.plan = None
-        self.new_packages = self.new_session = self.new_version = self.reboot = self.switching = False
+        self.backup = None
+        self.undo = {}       # what the steps before the switch have changed, as it was before; see undo_settings()
+        self.old_files = ()  # the system files that this version had until now
+        self.new_packages = self.new_session = self.new_version = self.new_soloist = False
+        self.reboot = self.switching = self.restoring = False
         self.changed_settings = set()
-        self.changed, self.warnings = [], []
 
     def set_answers(self, given):
         self.answers = {key: value for key, value in given.items() if key in settings.ANSWERS}
         if self.answers.get("SOLOIST_API_KEY"):
             self.answers["SOLOIST_API_KEY"] = "".join(self.answers["SOLOIST_API_KEY"].split())
-        self.values = settings.complete({**settings.parse(self.stored), **given}, self.hostname)
+        # only what is another value: a setting that the app changes while this runs must stay
+        self.given = {}
+        before = self.values
+        self.given = {key: value for key, value in given.items() if key in settings.SETTINGS and value not in ("", before[key])}
         if self.origin and (self.origin / ".git").exists():
-            self.values["SOURCE_DIR"] = str(self.origin)
+            self.given["SOURCE_DIR"] = str(self.origin)
+
+    @property
+    def values(self):
+        """The settings on the disk, with those that were given for this run."""
+        return settings.complete({**self.stored(), **self.given}, self.hostname)
+
+    def stored(self):
+        """The settings on the disk, without values that cannot work (from an editor): the default is used for them."""
+        found = settings.parse(files.read(paths.CONFIG) or "")
+        for key in [key for key in found if key in settings.SETTINGS and found[key] and settings.SETTINGS[key][1](found[key])]:
+            self.warn(f'{key} was "{found.pop(key)}", which cannot be used. It has its default now.')
+        return found
 
     def check_settings(self):
         """Raises SettingError before anything is done."""
         settings.check(self.values)
         password = self.answers.get("HOTSPOT_PASSWORD", "")
-        if password or self.values["HOTSPOT_ENABLED"] == "yes" and not paths.HOTSPOT.exists():
+        turned_on = not self.was_installed or self.given.get("HOTSPOT_ENABLED") == "yes"
+        if password or turned_on and self.values["HOTSPOT_ENABLED"] == "yes" and not paths.HOTSPOT.exists():
             settings.check_hotspot_password(password)
         if settings.UNSAFE.search(self.answers.get("SOLOIST_API_KEY", "")):
             raise settings.SettingError("The API key has a character that cannot be right")
-        use = self.answers.get("WEB_USE_PASSWORD", "yes")
+        use = self.answers.get("WEB_USE_PASSWORD", "" if self.was_installed else "yes")
+        if not use:
+            return  # it stays as it is; a box without web.json has no password
         if use not in ("yes", "no"):
             raise settings.SettingError("WEB_USE_PASSWORD must be yes or no")
         if use == "yes" and not self.answers.get("WEB_PASSWORD") and not paths.PASSWORD.exists():
             raise settings.SettingError("The app needs a password: set WEB_PASSWORD, or WEB_USE_PASSWORD to no")
 
     def config_text(self):
-        return settings.merge(self.stored, self.values)
+        return settings.merge(files.read(paths.CONFIG) or "", self.values)
 
     def settings_now(self):
         """The settings on the disk."""
@@ -107,10 +127,12 @@ class Box:
                 self.warn(f"{name} does not run, and it did not run before. See: sudo journalctl -b -u {name}")
         return [name for name in running if name in self.active_before or name == "spotify-dac-web"]
 
-    def start_switch(self):
-        """From here on a closed terminal or Ctrl-C would leave the box half switched."""
-        self.switching = True
+    def start_switch(self, target, restart, previous, **options):
+        """From here on Ctrl-C would leave the box half switched."""
         signal.signal(signal.SIGINT, signal.SIG_IGN)
+        plan = versions.prepare_switch(target, restart, previous, **options)
+        self.switching = True
+        return plan
 
 
 # ---------- the record for the app ----------
@@ -122,14 +144,11 @@ class Run:
         self.data = {"state": "running", "stage": stage, "reason": None, "from": old, "to": new, "at": int(time.time())}
         self.box = box
         before = record.read()
-        if record.needs_restart(before):
-            self.data["restart_box"] = before["restart_box"]  # still needed, whatever this run changes
-        record.write(self.data)
+        self.restart = before["restart_box"] if record.needs_restart(before) else None  # still needed, whatever this run changes
+        self.write()
 
     def write(self, **changes):
-        self.data.update(changes, at=int(time.time()))
-        if self.box.reboot:
-            self.data["restart_box"] = record.boot_id()
+        self.data.update(changes, at=int(time.time()), restart_box=record.boot_id() if self.box.reboot else self.restart)
         try:
             record.write(self.data)
         except OSError as err:
@@ -156,8 +175,6 @@ def install(box):
     old = source.installed()
     box.note_active()
     run = Run(box, old.commit if old else None, box.version.commit, STEPS[0].id)
-    boot = paths.boot_config()
-    box.old_boot = files.read(boot) if boot else None
     box.screen.say(f"{TITLE:<58}log: {paths.LOG}")
     box.log.line(f"==== {box.version.id} {box.version.subject}")
     try:
@@ -165,10 +182,10 @@ def install(box):
     except (Exception, KeyboardInterrupt) as err:
         failed(box, run, err)
         return False
-    if box.switching:
-        versions.switch_done()
     versions.clean_up()
     run.write(state="installed", stage=None)
+    if box.switching:
+        versions.switch_done()
     box.log.line("==== done")
     return True
 
@@ -187,51 +204,87 @@ def failed(box, run, err):
     if getattr(err, "hint", ""):
         say("\nWhat to do: " + err.hint)
     if not box.switching:
-        for left in paths.VERSIONS.glob(".new-*"):
-            shutil.rmtree(left, ignore_errors=True)
-        run.write(state="failed", reason=reason)
-        say("\nThe box still runs the version it had." if box.was_installed else "\nThe box is not installed yet. The next try goes on from here.")
+        failed_early(box, run, reason)
         return
-    if box.was_installed:
-        run.write(stage="back")
-        say("\nGoing back to the version before ...")
+    plan = versions.read_plan()
+    if plan["back"]:  # it was the way back already: there is nothing better than the version that ran before
+        run.write(state="failed", reason=f"{plan['back']} Going back did not succeed completely either: {reason}")
+        versions.switch_done()
+        return
+    run.write(stage="back")
+    say("\nPutting back what was there before ...")
     try:
-        back = go_back(box, versions.read_plan())
+        back = go_back(box, plan, reason)
     except Exception as second:
-        box.log.line(f"going back failed too: {second!r}")
+        box.log.line("going back failed too: " + "".join(traceback.format_exception(type(second), second, second.__traceback__)))
         run.write(state="failed", reason=f"{reason} Going back did not succeed either: {reason_of(second)}")
-        say(f"Going back did not succeed: {reason_of(second)}\nTry: sudo dac rollback")
+        say(f"This did not succeed: {reason_of(second)}\nTry: sudo dac rollback, or a backup: sudo dac-backup --list")
     else:
-        run.write(state="failed", reason=f"{reason} The box runs the version before again." if back else reason)
-        say("The box runs the version before again." if back else "There is no version before this one to go back to.")
+        run.write(state="failed", reason=f"{reason} The box is as it was before." if back else reason)
+        say("The box is as it was before." if back else "There is nothing before it to go back to.")
     versions.switch_done()
 
 
-def go_back(box, plan):
-    """After a switch to a version that does not work. False when there is nothing to go back to."""
-    bad = plan["to"]
-    if box.old_boot and files.read(paths.boot_config()) != box.old_boot:
-        BootConfig.write(box.old_boot)
-        box.reboot = False
-    if plan["from"] and plan["from"] != bad:
-        restart = restarts_for(plan["from"], box.changed_settings)
-        kept = paths.SOLOIST.with_name("soloist.prev")
-        if box.new_soloist == "again" and kept.exists():
-            files.write(paths.SOLOIST, kept.read_bytes(), 0o755)
-            restart.add("soloist")
-        # whatever did not start with the new version gets a new try
-        restart |= set(services.USES) - set(services.working(box))
-        versions.switch(box, versions.prepare_switch(plan["from"], restart, previous=plan["before"]))
-        if not plan["before"]:
-            paths.PREVIOUS.unlink(missing_ok=True)
-        services.check(box, box.must_work())
+def failed_early(box, run, reason):
+    """Before the switch: only the settings can be new already. They go back, so that the next run sees that they are new."""
+    for left in paths.VERSIONS.glob(".new-*"):
+        shutil.rmtree(left, ignore_errors=True)
+    if box.was_installed:
+        try:
+            paths.SWITCHING.unlink(missing_ok=True)
+            undo_settings(box, box.undo)
+            if box.old_files:
+                versions.save_system_files(box.version.id, box.old_files)
+        except OSError as err:
+            box.log.line(f"not everything was put back: {err}")
+    run.write(state="failed", reason=reason)
+    if box.restoring:
+        return
+    box.screen.say("\nThe box still runs the version it had." if box.was_installed
+                   else "\nThe box is not installed yet. The next try goes on from here.")
+
+
+def undo_settings(box, undo):
+    """Puts back the settings, the API key and the boot settings that this run has changed."""
+    if undo.get("settings"):
+        with files.settings_lock():
+            files.write(paths.CONFIG, settings.merge(files.read(paths.CONFIG) or "", undo["settings"]))
+    box.given = {}
+    if "key" in undo:
+        Settings.write_key(undo["key"])
+    if undo.get("boot") and files.read(paths.boot_config()) != undo["boot"]:
+        BootConfig.write(undo["boot"])
+        box.reboot = undo["boot_id"] != record.boot_id()  # after a power cut the box has started with the new ones
+
+
+def go_back(box, plan, reason):
+    """After a switch that does not work: to the version and the settings before. False when there is nothing before."""
+    bad, old, undo = plan["to"], plan["from"], plan["undo"]
+    if old is None:
+        saved = files.read(paths.PREVIOUS_BACKUP)
+        if saved:
+            restore_backup(box, saved.strip())
+        return bool(saved)
+    changed_settings = set(undo.get("settings", ())) | ({"SOLOIST_API_KEY"} if "key" in undo else set())
+    if old == bad and not undo:
+        return False
+    undo_settings(box, undo)
+    old_files = versions.saved_system_files(old)
+    if old == bad:
+        versions.save_system_files(old, versions.system_files(versions.folder(old), box.uid(), box.settings_now()))
+    restart = restarts_for(old, changed_settings)
+    kept = paths.SOLOIST.with_name("soloist.prev")
+    if undo.get("soloist") and kept.exists():
+        # soloist.sha256 stays that of the build that does not work: dac-update waits for another one then
+        files.write(paths.SOLOIST, kept.read_bytes(), 0o755)
+        restart.add("soloist")
+    # whatever does not run now gets a new try
+    restart |= set(services.USES) - set(services.working(box))
+    versions.switch(box, versions.prepare_switch(old, restart, plan["before"], back=reason, old_files=old_files))
+    services.check(box, box.must_work())
+    if old != bad:
         shutil.rmtree(versions.folder(bad), ignore_errors=True)
-        return True
-    saved = files.read(paths.PREVIOUS_BACKUP)
-    if not plan["from"] and saved:
-        restore_backup(box, saved.strip())
-        return True
-    return False
+    return True
 
 
 def restarts_for(target, changed_settings=frozenset()):
@@ -254,10 +307,10 @@ class Back(Step):
 
     def do(self, box):
         target = versions.linked(paths.PREVIOUS)
-        box.start_switch()
         if target:
-            versions.switch(box, versions.prepare_switch(target, restarts_for(target)))
+            versions.switch(box, box.start_switch(target, restarts_for(target), versions.linked(paths.CURRENT)))
             return f"ok, {target}"
+        box.restoring = True
         restore_backup(box, files.read(paths.PREVIOUS_BACKUP).strip())
         return "ok, the installation from before the versions"
 
@@ -280,8 +333,8 @@ def rollback(box):
     except (Exception, KeyboardInterrupt) as err:
         failed(box, run, err)
         return False
-    versions.switch_done()
     run.write(state="installed", stage=None)
+    versions.switch_done()
     return True
 
 
@@ -303,9 +356,12 @@ def finish(box):
         err.step = (10, "Finish the switch after a power cut")
         failed(box, run, err)
         return False
+    if plan["back"]:
+        run.write(state="failed", stage=None, reason=plan["back"] + " The box is as it was before.")
+    else:
+        versions.clean_up()
+        run.write(state="installed", stage=None)
     versions.switch_done()
-    versions.clean_up()
-    run.write(state="installed", stage=None)
     return True
 
 
@@ -316,6 +372,7 @@ def update(box, lock):
     old = source.installed()
     run = Run(box, old.commit if old else None, None, "download")
     try:
+        check_free_space()
         folder = source.clone_folder()
         box.screen.say("Downloading the newest version ...")
         source.download(folder)
@@ -342,7 +399,7 @@ def uninstall(box, purge):
     run("systemctl", "daemon-reload")
     run("nmcli", "connection", "delete", "device-hotspot")
     for path in (paths.HOTSPOT, paths.real("/etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf"), paths.SOLOIST,
-                 paths.SOLOIST.with_name("soloist.prev"), paths.OPT, paths.SWITCHING, paths.RECORD):
+                 paths.SOLOIST.with_name("soloist.prev"), paths.OPT, paths.SWITCHING.parent, paths.RECORD):
         files.remove(path)
     boot = paths.boot_config()
     if boot and files.read(boot) != BootConfig.with_block(files.read(boot), []):

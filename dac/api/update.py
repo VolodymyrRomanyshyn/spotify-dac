@@ -3,6 +3,7 @@
 The work is done by dac/setup, in a service of its own: it restarts this web interface on the way. What it does and how it
 ended is in its record (dac/setup/record.py), which is all that this module reads.
 """
+import threading
 import time
 
 from .. import paths
@@ -11,6 +12,7 @@ from ..setup.engine import SetupError
 from .common import ApiError, run
 
 SERVICE = "spotify-dac-update"
+_lock = threading.Lock()  # two requests at once: only one starts something
 
 
 def _start(command):
@@ -23,6 +25,11 @@ def _start(command):
 
 
 def _begin(stage, command, to=None):
+    with _lock:
+        return _begin_alone(stage, command, to)
+
+
+def _begin_alone(stage, command, to):
     if record.running():
         raise ApiError(409, "An update is already running")
     old = source.installed()
@@ -36,7 +43,7 @@ def _begin(stage, command, to=None):
     try:
         _start(command)
     except ApiError as err:
-        record.write({"state": "failed", "stage": None, "reason": err.message, "from": old.commit if old else None, "to": to, "at": int(time.time())})
+        record.write({**record.read(), "state": "failed", "stage": None, "reason": err.message, "at": int(time.time())})
         raise
     return 202, {"started": True}
 

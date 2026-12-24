@@ -78,7 +78,7 @@ class FakeBox(unittest.TestCase):
             (self.fake / "bin" / name).symlink_to(HERE / "fakeroot/fake")
         self.answers = self.dir / "answers.conf"
         self.answers.write_text(ANSWERS)
-        self.env = {**os.environ, "SPOTIFY_DAC_ROOT": str(self.root), "SPOTIFY_DAC_SECONDS": "0.01",
+        self.env = {**os.environ, "SPOTIFY_DAC_ROOT": str(self.root), "SPOTIFY_DAC_SECONDS": "0.01", "PYTHONDONTWRITEBYTECODE": "1",
                     "PATH": f"{self.fake / 'bin'}{os.pathsep}{os.environ['PATH']}"}
 
     # ---------- what a person or the app does ----------
@@ -103,9 +103,22 @@ class FakeBox(unittest.TestCase):
             path.unlink()
         for name in self.services("enabled") - {"spotify-dac-setup"}:
             (self.fake / "active" / name).touch()
-        (self.root / "run/spotify-dac-setup.lock").unlink()
+        (self.root / "run/spotify-dac-setup.lock").unlink(missing_ok=True)
         self.boot_id.write_text(f"boot-{time.time()}\n")
-        self.start(sys.executable, "-B", self.root / "usr/local/sbin/dac", "finish", ok=None)
+        unit = self.root / "etc/systemd/system/spotify-dac-setup.service"
+        if "spotify-dac-setup" in self.services("enabled") and any(path.exists() for path in self.unfinished()):
+            command = re.search(r"^ExecStart=/bin/sh -c '(.*)'$", unit.read_text(), re.M).group(1)
+            self.start("sh", "-c", re.sub(r"/(usr|var)/", rf"{self.root}/\1/", command), ok=None)
+
+    def unfinished(self):
+        return self.root / "var/lib/spotify-dac-setup/switching.json", self.root / "var/backups/spotify-dac/.restoring"
+
+    def hook(self, call, *lines):
+        """Python lines that run once, at a call of a system program that starts with this text."""
+        path = self.fake / "hook"
+        path.write_text("\n".join((f"#!{sys.executable} -B", "import os, sys", "from pathlib import Path", f"root = Path({str(self.root)!r})",
+                                   f"if sys.argv[1].startswith({call!r}):", "    os.remove(__file__)", *("    " + line for line in lines))) + "\n")
+        path.chmod(0o755)
 
     def publish(self, files=None, message="second"):
         """A new commit on GitHub."""
@@ -142,7 +155,7 @@ class FakeBox(unittest.TestCase):
                 if path.is_dir() and not path.is_symlink():
                     continue
                 short = str(path.relative_to(self.root))
-                if short.startswith(("fake", "run", "proc", "var/log", "var/backups", "var/lib/spotify-dac/code.", *without)) or "__pycache__" in short:
+                if short.startswith(("fake", "run", "proc", "var/log", "var/backups", "var/lib/spotify-dac/code.", "var/lib/spotify-dac-setup", "etc/spotify-dac/config.lock", *without)) or "__pycache__" in short:
                     continue
                 found[short] = os.readlink(path) if path.is_symlink() else path.read_bytes()
         return found
@@ -261,6 +274,24 @@ class SecondRun(FakeBox):
         self.assertEqual((conf / "radio.json").read_text(), "[]")
         self.assertIn("scrypt$00$00", (conf / "web.json").read_text())
 
+    def test_a_setting_that_the_app_changes_during_an_update_stays(self):
+        config = self.root / "etc/spotify-dac/config"
+        self.publish()
+        self.hook("dpkg-query", f"path = Path({str(config)!r})", "path.write_text(path.read_text().replace('ACCENT_COLOR=\"blue\"', 'ACCENT_COLOR=\"green\"'))")
+        self.dac("update")
+        self.assertIn('ACCENT_COLOR="green"', config.read_text())
+
+    def test_wi_fi_power_saving_can_be_left_alone_again(self):
+        path = self.root / "etc/NetworkManager/conf.d/99-spotify-dac-wifi.conf"
+        self.assertTrue(path.exists())
+        self.answers.write_text('WIFI_POWERSAVE_OFF="no"\n')
+        self.install()
+        self.assertFalse(path.exists())
+
+    def test_a_password_is_not_turned_on_without_one(self):
+        self.answers.write_text('WEB_USE_PASSWORD="yes"\n')
+        self.assertIn("set WEB_PASSWORD", self.install(ok=False))
+
     def test_two_at_once_are_refused(self):
         self.publish()
         lock = self.root / "run/spotify-dac-setup.lock"
@@ -288,12 +319,12 @@ class Update(FakeBox):
         output = self.dac("update")
         self.assertEqual((self.version(), self.version("previous")), (commit[:12], self.first))
         self.assertEqual((self.root / "etc/systemd/system/nespi-fan.service").read_text(), "changed 999\n")
-        self.assertEqual(self.restarted(), {"spotify-dac-web"})  # the fan is off on this box
+        self.assertEqual(self.restarted(), {"spotify-dac-web", "spotify-dac-netwatch"})  # the fan is off on this box
         self.assertIn(f"version {commit[:12]} (second)", output)
         record = self.record()
         self.assertEqual((record["state"], record["from"][:12], record["to"]), ("installed", self.first, commit))
         self.assertEqual(len(list((self.root / "var/backups/spotify-dac").glob("*.tar.gz"))), 1)
-        self.assertFalse((self.root / "var/lib/spotify-dac/code.switching").exists())
+        self.assertFalse(any(path.exists() for path in self.unfinished()))
 
     def test_a_changed_setting_does_not_change_where_going_back_leads(self):
         commit = self.publish()
@@ -309,8 +340,9 @@ class Update(FakeBox):
         self.assertEqual(sorted(p.name for p in (self.root / "opt/spotify-dac/versions").iterdir()), sorted({commit[:12], self.version("previous")}))
 
     def test_only_the_services_whose_files_changed_are_restarted(self):
-        for name, wanted in (("bin/nespi-power", {"nespi-power"}), ("radio/stations.default.json", {"spotify-dac-web"}),
-                             ("dac/api/wifi.py", {"spotify-dac-web", "spotify-dac-netwatch"}), ("config.example", set())):
+        # these two read their files while they run, and the folder of the version before is removed at the next update
+        always = {"spotify-dac-web", "spotify-dac-netwatch"}
+        for name, wanted in (("bin/nespi-power", always | {"nespi-power"}), ("config.example", always)):
             self.publish({name: (self.github / name).read_text() + "\n"})
             self.dac("update")
             self.assertEqual(self.restarted(), wanted, name)
@@ -374,22 +406,71 @@ class FailedUpdate(FakeBox):
                          "files/systemd/soloist.service": f"# {broken}\n", "dac/api/now.py": (self.github / "dac/api/now.py").read_text() + "\n"}
                 self.publish(files, message="bad")
                 output = self.dac("update", ok=False)
-                self.assertIn("The box runs the version before again", output)
+                self.assertIn("The box is as it was before", output)
                 self.assertEqual((self.version(), self.version("previous")), (good, self.first))
                 self.assertEqual(self.snapshot(), before)
                 self.assertIn(broken, self.services())
                 record = self.record()
                 self.assertEqual(record["state"], "failed")
-                self.assertIn("runs the version before again", record["reason"])
-                self.assertFalse((self.root / "var/lib/spotify-dac/code.switching").exists())
+                self.assertIn("is as it was before", record["reason"])
+                self.assertFalse(any(path.exists() for path in self.unfinished()))
 
-    def test_a_service_with_nothing_new_in_it_is_started_again_too(self):
+    def test_a_new_setting_goes_back_with_the_version(self):
         self.publish({"bin/BROKEN": "nespi-power\n"})
         self.answers.write_text('LED_PIN="15"\n')  # so that the switch restarts it
         git(self.clone, "pull", "-q")
         self.install(ok=False)
         self.assertEqual(self.version(), self.first)
         self.assertIn("nespi-power", self.services())
+        self.assertIn('LED_PIN="14"', (self.root / "etc/spotify-dac/config").read_text())
+
+    def test_a_setting_that_does_not_work_goes_back(self):
+        before = self.snapshot()
+        self.hook("systemctl restart nespi-power", "(root / 'opt/spotify-dac/current/bin/BROKEN').write_text('nespi-power\\n')")
+        self.answers.write_text('LED_PIN="15"\nSOLOIST_API_KEY="key-secret-2"\nWEB_PORT="9443"\n')
+        self.start("bash", self.clone / "install.sh", "--config", self.answers, ok=False)
+        # the fake service does not run with any setting now: what counts is that the old ones are back, and tried
+        (self.root / "opt/spotify-dac/current/bin/BROKEN").unlink()
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.calls().count("systemctl restart nespi-power"), 2)
+        self.assertEqual(self.calls().count("systemctl restart soloist"), 2)
+        self.assertNotIn("key-secret", self.output + (self.root / "var/log/spotify-dac-install.log").read_text())
+
+    def test_after_an_early_error_the_next_run_still_restarts_what_uses_a_new_setting(self):
+        self.answers.write_text('LED_PIN="15"\n')
+        self.publish()
+        git(self.clone, "pull", "-q")
+        (self.root / "usr/local/bin/soloist").unlink()
+        (self.fake / "fail").write_text("dac-update\n")
+        self.install(ok=False)
+        self.assertIn('LED_PIN="14"', (self.root / "etc/spotify-dac/config").read_text())
+        (self.fake / "fail").unlink()
+        self.install()
+        self.assertIn("nespi-power", self.restarted())
+
+    def test_a_disk_that_is_full_at_the_switch(self):
+        self.publish()
+        (self.root / "var/lib/spotify-dac-setup").rmdir()
+        (self.root / "var/lib/spotify-dac-setup").write_text("no folder")
+        output = self.dac("update", ok=False)
+        self.assertIn("The box still runs the version it had", output)
+        self.assertNotIn("NoneType", output)
+        self.assertEqual((self.version(), self.restarted()), (self.first, set()))
+
+    def test_an_update_that_is_refused_tells_the_app_why(self):
+        self.publish()
+        config = self.root / "etc/spotify-dac/config"
+        config.write_text(config.read_text().replace('RESET_PIN="3"', 'RESET_PIN="2"').replace('POWER_PIN="3"', 'POWER_PIN="2"').replace('LED_PIN="14"', 'LED_PIN="2"'))
+        self.dac("update", ok=False)
+        self.assertEqual(self.record()["state"], "failed")
+        self.assertIn("GPIO 2 is used for both", self.record()["reason"])
+
+    def test_a_value_that_cannot_be_right_gets_its_default(self):
+        self.publish()
+        config = self.root / "etc/spotify-dac/config"
+        config.write_text(config.read_text().replace('DEFAULT_VOLUME="25"', 'DEFAULT_VOLUME="loud"'))
+        self.assertIn('DEFAULT_VOLUME was "loud"', self.dac("update"))
+        self.assertIn('DEFAULT_VOLUME="25"', config.read_text())
 
     def test_a_soloist_that_does_not_run_is_replaced_by_the_one_before(self):
         (self.root / "var/lib/spotify-dac/soloist.last-check").write_text("1")
@@ -444,14 +525,14 @@ class PowerCut(FakeBox):
     def test_in_the_middle_of_the_switch_the_next_start_finishes_it(self):
         for number, call in enumerate(("systemctl daemon-reload", "systemctl restart soloist", "systemctl restart spotify-dac-web", "curl")):
             with self.subTest(call):
-                commit = self.publish({"files/systemd/soloist.service": f"new {number}\n", "files/systemd/spotify-dac-setup.service": f"new {number}\n",
+                commit = self.publish({"files/systemd/soloist.service": f"new {number}\n", "files/systemd/spotify-dac-setup.service": (PROJECT / "files/systemd/spotify-dac-setup.service").read_text() + f"# {number}\n",
                                        "web/static/x.txt": str(number)})
                 self.cut(call)
                 self.boot()
                 self.assertEqual(self.version(), commit[:12])
                 self.assertEqual((self.root / "etc/systemd/system/soloist.service").read_text(), f"new {number}\n")
                 self.assertEqual(self.record()["state"], "installed")
-                self.assertFalse((self.root / "var/lib/spotify-dac/code.switching").exists())
+                self.assertFalse(any(path.exists() for path in self.unfinished()))
 
     def test_and_goes_back_when_the_version_does_not_work(self):
         self.publish({"bin/BROKEN": "spotify-dac-web\n", "files/systemd/soloist.service": "new\n", "web/static/x.txt": "x"})
@@ -460,6 +541,44 @@ class PowerCut(FakeBox):
         self.assertEqual(self.version(), self.first)
         self.assertEqual(self.snapshot("opt/spotify-dac/versions"), self.before)
         self.assertEqual(self.record()["state"], "failed")
+
+
+    def test_on_the_way_back_the_next_start_goes_on_with_it(self):
+        """Never to the version that is known to be bad."""
+        for works in (True, False):
+            with self.subTest(old_version_works=works):
+                self.publish({"bin/BROKEN": "soloist\n", "files/systemd/soloist.service": "new\n"})
+                lines = (f"now = (root / 'opt/spotify-dac/current').resolve().name; (root / 'fake/cut').write_text('systemctl restart soloist\\n') if now == {self.first!r} else 0",)
+                self.hook("nothing")
+                (self.fake / "hook").write_text((self.fake / "hook").read_text().split("if sys.argv")[0] + "if sys.argv[1] == 'systemctl daemon-reload':\n    " + lines[0] + "\n")
+                self.dac("update", ok=False)
+                (self.fake / "hook").unlink()
+                self.assertEqual(self.version(), self.first)
+                self.assertTrue(self.unfinished()[0].exists())
+                broken = self.root / f"opt/spotify-dac/versions/{self.first}/bin/BROKEN"
+                if not works:
+                    broken.write_text("soloist\n")
+                self.boot()
+                self.assertEqual(self.version(), self.first)
+                self.assertNotEqual(self.version("previous"), git(self.github, "rev-parse", "HEAD")[:12])
+                self.assertEqual(self.record()["state"], "failed")
+                self.assertFalse(self.unfinished()[0].exists())
+
+    def test_a_new_setting_that_does_not_work_goes_back_after_a_power_cut_too(self):
+        self.answers.write_text('LED_PIN="15"\nSOLOIST_API_KEY="key-secret-2"\n')
+        (self.fake / "cut").write_text("systemctl restart nespi-power\n")
+        self.install(ok=False)
+        (self.root / "opt/spotify-dac/current/bin/BROKEN").write_text("nespi-power\n")
+        self.boot()
+        (self.root / "opt/spotify-dac/current/bin/BROKEN").unlink()
+        self.assertEqual(self.snapshot("opt/spotify-dac/versions"), self.before)
+
+    def test_the_next_command_finishes_it_too(self):
+        commit = self.publish({"files/systemd/soloist.service": "new\n"})
+        self.cut("systemctl restart soloist")
+        self.dac("update")
+        self.assertEqual(self.version(), commit[:12])
+        self.assertEqual((self.root / "etc/systemd/system/soloist.service").read_text(), "new\n")
 
 
 class GoingBack(FakeBox):
@@ -476,7 +595,7 @@ class GoingBack(FakeBox):
         self.assertIn("Nothing was changed", self.dac("rollback", ok=False, answer="no\n"))
         self.dac("rollback", answer="yes\n")
         self.assertEqual((self.version(), self.version("previous")), (self.first, commit[:12]))
-        self.assertEqual(self.restarted(), {"soloist"})
+        self.assertEqual(self.restarted(), {"soloist", "spotify-dac-web", "spotify-dac-netwatch"})
         self.assertEqual(self.snapshot("opt/spotify-dac/versions", "opt/spotify-dac/previous", "opt/spotify-dac/current"), self.before)
         self.dac("update")
         self.assertEqual((self.version(), self.version("previous")), (commit[:12], self.first))
@@ -543,21 +662,60 @@ class BoxFromBeforeTheVersions(FakeBox):
         for _ in range(3):
             self.install("--update")
         self.assertIn("from its backup", self.dac("rollback", "--yes"))
-        after = self.snapshot()
-        after.pop("usr/local/sbin/dac-backup")  # it is kept, to undo this
-        after.pop("boot/firmware/config.txt.spotify-dac.bak")
-        self.assertEqual(after, self.before)
+        self.as_before()
         self.assertEqual(self.services(), {"soloist", "spotify-dac-web", "spotify-dac-netwatch", "nespi-power", "spotify-dac-volume"})
 
     def test_a_move_that_does_not_work_goes_back_by_itself(self):
         (self.clone / "bin/BROKEN").write_text("spotify-dac-web\n")
         git(self.clone, "add", "-A")
         self.install("--update", ok=False)
-        after = self.snapshot()
-        after.pop("usr/local/sbin/dac-backup")
-        after.pop("boot/firmware/config.txt.spotify-dac.bak")
-        self.assertEqual(after, self.before)
+        self.as_before()
         self.assertIn("spotify-dac-web", self.services())
+
+    def as_before(self, *kept):
+        after = self.snapshot()
+        for name in ("usr/local/sbin/dac-backup", "boot/firmware/config.txt.spotify-dac.bak", *kept):  # kept, to undo this
+            after.pop(name, None)
+        self.assertEqual({name for name in after.keys() | self.before.keys() if after.get(name) != self.before.get(name)}, set())
+        self.assertFalse(any(path.exists() for path in self.unfinished()))
+
+    def test_a_failed_update_does_not_take_the_way_back(self):
+        self.install("--update")
+        self.publish({"bin/BROKEN": "soloist\n", "files/systemd/soloist.service": "new\n"})
+        self.dac("update", ok=False)
+        self.assertIn("from its backup", self.dac("rollback", "--yes"))
+        self.as_before()
+
+    def test_a_power_cut_in_a_move_that_does_not_work(self):
+        """The service that finishes it must not stop itself while it puts the backup back."""
+        (self.clone / "bin/BROKEN").write_text("spotify-dac-web\n")
+        git(self.clone, "add", "-A")
+        (self.fake / "cut").write_text("systemctl restart spotify-dac-web\n")
+        self.install("--update", ok=False)
+        self.boot()
+        self.assertNotRegex(self.calls(), r"systemctl (stop|restart)[^\n]* spotify-dac-setup")
+        self.as_before()
+        self.assertIn("spotify-dac-web", self.services())
+
+    def test_a_power_cut_while_the_backup_is_put_back(self):
+        (self.root / "etc/systemd/system/spotify-dac-boot-apt.service").unlink()
+        self.before = self.snapshot()
+        for call, kept in (("systemctl disable spotify-dac-boot-apt", ()),  # in the middle
+                           ("systemctl disable spotify-dac-setup", ("etc/systemd/system/spotify-dac-setup.service",))):  # the last file
+            with self.subTest(call):
+                self.install("--update")
+                (self.fake / "cut").write_text(call + "\n")
+                self.dac("rollback", "--yes", ok=False)
+                self.assertFalse((self.fake / "cut").exists())
+                self.boot()
+                self.as_before(*kept)
+
+    def test_with_the_app_turned_off_it_is_an_installation_too(self):
+        shutil.rmtree(self.root / "opt/spotify-dac")
+        self.before = self.snapshot()
+        self.install("--update")
+        self.dac("rollback", "--yes")
+        self.as_before(*(name for name in self.snapshot() if name.startswith("opt/spotify-dac/")))  # there was no such folder
 
     def test_a_power_cut_right_after_the_first_change(self):
         """The service that finishes the switch is the first file that is written."""

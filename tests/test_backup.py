@@ -1,4 +1,5 @@
 """Tests for bin/dac-backup in a folder that stands for the disk of a box, with a systemctl that only writes down."""
+import fcntl
 import json
 import os
 import signal
@@ -237,6 +238,15 @@ class BackupTests(unittest.TestCase):
         self.tool("--restore", "latest", "--yes")
         self.assertNotIn("BLOCKED", self.log.read_text())
 
+    def test_the_question_does_not_block_an_update_or_the_power_switch(self):
+        self.tool()
+        waiting = subprocess.Popen([sys.executable, str(TOOL), "--restore", "latest"], env=self.env, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(waiting.stdout.read(8), "Put back")
+        with open(self.root / "run/spotify-dac-setup.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertIn("Nothing was changed", waiting.communicate("no\n", timeout=20)[0])
+
     def test_a_stop_from_outside_still_starts_the_services(self):
         self.tool()
         self.log.write_text("")
@@ -257,7 +267,8 @@ class BackupTests(unittest.TestCase):
         self.write("etc/systemd/system/spotify-dac-netwatch.service", "later")
         self.write("etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "later")
         self.assertIn("sudo reboot", self.tool("--restore", "latest", "--yes"))
-        self.assertEqual(self.read("usr/local/sbin/dac-backup"), "the tool")
+        # the program that runs: it goes on after a power cut, and can undo this
+        self.assertIn('RESTORING = ".restoring"', self.read("usr/local/sbin/dac-backup"))
         self.assertFalse((self.root / "etc/systemd/system/spotify-dac-netwatch.service").exists())
         self.assertIn("disable spotify-dac-netwatch", self.log.read_text().splitlines())
 

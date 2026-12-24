@@ -65,7 +65,8 @@ Then put the Pi clone back on `main`, so future updates from GitHub follow `main
 ssh rpi-2 'cd ~/spotify-dac && git fetch -q origin && git checkout -q main && git merge -q --ff-only origin/main'
 ```
 
-rpi-1 follows `main` through its Settings page (Update from GitHub) or the bootstrap script.
+rpi-1 stays on the version from before the new installer until the last phase of the redesign (docs/backend-design.md, section 10):
+its Update button refuses the new structure. Do not run `bootstrap.sh` or `install.sh` there.
 
 ## Rules
 

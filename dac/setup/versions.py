@@ -45,14 +45,17 @@ def copy(origin, version):
 
 def complete(new, version):
     files.write(new / source.VERSION_FILE, json.dumps(version._asdict()))
+    os.sync()  # its files are on the disk before it has its name
     shutil.rmtree(folder(version.id), ignore_errors=True)  # one that was cut off
     new.rename(folder(version.id))
     os.sync()
 
 
 def clean_up():
-    """Keeps the version in use and the one before it. Also removes what installations before the versions left."""
+    """After a success: keeps the version in use and the one before it, and removes what older installations left."""
     keep = {linked(paths.CURRENT), linked(paths.PREVIOUS)}
+    if linked(paths.PREVIOUS):
+        paths.PREVIOUS_BACKUP.unlink(missing_ok=True)
     for path in paths.VERSIONS.iterdir():
         if path.name not in keep:
             shutil.rmtree(path, ignore_errors=True)
@@ -104,19 +107,18 @@ def _put(path, entry):
 
 # ---------- the switch ----------
 
-def prepare_switch(target, restart, previous=None):
+def prepare_switch(target, restart, previous, undo=None, back=None, old_files=()):
     """What switch() is to do, on the disk before it starts: after a power cut the next start of the box goes on with it.
-    previous: the version to go back to from then on; if not given, the one that is in use now."""
+    previous: the version to go back to from then on, or None. undo: what else this run has changed, as it was before.
+    back: this is the way back already, because of this reason. old_files: system files that this version had until now."""
     wanted = saved_system_files(target)
     if not wanted or not source.read_version(folder(target)):
         raise SetupError(f"The version {target} is not complete.")
     now = linked(paths.CURRENT)
-    before = linked(paths.PREVIOUS)
-    plan = {"to": target, "from": now, "restart": sorted(restart), "before": before,
-            "previous": previous or (before if now == target else now),
-            "remove": sorted(set(saved_system_files(now)) - set(wanted))}
+    plan = {"to": target, "from": now, "restart": sorted(restart), "before": linked(paths.PREVIOUS), "previous": previous,
+            "undo": undo or {}, "back": back, "remove": sorted((set(saved_system_files(now)) | set(old_files)) - set(wanted))}
     os.sync()  # the version itself first
-    files.write(paths.SWITCHING, json.dumps(plan))
+    files.write(paths.SWITCHING, json.dumps(plan), 0o600)
     os.sync()
     return plan
 
@@ -126,10 +128,11 @@ def switch(box, plan):
     target, wanted = plan["to"], saved_system_files(plan["to"])
     if plan["previous"]:
         files.link(paths.PREVIOUS, f"versions/{plan['previous']}")
-        paths.PREVIOUS_BACKUP.unlink(missing_ok=True)
+    else:
+        paths.PREVIOUS.unlink(missing_ok=True)
     files.link(paths.CURRENT, f"versions/{target}")
-    # the service that finishes a switch comes first
-    order = sorted(changed_files(wanted), key=lambda path: FINISHER not in path)
+    # the service that finishes a switch comes first, and before it the program that it starts
+    order = sorted(changed_files(wanted), key=lambda path: 0 if path.endswith("sbin/dac") else 1 if FINISHER in path else 2)
     for path in order:
         _put(path, wanted[path])
         if FINISHER in path:

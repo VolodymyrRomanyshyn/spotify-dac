@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -45,7 +46,7 @@ class VersionTests(unittest.TestCase):
         opt, state = self.dir / "opt", self.dir / "state"
         self.started = []
         for name, value in {"CONFIG": self.dir / "config", "RECORD": state / "code.update", "CHECKED": state / "code.check",
-                            "SWITCHING": state / "code.switching", "RECORD_FALLBACK": self.dir / "run/record", "LOCK": self.dir / "run/lock",
+                            "SWITCHING": state / "switching.json", "RECORD_FALLBACK": self.dir / "run/record", "LOCK": self.dir / "run/lock",
                             "VERSIONS": opt / "versions", "CURRENT": opt / "current", "PREVIOUS": opt / "previous"}.items():
             self.patch(paths, name, value)
         self.patch(update, "run", lambda args, timeout=10: self.started.append(args) or (0, "", ""))
@@ -162,6 +163,23 @@ class VersionTests(unittest.TestCase):
             update.post_update(Request({"confirm": True}))
         self.assertEqual(second.exception.status, 409)
         self.assertEqual(len(self.started), 1)
+
+    def test_two_requests_at_once_start_one_update(self):
+        self.patch(update, "run", lambda args, timeout=10: time.sleep(0.2) or self.started.append(args) or (0, "", ""))
+        answers = []
+
+        def ask():
+            try:
+                answers.append(update.post_update(Request({"confirm": True}))[0])
+            except ApiError as err:
+                answers.append(err.status)
+        both = [threading.Thread(target=ask) for _ in range(2)]
+        for thread in both:
+            thread.start()
+        for thread in both:
+            thread.join()
+        self.assertEqual((sorted(answers), len([args for args in self.started if "systemd-run" in str(args)])), ([202, 409], 1))
+        self.assertEqual(record.read()["state"], "running")
 
     def test_a_service_that_does_not_start_is_a_failure(self):
         with unittest.mock.patch.object(update, "run", lambda args, timeout=10: (1, "", "no")), self.assertRaises(ApiError):

@@ -1,13 +1,16 @@
 [Unit]
-Description=Spotify DAC: finish the switch to another version after a power cut
-ConditionPathExists=/var/lib/spotify-dac/code.switching
+Description=Spotify DAC: finish the switch to another version, or a restore, after a power cut
+# one of the two
+ConditionPathExists=|/var/lib/spotify-dac-setup/switching.json
+ConditionPathExists=|/var/backups/spotify-dac/.restoring
 Wants=network-online.target
 After=network-online.target soloist.service spotify-dac-web.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/dac finish
-TimeoutStartSec=15min
+# a restore replaces the program "dac", so dac-backup goes on alone
+ExecStart=/bin/sh -c 'if [ -e /var/backups/spotify-dac/.restoring ]; then exec /usr/local/sbin/dac-backup --finish; fi; exec /usr/local/sbin/dac finish'
+TimeoutStartSec=30min
 
 [Install]
 WantedBy=multi-user.target

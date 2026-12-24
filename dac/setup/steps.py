@@ -7,10 +7,16 @@ import time
 
 from .. import paths, settings
 from ..api import auth
-from . import files, services, source, versions
+from . import files, record, services, source, versions
 from .engine import SetupError, Step
 
 FREE_MB = 700  # packages, Soloist and a backup need much less
+
+
+def check_free_space():
+    free = shutil.disk_usage(paths.ROOT).free // 1_000_000
+    if free < FREE_MB:
+        raise SetupError(f"There is not enough free space: {free} MB, needed are {FREE_MB} MB.", "Make room, then try again.")
 
 
 class System(Step):
@@ -24,10 +30,9 @@ class System(Step):
             box.warn("This is not a 64-bit system. Use Raspberry Pi OS Lite (64-bit).")
         if paths.boot_config() is None:
             raise SetupError("There is no config.txt in /boot/firmware.", "Is this a Raspberry Pi with Raspberry Pi OS?")
-        free = shutil.disk_usage(paths.ROOT).free // 1_000_000
-        if free < FREE_MB:
-            raise SetupError(f"There is not enough free space: {free} MB, needed are {FREE_MB} MB.", "Make room, then try again.")
-        if box.needs_internet() and not box.commands.run("curl", "-sS", "--max-time", "20", "-o", "/dev/null", "http://deb.debian.org/")[0]:
+        check_free_space()
+        there = box.commands.run("which", "curl")[0]  # it is one of the packages
+        if there and box.needs_internet() and not box.commands.run("curl", "-sS", "--max-time", "20", "-o", "/dev/null", "http://deb.debian.org/")[0]:
             raise SetupError("There is no internet connection.", "Check the network, then try again.")
 
 
@@ -150,6 +155,8 @@ class Settings(Step):
         """What web.json is to be; None when it stays."""
         use, password = box.answers.get("WEB_USE_PASSWORD"), box.answers.get("WEB_PASSWORD")
         stored = json.loads(files.read(paths.PASSWORD) or "{}")
+        if use == "yes" and not password and stored.get("use_password") is False:
+            raise settings.SettingError("The app needs a password: set WEB_PASSWORD too")
         if use == "no":
             return None if stored.get("use_password") is False else '{"use_password": false}\n'
         if password and not (stored.get("use_password") and auth.check_password(password, stored.get("password", ""))):
@@ -157,15 +164,19 @@ class Settings(Step):
         return None
 
     def do(self, box):
-        paths.CONF.mkdir(parents=True, exist_ok=True)
-        old = settings.parse(files.read(paths.CONFIG) or "")
-        text = box.config_text()
-        if files.read(paths.CONFIG) != text:
-            files.write(paths.CONFIG, text)
-        box.changed_settings = {key for key, value in box.values.items() if old.get(key) != value} if old else set(box.values)
+        with files.settings_lock():  # the app may save a setting at any moment
+            old, new, text = settings.parse(files.read(paths.CONFIG) or ""), box.values, box.config_text()
+            if files.read(paths.CONFIG) != text:
+                files.write(paths.CONFIG, text)
+        box.changed_settings = {key for key, value in new.items() if old.get(key) != value} if old else set(new)
+        if old and box.changed_settings:
+            before = settings.complete(old, box.hostname)
+            box.undo["settings"] = {key: before[key] for key in box.changed_settings}
         key = box.answers.get("SOLOIST_API_KEY") or box.old_key
         if not paths.API_KEY.exists() or key != box.old_key:
-            files.write(paths.API_KEY, f'SOLOIST_API_KEY="{key}"\n', 0o640, group=paths.SOLOIST_USER)
+            if box.was_installed:
+                box.undo["key"] = box.old_key
+            self.write_key(key)
             box.changed_settings.add("SOLOIST_API_KEY")
         if self.hotspot_text(box) not in (None, files.read(paths.HOTSPOT)):
             files.write(paths.HOTSPOT, self.hotspot_text(box), 0o600)
@@ -178,6 +189,10 @@ class Settings(Step):
             files.write(paths.STATIONS, (box.origin / "radio/stations.default.json").read_bytes())
         if box.was_installed and box.changed_settings - {"SOURCE_DIR"}:
             box.changed.append("settings: " + ", ".join(sorted(box.changed_settings - {"SOURCE_DIR"})))
+
+    @staticmethod
+    def write_key(key):
+        files.write(paths.API_KEY, f'SOLOIST_API_KEY="{key}"\n', 0o640, group=paths.SOLOIST_USER)
 
     @staticmethod
     def make_certificate(box):
@@ -225,6 +240,7 @@ class SystemFiles(Step):
 
     def do(self, box):
         wanted = versions.system_files(versions.folder(box.version.id), box.uid(), box.values)
+        box.old_files = versions.saved_system_files(box.version.id)
         versions.save_system_files(box.version.id, wanted)
         count = len(versions.changed_files(wanted))
         return f"ok, {count} to change" if count else None
@@ -257,7 +273,9 @@ class BootConfig(Step):
         return ["change " + str(place)] if place and place.read_text(encoding="utf-8") != self.wanted(box) else []
 
     def do(self, box):
-        self.write(self.wanted(box))
+        text = self.wanted(box)
+        box.undo.update(boot=files.read(paths.boot_config()), boot_id=record.boot_id())
+        self.write(text)
         box.reboot = True
         box.changed.append("boot settings")
         return "ok, needs a restart of the box"
@@ -300,7 +318,8 @@ class Soloist(Step):
         version = box.commands.must("Soloist does not run on this device.", paths.SOLOIST, "--version").splitlines()
         if paths.SOLOIST.read_bytes() == before:
             return "ok, no newer one"
-        box.new_soloist = "again" if before else "first"
+        box.new_soloist = True
+        box.undo["soloist"] = before is not None  # dac-update keeps the one before
         box.changed.append("Soloist: " + (version or ["new"])[0])
 
 
@@ -311,7 +330,9 @@ class Switch(Step):
         todo = []
         if versions.linked(paths.CURRENT) != box.version.id:
             todo.append(f"use the version {box.version.id}")
-        todo += [f"write {path}" for path in versions.changed_files(versions.saved_system_files(box.version.id))]
+        wanted = versions.saved_system_files(box.version.id)
+        todo += [f"write {path}" for path in versions.changed_files(wanted)]
+        todo += [f"remove {path}" for path in box.old_files if path not in wanted]
         if box.uid() is not None:
             todo += [f"{action} {name}" for name, action in services.problems(box, box.values)]
         return todo + [f"restart {name}" for name in sorted(self.restart(box, []))]
@@ -323,16 +344,16 @@ class Switch(Step):
         if box.new_soloist:
             names.add("soloist")
         if box.new_session or box.new_packages:
-            names |= {services.SOUND, services.VOLUME}
+            names |= {services.SOUND, services.VOLUME, "soloist"}
         return names
 
     def do(self, box):
         before = versions.linked(paths.CURRENT)
         restart = self.restart(box, versions.changed_files(versions.saved_system_files(box.version.id)))
-        box.start_switch()
-        plan = versions.prepare_switch(box.version.id, restart)
+        previous = versions.linked(paths.PREVIOUS) if before == box.version.id else before
         if before is None and box.backup:
             files.write(paths.PREVIOUS_BACKUP, box.backup + "\n")
+        plan = box.start_switch(box.version.id, restart, previous, undo=box.undo, old_files=box.old_files)
         versions.switch(box, plan)
         if before != box.version.id:
             box.changed.append(f"version {box.version.id} ({box.version.subject})")

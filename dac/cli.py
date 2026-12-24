@@ -12,6 +12,7 @@ import argparse
 import os
 import signal
 import sys
+import time
 from pathlib import Path
 
 from . import paths, server, settings  # noqa: F401  (server: a version whose web interface cannot be loaded must not start here either)
@@ -54,14 +55,16 @@ def main():
 
 def run(args):
     """The lock is taken after the questions: the power switch waits for it."""
+    if paths.SWITCHING.exists():  # from a power cut, and the start of the box did not finish it
+        with record.take():
+            done = setup.finish(setup.Box())
+        if args.command == "finish" or not done:
+            return done
     if args.command == "update":
         with record.take() as lock:
             return setup.update(setup.Box(), lock)
     if args.command == "rollback":
         return rollback(args)
-    if args.command == "finish":
-        with record.take():
-            return setup.finish(setup.Box())
     if args.command == "uninstall":
         if input("Uninstall Spotify DAC" + (", with its settings and the Spotify login" if args.purge else "") + "? Type yes: ").strip() != "yes":
             sys.exit("Nothing was changed.")
@@ -83,7 +86,15 @@ def install(args):
         if text is None:
             sys.exit(f"There is no such file: {config}")
         given = settings.parse_answers(text)
-    box = setup.Box(HERE, given)
+    try:
+        box = setup.Box(HERE, given)
+        if args.command == "install" and args.update:
+            box.check_settings()
+    except (SetupError, settings.SettingError) as err:
+        if args.command == "install" and args.update:  # nobody reads the terminal: the app has to tell it
+            record.write({"from": None, "to": None, **(record.read() or {}), "state": "failed", "stage": None,
+                          "reason": f"{err}.".replace("..", "."), "at": int(time.time())})
+        raise
     for key in sorted(set(given) - set(settings.SETTINGS) - settings.ANSWERS - {"WEB_UI"}):
         box.warn(f"The answers file has {key}, which is not a setting.")
     if given.get("WEB_UI") == "no":

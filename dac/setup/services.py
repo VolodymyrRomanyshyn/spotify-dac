@@ -5,14 +5,15 @@ from .. import paths, settings
 from . import files, source
 from .engine import SetupError
 
+ALL = "."  # reads files of its version while it runs: it must never stay with a version that is removed later
 # service: (its files in a version, its settings). It is restarted when one of them changed, or its own unit file.
 USES = {
     "soloist": ((), ("DEVICE_NAME", "SOLOIST_WS_PORT", "SOLOIST_API_KEY")),
     "nespi-fan": (("bin/nespi-fan",), ("GPIO_CHIP", "FAN_PIN", "FAN_TEMP_ON", "FAN_TEMP_OFF", "FAN_STARTUP_SECONDS", "FAN_POLL_SECONDS")),
     "nespi-power": (("bin/nespi-power",), ("GPIO_CHIP", "POWER_PIN", "RESET_PIN", "LED_PIN", "POWER_EN_PIN", "HOLD_SECONDS", "SYNC_SECONDS",
                                           "UPDATE_TIMEOUT_MINUTES", "ENABLE_RESET", "UPDATE_TRIGGER", "SAFE_SHUTDOWN")),
-    "spotify-dac-netwatch": (("bin/dac-netwatch", "dac/api"), ("HOTSPOT_FALLBACK_SECONDS",)),
-    "spotify-dac-web": (("dac", "web", "radio"), ("WEB_PORT",)),
+    "spotify-dac-netwatch": ((ALL,), ("HOTSPOT_FALLBACK_SECONDS",)),
+    "spotify-dac-web": ((ALL,), ("WEB_PORT",)),
 }
 VOLUME = "spotify-dac-volume"
 SOUND_FILES = ("/etc/pipewire/", "/etc/wireplumber/")
@@ -66,10 +67,12 @@ def problems(box, values):
         now = state(box, name, "is-active")
         if name in running and now not in ("active", "activating", "reloading"):
             found.append((name, "start"))
-        if name not in running and now in ("active", "activating", "reloading"):
+        # nespi-power holds the pin that keeps the case powered: it goes on until the box is switched off
+        if not enabled[name] and name != "nespi-power" and now in ("active", "activating", "reloading"):
             found.append((name, "stop"))
-    if state(box, "shairport-sync", "is-active") == "active":
-        found.append(("shairport-sync", "stop"))
+    for name in ("shairport-sync", *(["spotify-dac-airplay"] if values["AIRPLAY_ENABLED"] == "no" else [])):
+        if state(box, name, "is-active") == "active":
+            found.append((name, "stop"))
     return found
 
 
@@ -78,10 +81,10 @@ def to_restart(old, new, changed_files, changed_settings):
     names = set()
     for name, (parts, keys) in USES.items():
         if (f"/etc/systemd/system/{name}.service" in changed_files or changed_settings & set(keys)
-                or parts and (old is None or old != new and source.digest(old, parts) != source.digest(new, parts))):
+                or parts and (old is None or old != new and (ALL in parts or source.digest(old, parts) != source.digest(new, parts)))):
             names.add(name)
     if any(path.startswith(SOUND_FILES) for path in changed_files):
-        names.add(SOUND)
+        names |= {SOUND, "soloist"}
     if (SOUND in names or f"/etc/systemd/system/{VOLUME}.service" in changed_files or "DAC_SINK_PATTERN" in changed_settings):
         names.add(VOLUME)
     return names
@@ -130,10 +133,11 @@ def not_working(box, names):
             return f"{name} does not run."
     if "spotify-dac-web" in names:
         port = box.settings_now()["WEB_PORT"]
-        code = box.commands.run("curl", "-sk", "--max-time", "10", "-o", "/dev/null", "-w", "%{http_code}",
-                                f"https://127.0.0.1:{port}/api/device", timeout=20)[1]
-        if code not in ("200", "401"):  # 401: it wants the password
-            return "The web interface does not answer."
+        for path, right in (("/", ("200",)), ("/api/device", ("200", "401"))):  # 401: it wants the password
+            code = box.commands.run("curl", "-sk", "--max-time", "10", "-o", "/dev/null", "-w", "%{http_code}",
+                                    f"https://127.0.0.1:{port}{path}", timeout=20)[1]
+            if code not in right:
+                return "The web interface does not answer."
     return None
 
 

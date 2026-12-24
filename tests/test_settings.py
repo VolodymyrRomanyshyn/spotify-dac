@@ -3,6 +3,7 @@ import fcntl
 import importlib.machinery
 import importlib.util
 import io
+import os
 import re
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")  # not the files of a box that these tests run on
 
 from dac import settings  # noqa: E402
 from dac.setup import engine, questions, services, source, versions  # noqa: E402

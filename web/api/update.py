@@ -178,7 +178,8 @@ def _copy_files(source):
 def _restart():
     # after a moment, so that the page can still be told about this step
     subprocess.Popen(
-        ["sh", "-c", "sleep 2; systemctl restart spotify-dac-web"],
+        # the network watcher runs from the same files; try-restart leaves it off where it is off
+        ["sh", "-c", "sleep 2; systemctl try-restart spotify-dac-netwatch; systemctl restart spotify-dac-web"],
         start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
 

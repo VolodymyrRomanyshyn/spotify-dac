@@ -1,0 +1,11 @@
+#!/bin/sh
+# NetworkManager for the tests: joined to "Home", "Office" is saved too, "Cafe" is open and near.
+case "$*" in
+  "-t -f DEVICE,TYPE,STATE device") printf 'wlan0:wifi:connected\neth0:ethernet:unavailable\n' ;;
+  "-t -f NAME,TYPE,DEVICE connection show --active") echo "p-home:802-11-wireless:wlan0" ;;
+  "-t -f NAME connection show --active") echo "p-home" ;;
+  "-t -f NAME,TYPE,AUTOCONNECT-PRIORITY connection show") printf 'p-home:802-11-wireless:100\np-office:802-11-wireless:90\n' ;;
+  "-s -g "*p-home) printf 'Home\nhome-pass\nwpa-psk\n' ;;
+  "-s -g "*p-office) printf 'Office\noffice-pass\nwpa-psk\n' ;;
+  "-t -f SSID,SIGNAL,SECURITY device wifi list"*) printf 'Home:82:WPA2\nOffice:30:WPA2\nCafe:40:--\n' ;;
+esac

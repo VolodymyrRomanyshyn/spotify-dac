@@ -410,7 +410,7 @@ as_soloist() {
 install_files() {
   log "Installing scripts and units"
   install -d -m 755 "$STATE_DIR"
-  install -m 755 "$REPO_DIR/bin/dac-update" "$REPO_DIR/bin/dac-status" "$REPO_DIR/bin/dac-sink-volume" "$SBIN_DIR/"
+  install -m 755 "$REPO_DIR/bin/dac-update" "$REPO_DIR/bin/dac-status" "$REPO_DIR/bin/dac-sink-volume" "$REPO_DIR/bin/dac-backup" "$SBIN_DIR/"
   if [ "$CASE" = nespi ]; then
     install -m 755 "$REPO_DIR/bin/nespi-power" "$REPO_DIR/bin/nespi-fan" "$SBIN_DIR/"
   fi
@@ -588,8 +588,12 @@ configure_units() {
   systemctl enable spotify-dac-volume.service
 
   # the network watcher starts the device hotspot when there is no network (only when the user chose it)
-  if [ "$HOTSPOT_ENABLED" = yes ]; then systemctl enable --now spotify-dac-netwatch.service
-  else systemctl disable --now spotify-dac-netwatch.service 2>/dev/null || true; fi
+  if [ "$HOTSPOT_ENABLED" = yes ]; then
+    systemctl enable spotify-dac-netwatch.service
+    systemctl restart spotify-dac-netwatch.service   # one that runs already must take the new code
+  else
+    systemctl disable --now spotify-dac-netwatch.service 2>/dev/null || true
+  fi
 }
 
 install_soloist() {

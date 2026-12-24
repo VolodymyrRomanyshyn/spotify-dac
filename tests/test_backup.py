@@ -1,0 +1,336 @@
+"""Tests for bin/dac-backup in a folder that stands for the disk of a box, with a systemctl that only writes down."""
+import json
+import os
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOL = Path(__file__).resolve().parents[1] / "bin" / "dac-backup"
+
+SYSTEMCTL = """#!/bin/sh
+echo "$*" >> "$LOG"
+case "$1 $2" in
+  "is-enabled nespi-fan"|"is-enabled spotify-dac-airplay") echo disabled ;;
+  "is-enabled "*) echo enabled ;;
+  "is-active nespi-fan") echo inactive ;;
+  "is-active "*) echo active ;;
+esac
+"""
+
+
+class BackupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve() / "disk"
+        self.log = Path(self.temp.name) / "systemctl.log"
+        tools = Path(self.temp.name) / "tools"
+        tools.mkdir()
+        for name, text in {"systemctl": SYSTEMCTL, "nmcli": "#!/bin/sh\n", "netplan": "#!/bin/sh\n"}.items():
+            (tools / name).write_text(text)
+            (tools / name).chmod(0o755)
+        self.tools = tools
+        self.env = dict(os.environ, SPOTIFY_DAC_ROOT=str(self.root), LOG=str(self.log), PATH=f"{tools}:/usr/bin:/bin")
+        for name, text in {"etc/spotify-dac/config": 'DEVICE_NAME="Kitchen"\n', "etc/spotify-dac/radio.json": "[1]",
+                           "var/lib/soloist/settings/login": "the login", "var/lib/spotify-dac/volume.json": "{}",
+                           "opt/spotify-dac/web/server.py": "old code", "usr/local/bin/soloist": "old soloist",
+                           "usr/local/sbin/dac-update": "old updater", "etc/systemd/system/soloist.service": "old unit",
+                           "etc/systemd/system/spotify-dac-web.service": "u", "etc/systemd/system/nespi-power.service": "u",
+                           "etc/systemd/system/nespi-fan.service": "u", "etc/systemd/system/spotify-dac-airplay.service": "u",
+                           "boot/firmware/config.txt": "dtoverlay=old\n", "etc/netplan/90-home.yaml": "home, old password",
+                           "etc/hostname": "not part of the project"}.items():
+            self.write(name, text)
+        (self.root / "etc/spotify-dac/config").chmod(0o640)
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def read(self, name):
+        return (self.root / name).read_text()
+
+    def tool(self, *args, code=0, answer=""):
+        done = subprocess.run([sys.executable, str(TOOL), *args], env=self.env, capture_output=True, text=True, input=answer)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def stored(self):
+        return sorted((self.root / "var/backups/spotify-dac").glob("*.tar.gz*"))
+
+    def test_everything_comes_back(self):
+        self.tool()
+        for name, text in {"etc/spotify-dac/config": "broken", "var/lib/soloist/settings/login": "", "opt/spotify-dac/web/server.py": "new",
+                           "opt/spotify-dac/web/new_file.py": "new", "usr/local/bin/soloist": "new", "usr/local/sbin/dac-status": "new",
+                           "etc/systemd/system/soloist.service": "new"}.items():
+            self.write(name, text)
+        (self.root / "etc/spotify-dac/radio.json").unlink()
+        self.tool("--restore", "latest", "--yes")
+        self.assertEqual(self.read("etc/spotify-dac/config"), 'DEVICE_NAME="Kitchen"\n')
+        self.assertEqual(stat.S_IMODE((self.root / "etc/spotify-dac/config").stat().st_mode), 0o640)
+        self.assertEqual(self.read("etc/spotify-dac/radio.json"), "[1]")
+        self.assertEqual(self.read("var/lib/soloist/settings/login"), "the login")
+        self.assertEqual(self.read("opt/spotify-dac/web/server.py"), "old code")
+        self.assertEqual(self.read("usr/local/bin/soloist"), "old soloist")
+        self.assertEqual(self.read("etc/systemd/system/soloist.service"), "old unit")
+        for later in ("opt/spotify-dac/web/new_file.py", "usr/local/sbin/dac-status"):
+            self.assertFalse((self.root / later).exists(), later)
+        left = [p for p in self.root.rglob("*") if "restore" in p.name and not p.name.endswith("-before-restore.tar.gz")]
+        self.assertEqual(left, [])
+
+    def test_the_services_are_as_they_were(self):
+        self.tool()
+        self.log.write_text("")
+        self.tool("--restore", "latest", "--yes")
+        calls = self.log.read_text().splitlines()
+        stop = next(call for call in calls if call.startswith("stop"))
+        self.assertIn("soloist", stop)
+        self.assertNotIn("nespi-power", stop)  # it keeps the case powered
+        for call in ("daemon-reload", "enable soloist", "restart soloist", "restart nespi-power", "disable nespi-fan"):
+            self.assertIn(call, calls)
+        self.assertNotIn("restart nespi-fan", calls)
+        self.assertNotIn("restart spotify-dac-airplay", calls)
+
+    def test_only_root_can_read_it_and_it_holds_only_our_files(self):
+        self.tool()
+        path, = self.stored()
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+        with tarfile.open(path) as tar:
+            self.assertNotIn("etc/hostname", tar.getnames())
+
+    def test_a_restore_can_be_undone(self):
+        self.tool()
+        self.write("etc/spotify-dac/config", "the state before the restore")
+        first = self.stored()[0].name
+        self.tool("--restore", first, "--yes")
+        self.assertEqual(len(self.stored()), 2)
+        self.tool("--restore", next(p.name for p in self.stored() if p.name != first), "--yes")
+        self.assertEqual(self.read("etc/spotify-dac/config"), "the state before the restore")
+
+    def test_the_networks_only_when_asked_and_later_ones_stay(self):
+        self.tool()
+        self.write("etc/netplan/90-home.yaml", "home, new password")
+        self.write("etc/netplan/91-phone.yaml", "phone")
+        name = self.stored()[0].name
+        self.tool("--restore", name, "--yes")
+        self.assertEqual(self.read("etc/netplan/90-home.yaml"), "home, new password")
+        self.tool("--restore", name, "--yes", "--wifi")
+        self.assertEqual(self.read("etc/netplan/90-home.yaml"), "home, old password")
+        self.assertEqual(self.read("etc/netplan/91-phone.yaml"), "phone")
+
+    def break_the_boot_partition(self):
+        """An error in the middle of a restore: a folder is in the way of the copy."""
+        (self.root / "boot/firmware/config.txt.restore/x").mkdir(parents=True)
+        self.write("boot/firmware/config.txt", "dtoverlay=new\n")
+
+    def test_after_an_error_the_services_run_and_latest_is_still_the_good_one(self):
+        self.tool()
+        self.write("etc/spotify-dac/config", "broken")
+        self.break_the_boot_partition()
+        self.log.write_text("")
+        text = self.tool("--restore", "latest", "--yes", code=1)
+        self.assertIn("did not finish", text)
+        self.assertIn("restart soloist", self.log.read_text().splitlines())
+        self.assertFalse((self.root / "var/backups/spotify-dac/.restore").exists())
+        (self.root / "boot/firmware/config.txt.restore/x").rmdir()
+        (self.root / "boot/firmware/config.txt.restore").rmdir()
+        self.tool("--restore", "latest", "--yes")
+        self.assertEqual(self.read("etc/spotify-dac/config"), 'DEVICE_NAME="Kitchen"\n')
+
+    def cut_off_at(self, command, signals="TERM"):
+        """From now on the restore gets a signal when it runs this command, for example "netplan generate"."""
+        tool, first = command.split()
+        kill = "".join(f"kill -{name} $PPID; " for name in signals.split())
+        body = SYSTEMCTL if tool == "systemctl" else "#!/bin/sh\n"
+        (self.tools / tool).write_text(body + f'[ "$1" = "{first}" ] && {{ {kill}sleep 0.2; }}; exit 0\n')
+
+    def undo_command(self, text):
+        return [line.split("sudo dac-backup ")[1].split() for line in text.splitlines()
+                if "To undo it:" in line or "Or go back" in line][-1]
+
+    def test_undo_after_an_interrupted_restore_leads_to_the_state_before_the_first_one(self):
+        self.tool()
+        self.write("etc/spotify-dac/config", "MINE")
+        self.cut_off_at("netplan generate")  # everything but the networks is restored by then
+        for _ in range(4):
+            text = self.tool("--restore", "latest", "--yes", "--wifi", code=1)
+            self.assertEqual(self.read("etc/spotify-dac/config"), 'DEVICE_NAME="Kitchen"\n')
+        first = self.undo_command(text)
+        self.tool()  # an ordinary backup does not delete it either
+        (self.tools / "netplan").write_text("#!/bin/sh\n")
+        text = self.tool("--restore", "latest", "--yes", "--wifi")
+        self.assertEqual(self.undo_command(text), first)
+        self.tool(*first, "--yes")
+        self.assertEqual(self.read("etc/spotify-dac/config"), "MINE")
+        # that one is finished: the next undo is an ordinary one again
+        self.write("etc/spotify-dac/config", "LATER")
+        self.tool(*self.undo_command(self.tool("--restore", "latest", "--yes")), "--yes")
+        self.assertEqual(self.read("etc/spotify-dac/config"), "LATER")
+
+    def test_many_failed_restores_do_not_push_out_the_good_backup(self):
+        self.tool()
+        good = self.stored()[0]
+        self.cut_off_at("netplan generate")
+        for _ in range(7):
+            self.tool("--restore", "latest", "--yes", "--wifi", code=1)
+        self.assertTrue(good.exists())
+        self.assertLessEqual(len(self.stored()), 4)
+
+    def test_a_signal_at_any_moment_leaves_the_services_running(self):
+        self.tool()
+        running = ["restart soloist", "restart spotify-dac-web", "restart nespi-power"]
+        for command, signals in (("systemctl stop", "INT"), ("systemctl stop", "TERM INT"), ("netplan generate", "INT"),
+                                 ("systemctl daemon-reload", "TERM"), ("systemctl restart", "INT TERM")):
+            with self.subTest(command, signals=signals):
+                self.log.write_text("")
+                self.cut_off_at(command, signals)
+                subprocess.run([sys.executable, str(TOOL), "--restore", "latest", "--yes", "--wifi"], env=self.env,
+                               capture_output=True, check=False,
+                               # tests that run in the background ignore Ctrl-C, and so would the tool
+                               preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+                calls = self.log.read_text().splitlines()
+                self.assertEqual([call for call in running if call not in calls], [])
+
+    def test_after_an_error_a_newer_service_runs_again(self):
+        (self.tools / "systemctl").write_text(
+            SYSTEMCTL.replace('"is-enabled nespi-fan"', '"is-enabled nespi-fan"|"is-enabled spotify-dac-netwatch"'))
+        self.tool()
+        (self.tools / "systemctl").write_text(SYSTEMCTL)
+        self.write("etc/systemd/system/spotify-dac-netwatch.service", "newer than the backup")
+        self.break_the_boot_partition()
+        self.log.write_text("")
+        self.tool("--restore", "latest", "--yes", code=1)
+        calls = self.log.read_text().splitlines()
+        self.assertIn("enable spotify-dac-netwatch", calls)
+        self.assertIn("restart spotify-dac-netwatch", calls)
+
+    def test_a_soloist_that_waits_for_its_next_try_is_started_and_an_update_is_not(self):
+        self.write("etc/systemd/system/spotify-dac-boot-update.service", "u")
+        (self.tools / "systemctl").write_text(SYSTEMCTL.replace("echo active", "echo activating"))
+        self.tool()
+        self.log.write_text("")
+        self.tool("--restore", "latest", "--yes")
+        calls = self.log.read_text().splitlines()
+        self.assertIn("restart soloist", calls)
+        self.assertNotIn("restart spotify-dac-boot-update", calls)
+
+    def test_the_rest_of_a_backup_that_was_cut_off_is_removed(self):
+        store = self.root / "var/backups/spotify-dac"
+        store.mkdir(parents=True)
+        (store / "20240101-000000.tar.gz.new").write_text("half")
+        self.tool()
+        self.assertEqual(len(self.stored()), 1)
+
+    def test_the_stop_of_soloist_can_have_the_update_lock(self):
+        """systemctl stop runs dac-update, which waits for the lock: a restore that holds it blocks itself."""
+        self.tool()
+        check = """import fcntl, sys; fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)"""
+        (self.tools / "systemctl").write_text(SYSTEMCTL + f"""case "$1" in stop|restart)
+  {sys.executable} -c '{check}' "$SPOTIFY_DAC_ROOT/run/spotify-dac-update.lock" 2>/dev/null || echo "BLOCKED $1" >> "$LOG" ;; esac\n""")
+        self.tool("--restore", "latest", "--yes")
+        self.assertNotIn("BLOCKED", self.log.read_text())
+
+    def test_a_stop_from_outside_still_starts_the_services(self):
+        self.tool()
+        self.log.write_text("")
+        (self.tools / "systemctl").write_text(SYSTEMCTL + '[ "$1" = stop ] && kill -HUP $PPID && kill -TERM $PPID; sleep 0.1\n')
+        self.tool("--restore", "latest", "--yes", code=1)
+        self.assertIn("restart soloist", self.log.read_text().splitlines())
+
+    def test_wrong_rights_are_repaired(self):
+        (self.root / "usr/local/sbin/dac-update").chmod(0o755)
+        self.tool()
+        (self.root / "usr/local/sbin/dac-update").chmod(0o600)
+        self.tool("--restore", "latest", "--yes")
+        self.assertEqual(stat.S_IMODE((self.root / "usr/local/sbin/dac-update").stat().st_mode), 0o755)
+
+    def test_the_tool_itself_and_a_service_that_came_later(self):
+        self.tool()
+        self.write("usr/local/sbin/dac-backup", "the tool")
+        self.write("etc/systemd/system/spotify-dac-netwatch.service", "later")
+        self.write("etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "later")
+        self.assertIn("sudo reboot", self.tool("--restore", "latest", "--yes"))
+        self.assertEqual(self.read("usr/local/sbin/dac-backup"), "the tool")
+        self.assertFalse((self.root / "etc/systemd/system/spotify-dac-netwatch.service").exists())
+        self.assertIn("disable spotify-dac-netwatch", self.log.read_text().splitlines())
+
+    def test_a_clock_that_went_back_does_not_delete_the_new_backup(self):
+        store = self.root / "var/backups/spotify-dac"
+        store.mkdir(parents=True)
+        for day in range(1, 6):
+            (store / f"2099010{day}-120000.tar.gz").touch()
+        self.assertIn("Saved", self.tool())
+        self.assertEqual(len([p for p in self.stored() if not p.name.startswith("2099")]), 1)
+
+    def test_a_changed_boot_file_asks_for_a_restart(self):
+        self.tool()
+        self.assertNotIn("sudo reboot", self.tool("--restore", "latest", "--yes"))
+        self.write("boot/firmware/config.txt", "dtoverlay=new\n")
+        self.assertIn("sudo reboot", self.tool("--restore", "latest", "--yes"))
+        self.assertEqual(self.read("boot/firmware/config.txt"), "dtoverlay=old\n")
+
+    def test_a_no_changes_nothing(self):
+        self.tool()
+        self.write("etc/spotify-dac/config", "changed")
+        self.tool("--restore", "latest", code=1, answer="no\n")
+        self.assertEqual(self.read("etc/spotify-dac/config"), "changed")
+
+    def test_a_damaged_backup_changes_nothing(self):
+        self.tool()
+        path = self.stored()[0]
+        whole = path.read_bytes()
+        self.write("etc/spotify-dac/config", "changed")
+        middle = len(whole) // 2
+        for damaged in (whole[:-40], whole[:-4], whole[:middle], whole[:middle] + b"XXXX" + whole[middle + 4:], b""):
+            path.write_bytes(damaged)
+            self.assertIn("nothing was changed", self.tool("--restore", "latest", "--yes", code=1))
+            self.assertEqual(self.read("etc/spotify-dac/config"), "changed")
+
+    def make_archive(self, manifest, extra=None):
+        store = self.root / "var/backups/spotify-dac"
+        store.mkdir(parents=True, exist_ok=True)
+        folder = Path(self.temp.name) / "made"
+        folder.mkdir()
+        (folder / "manifest.json").write_text(json.dumps(manifest))
+        with tarfile.open(store / "20200101-000000.tar.gz", "w:gz") as tar:
+            tar.add(folder / "manifest.json", "manifest.json")
+            if extra:
+                tar.add(folder / "manifest.json", extra)
+
+    def test_a_backup_of_another_box_is_refused(self):
+        self.make_archive({"version": 1, "host": "another-box", "absent": [], "units": {}})
+        self.assertIn("not from this box", self.tool("--restore", "latest", "--yes", code=1))
+
+    def test_an_archive_with_other_files_is_refused(self):
+        self.make_archive({"version": 1, "host": socket.gethostname(), "absent": [], "units": {}}, "etc/passwd")
+        self.assertIn("unexpected file", self.tool("--restore", "latest", "--yes", code=1))
+        self.assertFalse((self.root / "etc/passwd").exists())
+
+    def test_the_newest_five_are_kept(self):
+        for _ in range(7):
+            self.tool()
+        names = [path.name for path in self.stored()]
+        self.assertEqual(len(names), 5)
+        self.assertEqual(sorted(line.split()[0] for line in self.tool("--list").splitlines()), names)
+
+    def test_the_second_backup_of_a_second_is_the_newer_one(self):
+        store = self.root / "var/backups/spotify-dac"
+        store.mkdir(parents=True)
+        for name in ("20261224-120000.tar.gz", "20261224-120000-2.tar.gz", "20261224-120000-10.tar.gz"):
+            (store / name).touch()
+        order = [line.split()[0] for line in self.tool("--list").splitlines()]
+        self.assertEqual(order, ["20261224-120000-10.tar.gz", "20261224-120000-2.tar.gz", "20261224-120000.tar.gz"])
+
+    def test_no_backup(self):
+        self.assertIn("no such backup", self.tool("--restore", "latest", "--yes", code=1))
+
+
+if __name__ == "__main__":
+    unittest.main()

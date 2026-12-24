@@ -1,0 +1,3 @@
+#!/bin/sh
+# the updater, asked for a check: a newer build is there
+printf "newer\nsoloist 2.2.0.1 build 1 (test)\n" > "$FAKEBOX/state/soloist.check"

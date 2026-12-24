@@ -13,7 +13,7 @@ The hotspot starts in two ways:
 - **Automatic:** no Wi-Fi and no Ethernet for `HOTSPOT_FALLBACK_SECONDS` (default 60, 60 to 300).
 - **Reset button:** press and hold for 5 seconds.
 
-It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are retried every 5 minutes.
+It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are retried every 5 minutes, but not within 3 minutes after somebody used the setup page, and not when the user asked for the hotspot. After the user turns it off, the box has the whole fallback time to join a network before the hotspot starts again.
 
 ## Saved networks, priority and switching
 
@@ -44,7 +44,7 @@ It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are re
 ## Setup page on port 80 (hotspot only)
 
 - Serves the Wi-Fi page and every Wi-Fi API route (the same list as on the main web server, `web/api/wifi.py` ROUTES), without a login. The hotspot password protects the link.
-- Every other address redirects to `http://10.42.0.1/network.html`, so a phone that joins the hotspot opens the page by itself.
+- Every other address redirects to `http://10.42.0.1/network.html`, so a phone that joins the hotspot opens the page by itself. For this, every name must lead to the box: the start of the hotspot writes `/etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf` for NetworkManager's DNS server.
 - The port-80 server runs only while the hotspot is on.
 
 ## Reset button

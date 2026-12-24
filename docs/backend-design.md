@@ -1,0 +1,245 @@
+# The new backend and installer
+
+Status: **proposal, waiting for a decision** (2026-12-24). Nothing here is built yet. What exists today, and what is weak:
+[backend-features.md](backend-features.md) (the numbers in brackets, like (5), are from its list).
+
+"Installation progress" is read in both ways: a new installation **process**, and a clear display of its **progress**.
+
+## 1. In short
+
+- **One installer engine** for the first installation, updates, going back and uninstalling. The Update button in the app then
+  installs everything, not only the pages (5).
+- **Each version in its own folder.** Changing the version is one step, and the box goes back by itself when the new one does not work (6).
+- **One list of settings,** with the default and the rule of each. Everything reads it (9).
+- **The player listens instead of asking** every 2 seconds (11).
+- **The web server is not root any more.** A small helper does the few things that need root (16).
+- The app looks and works as now. The settings files, the Spotify login and the Wi-Fi networks stay where they are.
+
+Python's standard library stays the only thing the backend needs, and there is still no build step.
+
+## 2. Structure
+
+```
+install.sh              short: checks root and Python, then starts dac/setup
+bootstrap.sh            as now: git, clone, install.sh
+dac/                    the backend, one Python package
+  settings.py           the list of settings: default, rule, what to restart. The only reader and writer of the config
+  paths.py              every path and service name, once
+  player.py             which source has the DAC, and the shared volume with its start guard
+  sources/              spotify.py, radio.py, airplay.py: each has start, stop, now, set_volume
+  audio.py              PipeWire: the DAC as output at 100%, and which streams play
+  stations.py           my stations and the catalogs
+  network/              rules, nmcli, hotspot, setup page
+  hardware.py           rules for pins, case, fan
+  status.py             the status answer
+  web/                  server, routes, sign-in
+  helper/               the part that runs as root: a fixed list of actions
+  setup/                installer engine, its steps, questions, versions
+  updates.py            Soloist and system packages
+  cli.py                the "dac" command
+hardware/               nespi-power, nespi-fan: small programs that work when everything else is stopped
+units/                  systemd, PipeWire, WirePlumber and NetworkManager files
+web/static/             the app, unchanged
+radio/                  catalogs and starter list, unchanged
+tests/                  one file for each module
+```
+
+Rule for imports: `web` uses `player`, `player` uses `sources`, `sources` use `audio` and `settings`. Never the other way.
+
+## 3. Services
+
+| Service | Runs as | What |
+|---|---|---|
+| `soloist` | `soloist` | as now; keeps its name, user and folder, because the Spotify login is there |
+| `spotify-dac-web` | `soloist` (was root) | app, API, player, volume |
+| `spotify-dac-helper` (new) | root | the actions below, and the hotspot watcher |
+| `spotify-dac-radio` (new) | `soloist` session | the `mpv` of the station: music goes on when the web service restarts (13) |
+| `spotify-dac-airplay` | `soloist` session | as now, never at boot |
+| `nespi-power`, `nespi-fan` | root | as now |
+| the two boot update services | root | as now |
+
+`spotify-dac-volume` and `spotify-dac-netwatch` are not needed any more: `audio.py` sets the DAC each time it appears, also a
+USB DAC that is switched on late (4), and the helper watches the network.
+
+**How root actions run.** The web service sends a named action to the helper over a local socket that only the user `soloist` can
+open. The helper checks every value again with the same rules, and there is no action "run this command". The actions: save settings,
+save a key or password, turn a source on or off, the Wi-Fi actions, apply case and fan, check and start an update, go back to the
+previous version. No sudo and no password is involved.
+
+## 4. Settings and state
+
+| Kind | Where | Who writes |
+|---|---|---|
+| Settings | `/etc/spotify-dac/config`, **same file and format** | helper, installer |
+| Secrets | `soloist.env`, `hotspot.env`, `web.json`, certificate: same files | helper, installer |
+| My stations | `/var/lib/spotify-dac/app/stations.json` (copied from `radio.json`), last 10 backups | web service |
+| Volume | `/var/lib/spotify-dac/app/volume.json` | web service |
+| Updates | `/var/lib/spotify-dac/updates.json`: one record for each of app, Soloist, packages | installer engine |
+| Until the next boot | `/run/spotify-dac/` | its one owner |
+
+`settings.py` has for each key: default, rule, hint text, who may change it (app or installer), and which service restarts. The
+installer's questions, the answer of `/api/config`, the checks and `config.example` all come from it. A test fails when a key is
+used anywhere that is not in the list.
+
+**Choice: keep the config format.** JSON would be a little cleaner, but systemd reads today's file directly, nothing has to be
+converted on the two boxes, and the old version can still read it when we go back.
+
+## 5. Player
+
+- One long connection to Soloist's events gives song, state, position and volume. A slow check every 30 s covers a lost event.
+  PipeWire and `mpv` also report by themselves.
+- `/api/now` then answers from memory and starts no process. Connections stay open between requests, so there is not a new TLS
+  handshake every 2 seconds.
+- The rules between sources (2.5 in the inventory) and for the volume (2.6) become one table in `player.py`. They are tested without
+  a Pi, with the special cases of today: start guard, five tries, "the newest choice wins", failback.
+- A station counts as started when `mpv` says so, not after 4 s (14).
+
+## 6. API
+
+**All 35 routes that the app uses stay, with the same answers.** The 7 unused ones go. New: `POST /api/code/rollback`.
+
+The server refuses a change that comes from another website (17), with a check of the `Origin` and `Host` headers. The app needs no
+change for it.
+
+### Changes in the app
+
+1. Updates: names for the new steps ("Installing packages", "Checking the new version", "Going back").
+2. Updates: the text "run this on the Pi" goes away, or says "restart the box" when the boot config changed.
+3. Updates: a button "Go back to the previous version". *Optional.*
+4. Appearance: the accent colours come from the server, not from a second list. Looks the same.
+
+## 7. Installation
+
+### Folders
+
+```
+/opt/spotify-dac/versions/<commit>/    a complete version
+/opt/spotify-dac/current               points to the version in use
+/opt/spotify-dac/previous              the one before
+```
+
+### Steps
+
+Each step has a name, a **check** ("is it already so?") and an **action**. A step that is fine is skipped, so a second run is quick,
+restarts nothing that did not change, and continues where the last one stopped.
+
+| # | Step | Runs again only when |
+|---|---|---|
+| 1 | Check the system: OS, 64 bit, free space, internet | always, quick |
+| 2 | Save a backup | something will change |
+| 3 | Packages | one is missing |
+| 4 | User and sound session | missing |
+| 5 | Settings and secrets | changed |
+| 6 | Copy the new version and test that it starts | new version |
+| 7 | System files: services, sound, network | one differs |
+| 8 | Boot config | differs; then a reboot is needed |
+| 9 | Soloist | missing or too old |
+| 10 | Switch to the new version, restart what changed | something changed |
+| 11 | Check that everything runs | always |
+
+### Progress and errors
+
+In the terminal:
+
+```
+Spotify DAC installer                                     log: /var/log/spotify-dac-install.log
+ [ 1/11] Check the system                 ok
+ [ 2/11] Save a backup                    ok
+ [ 3/11] Packages                         installing mpv (2 of 3) ... 0:41
+```
+
+- Raw output goes to the log. The current step shows what it does and for how long.
+- On an error: which step, the reason in plain words, the last lines of the log, and what to do. Nothing is switched before step 10,
+  so the old version goes on playing.
+- At the end: the address of the app, what was changed, and whether a restart is needed.
+- The same progress is written to a file, and the app shows it on Settings > Updates.
+
+### Questions
+
+As now, in the same dialogs, but only on the first installation. Later runs show the summary, with "Install" and "Change
+settings". `--config my.conf` stays. Rarely changed values (reset hold, sync time, fan temperatures) are not asked.
+
+### Update, going back, uninstalling
+
+- **Update:** the button, or `sudo dac update`. It runs all steps in its own service, so it survives the restart of the app.
+- **Goes back by itself** when step 11 does not succeed within 60 s: app, helper, and Soloist when it is on. By hand: the button, or
+  `sudo dac rollback`. New packages stay installed; that does no harm.
+- **A power cut** in the middle: before step 10 nothing has changed. After it, the helper finishes the work at the next boot.
+- **The power switch** during an update waits for it (30 minutes at most, as now).
+- **Soloist:** asks Spotify's server for the mark of the file (one small request) and downloads only a new one (15). A build that does
+  not start is replaced by the previous one.
+- **Uninstall:** the same steps backwards. Keeps settings and login; `--purge` removes them. Packages stay, as now.
+
+**Choice: an engine in Python, not in Bash.** The steps, the checks and the progress can be tested without a Pi, and the app uses the
+same code. Python is part of Raspberry Pi OS. `install.sh` stays as the command to run.
+
+## 8. Tests
+
+1. **Before the first change:** a test for each of the 35 routes that records the form of its answer. It must pass on the old and the
+   new code.
+2. **The special cases** in the inventory: the tests of today move to the file of their module. None is deleted without a reason in the commit.
+3. **Installer:** runs into an empty folder with fake `apt`, `systemctl` and `nmcli`: first run, second run (must change nothing), an
+   error in each step, power cut, going back, uninstall.
+4. **On rpi-2:** a script for each phase, and a list to try by hand (phone, AirPlay, power switch, hotspot).
+5. **Measured before and after:** CPU while idle, today about 25% of one core for our two services. Target: under 3%.
+   `/api/status` under 0.3 s.
+
+## 9. Phases
+
+Each phase is one branch: test on rpi-2, review, merge after a yes.
+
+| # | Phase | What you notice | Test on rpi-2 |
+|---|---|---|---|
+| 0 | **Safety net.** Route tests, a backup command, and the hotspot faults (1) and (2) | the hotspot stays on, and the setup page opens by itself | hotspot with a phone; backup and restore |
+| 1 | **Installer and versions.** Engine, steps, progress, going back, uninstall. The backend code only moves | progress display; the button updates everything | install, install again, update, break it on purpose, go back |
+| 2 | **Settings.** One list, one reader and writer | nothing; case and fan can be turned on later (3) | all settings, case and pins |
+| 3 | **Player.** Events, sources, volume, the radio in its own service | faster start of a station, a cooler box, no gap in the radio during an update | every row of 2.5 and 2.6, a long evening of music |
+| 4 | **Helper.** The web server without root, network code, origin check, API key off the command line | Wi-Fi screen opens faster | Wi-Fi, hotspot, sign-in, updates |
+| 5 | **Updates and cleaning up.** Soloist and packages in Python, old files removed, docs | the Soloist check takes a moment, not a minute | updates at power off and from the app |
+| 6 | **rpi-1** | the same as on rpi-2 | see below |
+
+The order is chosen for safety: versions and going back come first, so each later phase can be undone with one command.
+
+## 10. Moving the two boxes
+
+**What stays without any conversion:** settings, API key, password, certificate and address of the app, hotspot password, Wi-Fi
+networks (NetworkManager has them; the installer does not touch them), Spotify login (`/var/lib/soloist`). Stations and volume are copied; the
+old files stay.
+
+**For each box:**
+
+1. Backup into `/var/backups/spotify-dac/`, readable by root only: `/etc/spotify-dac`, `/var/lib/spotify-dac`, `/var/lib/soloist`, the
+   Wi-Fi profiles, the boot config, the installed programs and services.
+2. `sudo bash install.sh` once in a terminal. You type the password. It is the last time sudo is needed for an update.
+3. The installer finds the old installation, asks nothing, and shows what it will do.
+4. Check: same name in Spotify without a new login, same stations, same Wi-Fi order, level 25% after a boot.
+5. If something is wrong: `sudo dac rollback` puts the old files and services back from the backup.
+
+**rpi-2** moves in phase 1 and gets each phase. **rpi-1** stays on today's version until phase 6 and moves once.
+
+- Its old Update button cannot half-install the new structure: it first tests that `web/server.py` starts, and that file is gone from
+  phase 1 on, so it answers "The new version does not start on this device". A test in phase 1 proves this with the old code.
+- rpi-1 has the only USB DAC and is a Pi 4, so rpi-2 cannot test that part. Its settings must be read before phase 1 ends, and its move
+  needs a quiet hour with you there.
+
+## 11. Decisions
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | Start with this design and these phases? | Yes |
+| 2 | Web server without root, with a helper? | **Yes.** It is open to the whole home network. It costs one more service and phase 4 |
+| 3 | When does rpi-1 move? | **Last, once.** Moving it with every phase would test the USB DAC earlier, but puts the box you use each day at risk six times |
+| 4 | Button "Go back to the previous version" in the app? | **Yes,** small. Without it, only `sudo dac rollback` |
+| 5 | Drop the installation without the web interface (`WEB_UI=no`)? | **Yes.** The radio, the shared volume and the hotspot setup need it |
+| 6 | Drop the 7 unused routes and the "graceful" power-off mode? | **Yes.** Nothing uses them |
+| 7 | System packages at most once a week by default? | **Yes,** from `fix/apt-upgrade-interval`. A box with its own value keeps it |
+
+Not in this redesign: Bluetooth. It can follow as one new source, from the branch `bluetooth-receiver`.
+
+## 12. Not known yet
+
+- Whether Soloist reports **every** change as an event. Phase 3 starts with a recording on rpi-2. If something is missing, that part stays
+  with asking, but less often.
+- Whether `soloist setup-api-key` works without a person typing. If not, the key stays on the command line.
+- How the hotspot behaves on the real box: the faults were found with simulated answers.
+- The settings of rpi-1: it was not reachable on 2026-12-24.

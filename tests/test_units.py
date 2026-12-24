@@ -49,6 +49,10 @@ class ApiKeyTests(unittest.TestCase):
 
 class ConfigWriteTests(unittest.TestCase):
     def setUp(self):
+        # set here too: another test file may have imported the module first, with its own path
+        patch = unittest.mock.patch.object(common, "CONFIG_FILE", Path(_TMP) / "config")
+        patch.start()
+        self.addCleanup(patch.stop)
         common.CONFIG_FILE.write_text('DEVICE_NAME="Old"\nCASE="nespi"\n', encoding="utf-8")
 
     def test_changes_one_key_and_keeps_the_rest(self):

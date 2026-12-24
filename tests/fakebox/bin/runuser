@@ -1,0 +1,4 @@
+#!/bin/sh
+# runuser -u <user> -- <command>: runs it as the user of the test
+shift 3
+exec "$@"

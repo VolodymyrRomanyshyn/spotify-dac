@@ -108,10 +108,10 @@ class FakeBox(unittest.TestCase):
         unit = self.root / "etc/systemd/system/spotify-dac-setup.service"
         if "spotify-dac-setup" in self.services("enabled") and any(path.exists() for path in self.unfinished()):
             command = re.search(r"^ExecStart=/bin/sh -c '(.*)'$", unit.read_text(), re.M).group(1)
-            self.start("sh", "-c", re.sub(r"/(usr|var)/", rf"{self.root}/\1/", command), ok=None)
+            self.start("env", "SPOTIFY_DAC_AT_BOOT=1", "sh", "-c", re.sub(r"/(usr|var)/", rf"{self.root}/\1/", command), ok=None)
 
     def unfinished(self):
-        return self.root / "var/lib/spotify-dac-setup/switching.json", self.root / "var/backups/spotify-dac/.restoring"
+        return [self.root / name for name in ("var/lib/spotify-dac-setup/switching.json", "var/lib/spotify-dac-setup/undo.json", "var/backups/spotify-dac/.restoring")]
 
     def hook(self, call, *lines):
         """Python lines that run once, at a call of a system program that starts with this text."""
@@ -207,6 +207,10 @@ class FirstInstallation(FakeBox):
             self.answers.write_text(ANSWERS + wrong + "\n")
             self.assertIn(text, self.install(ok=False))
         self.assertEqual(self.snapshot(), before)
+
+    def test_pins_that_a_sound_card_uses_are_refused(self):
+        self.answers.write_text(ANSWERS.replace('AUDIO_OUTPUT="usb"', 'AUDIO_OUTPUT="hat"\nAUDIO_HAT_OVERLAY="iqaudio-dacplus"\nPOWER_PIN="3"\nRESET_PIN="2"'))
+        self.assertIn("used by the sound card", self.install(ok=False))
 
     def test_without_answers_and_without_a_terminal_it_says_so(self):
         self.assertIn("--config", self.start("bash", self.clone / "install.sh", ok=False))
@@ -427,14 +431,14 @@ class FailedUpdate(FakeBox):
     def test_a_setting_that_does_not_work_goes_back(self):
         before = self.snapshot()
         self.hook("systemctl restart nespi-power", "(root / 'opt/spotify-dac/current/bin/BROKEN').write_text('nespi-power\\n')")
-        self.answers.write_text('LED_PIN="15"\nSOLOIST_API_KEY="key-secret-2"\nWEB_PORT="9443"\n')
+        self.answers.write_text('LED_PIN="15"\nSOLOIST_API_KEY="key-secret-2"\nWEB_PORT="9443"\nHOTSPOT_PASSWORD="another-secret"\n')
         self.start("bash", self.clone / "install.sh", "--config", self.answers, ok=False)
         # the fake service does not run with any setting now: what counts is that the old ones are back, and tried
         (self.root / "opt/spotify-dac/current/bin/BROKEN").unlink()
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls().count("systemctl restart nespi-power"), 2)
         self.assertEqual(self.calls().count("systemctl restart soloist"), 2)
-        self.assertNotIn("key-secret", self.output + (self.root / "var/log/spotify-dac-install.log").read_text())
+        self.assertNotIn("-secret", self.output + (self.root / "var/log/spotify-dac-install.log").read_text())
 
     def test_after_an_early_error_the_next_run_still_restarts_what_uses_a_new_setting(self):
         self.answers.write_text('LED_PIN="15"\n')
@@ -563,6 +567,21 @@ class PowerCut(FakeBox):
                 self.assertNotEqual(self.version("previous"), git(self.github, "rev-parse", "HEAD")[:12])
                 self.assertEqual(self.record()["state"], "failed")
                 self.assertFalse(self.unfinished()[0].exists())
+
+    def test_before_the_switch_the_new_settings_go_back(self):
+        config = self.root / "boot/firmware/config.txt"
+        self.answers.write_text('LED_PIN="15"\nSOLOIST_API_KEY="key-secret-2"\nAUDIO_OUTPUT="hat"\nAUDIO_HAT_OVERLAY="iqaudio-dacplus"\nPOWER_PIN="17"\nRESET_PIN="27"\n')
+        (self.root / "usr/local/bin/soloist").unlink()
+        (self.fake / "cut").write_text("dac-update\n")
+        self.install(ok=False)
+        self.assertIn("iqaudio", config.read_text())
+        self.boot()
+        self.before.pop("usr/local/bin/soloist")
+        self.assertEqual(self.snapshot("opt/spotify-dac/versions"), self.before)
+        self.assertEqual(self.restarted(), {"nespi-power"})  # the music needs the restart that the boot settings need
+        self.assertTrue(self.record()["restart_box"])
+        self.assertIn("cut off", self.record()["reason"])
+        self.assertFalse(self.unfinished()[1].exists())
 
     def test_a_new_setting_that_does_not_work_goes_back_after_a_power_cut_too(self):
         self.answers.write_text('LED_PIN="15"\nSOLOIST_API_KEY="key-secret-2"\n')
@@ -694,21 +713,41 @@ class BoxFromBeforeTheVersions(FakeBox):
         self.install("--update", ok=False)
         self.boot()
         self.assertNotRegex(self.calls(), r"systemctl (stop|restart)[^\n]* spotify-dac-setup")
-        self.as_before()
+        self.as_before("etc/systemd/system/spotify-dac-setup.service")  # it was running
+        self.assertNotIn("spotify-dac-setup", self.services("enabled"))
+        self.assertEqual(self.record()["state"], "failed")
         self.assertIn("spotify-dac-web", self.services())
 
     def test_a_power_cut_while_the_backup_is_put_back(self):
         (self.root / "etc/systemd/system/spotify-dac-boot-apt.service").unlink()
         self.before = self.snapshot()
-        for call, kept in (("systemctl disable spotify-dac-boot-apt", ()),  # in the middle
-                           ("systemctl disable spotify-dac-setup", ("etc/systemd/system/spotify-dac-setup.service",))):  # the last file
+        for call in ("systemctl disable spotify-dac-boot-apt", "systemctl disable spotify-dac-setup"):  # in the middle, the last file
             with self.subTest(call):
                 self.install("--update")
                 (self.fake / "cut").write_text(call + "\n")
                 self.dac("rollback", "--yes", ok=False)
                 self.assertFalse((self.fake / "cut").exists())
                 self.boot()
-                self.as_before(*kept)
+                self.as_before("etc/systemd/system/spotify-dac-setup.service")
+                (self.root / "etc/systemd/system/spotify-dac-setup.service").unlink()
+
+    def test_a_restore_that_was_cut_off_does_not_undo_a_later_installation(self):
+        self.install("--update")
+        self.unfinished()[2].write_text((self.root / "opt/spotify-dac/previous-backup").read_text())
+        self.publish()
+        self.dac("update")
+        self.assertFalse(self.unfinished()[2].exists())
+
+    def test_a_restore_can_be_undone_with_the_command_that_it_prints(self):
+        (self.root / "usr/local/sbin/dac-backup").write_text("an older dac-backup")
+        self.install("--update")
+        version = self.version()
+        self.dac("rollback", "--yes")
+        log = (self.root / "var/log/spotify-dac-install.log").read_text()
+        name = re.findall(r"To undo it: sudo dac-backup --restore (\S+)", log)[-1]
+        self.start(sys.executable, "-B", self.root / "usr/local/sbin/dac-backup", "--restore", name, "--yes")
+        self.assertEqual(self.version(), version)
+        self.assertTrue((self.root / "usr/local/sbin/dac-backup").is_symlink())
 
     def test_with_the_app_turned_off_it_is_an_installation_too(self):
         shutil.rmtree(self.root / "opt/spotify-dac")

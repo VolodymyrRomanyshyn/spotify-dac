@@ -40,7 +40,7 @@ def main():
         sys.exit(f"Run it with sudo: sudo {'bash install.sh' if args.command == 'install' else 'dac ' + args.command}")
     if args.command == "status":
         os.execv(HERE / "bin/dac-status", ["dac-status"])
-    if args.command == "finish" and not paths.SWITCHING.exists():
+    if args.command == "finish" and not unfinished():
         return
     signal.signal(signal.SIGHUP, signal.SIG_IGN)  # a closed terminal does not stop it
     try:
@@ -55,7 +55,7 @@ def main():
 
 def run(args):
     """The lock is taken after the questions: the power switch waits for it."""
-    if paths.SWITCHING.exists():  # from a power cut, and the start of the box did not finish it
+    if unfinished():  # from a power cut, and the start of the box did not finish it
         with record.take():
             done = setup.finish(setup.Box())
         if args.command == "finish" or not done:
@@ -72,6 +72,10 @@ def run(args):
             setup.uninstall(setup.Box(), args.purge)
         return True
     return install(args)
+
+
+def unfinished():
+    return paths.SWITCHING.exists() or paths.UNDO.exists()
 
 
 def terminal():

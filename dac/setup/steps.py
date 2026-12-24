@@ -166,23 +166,21 @@ class Settings(Step):
     def do(self, box):
         with files.settings_lock():  # the app may save a setting at any moment
             old, new, text = settings.parse(files.read(paths.CONFIG) or ""), box.values, box.config_text()
+            box.changed_settings = {key for key, value in new.items() if old.get(key) != value} if old else set(new)
+            if old and box.changed_settings:
+                before = settings.complete(old, box.hostname)
+                box.remember(settings={key: before[key] for key in box.changed_settings})
             if files.read(paths.CONFIG) != text:
                 files.write(paths.CONFIG, text)
-        box.changed_settings = {key for key, value in new.items() if old.get(key) != value} if old else set(new)
-        if old and box.changed_settings:
-            before = settings.complete(old, box.hostname)
-            box.undo["settings"] = {key: before[key] for key in box.changed_settings}
         key = box.answers.get("SOLOIST_API_KEY") or box.old_key
         if not paths.API_KEY.exists() or key != box.old_key:
-            if box.was_installed:
-                box.undo["key"] = box.old_key
-            self.write_key(key)
+            self.write_secret(box, paths.API_KEY, f'SOLOIST_API_KEY="{key}"\n')
             box.changed_settings.add("SOLOIST_API_KEY")
         if self.hotspot_text(box) not in (None, files.read(paths.HOTSPOT)):
-            files.write(paths.HOTSPOT, self.hotspot_text(box), 0o600)
+            self.write_secret(box, paths.HOTSPOT, self.hotspot_text(box))
         password = self.password_text(box)
         if password is not None:
-            files.write(paths.PASSWORD, password, 0o600)
+            self.write_secret(box, paths.PASSWORD, password)
         if not (paths.CERTIFICATE.exists() and paths.CERTIFICATE_KEY.exists()):
             self.make_certificate(box)
         if not paths.STATIONS.exists():
@@ -190,9 +188,20 @@ class Settings(Step):
         if box.was_installed and box.changed_settings - {"SOURCE_DIR"}:
             box.changed.append("settings: " + ", ".join(sorted(box.changed_settings - {"SOURCE_DIR"})))
 
+    @classmethod
+    def write_secret(cls, box, path, text):
+        if box.was_installed:
+            box.remember(secrets={**box.undo.get("secrets", {}), path.name: files.read(path)})
+        cls.put_secret(path, text)
+
     @staticmethod
-    def write_key(key):
-        files.write(paths.API_KEY, f'SOLOIST_API_KEY="{key}"\n', 0o640, group=paths.SOLOIST_USER)
+    def put_secret(path, text):
+        if text is None:
+            files.remove(path)
+        elif path == paths.API_KEY:
+            files.write(path, text, 0o640, group=paths.SOLOIST_USER)
+        else:
+            files.write(path, text, 0o600)
 
     @staticmethod
     def make_certificate(box):
@@ -274,7 +283,7 @@ class BootConfig(Step):
 
     def do(self, box):
         text = self.wanted(box)
-        box.undo.update(boot=files.read(paths.boot_config()), boot_id=record.boot_id())
+        box.remember(boot=files.read(paths.boot_config()), boot_id=record.boot_id())
         self.write(text)
         box.reboot = True
         box.changed.append("boot settings")

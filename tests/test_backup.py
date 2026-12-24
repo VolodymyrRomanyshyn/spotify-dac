@@ -247,6 +247,15 @@ class BackupTests(unittest.TestCase):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertIn("Nothing was changed", waiting.communicate("no\n", timeout=20)[0])
 
+    def test_it_does_not_hold_the_backup_lock_while_it_waits_for_an_installation(self):
+        self.tool()
+        with open(self.root / "run/spotify-dac-setup.lock", "a") as setup:
+            fcntl.flock(setup, fcntl.LOCK_EX)
+            waiting = subprocess.Popen([sys.executable, str(TOOL), "--restore", "latest", "--yes"], env=self.env, stdout=subprocess.PIPE, text=True)
+            self.assertIn("An installation is running", waiting.stdout.readline())
+            self.assertIn("Saved", self.tool())  # what the installation does
+        self.assertIn("Done", waiting.communicate(timeout=60)[0])
+
     def test_a_stop_from_outside_still_starts_the_services(self):
         self.tool()
         self.log.write_text("")

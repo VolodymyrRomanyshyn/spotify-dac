@@ -11,6 +11,7 @@ The newest 5 are kept. Before a restore the present state is saved as well, as "
 can be undone; "latest" never means one of those. The time in the names is UTC.
 """
 import argparse
+import contextlib
 import fcntl
 import gzip
 import io
@@ -53,7 +54,7 @@ FILES = ["usr/local/bin/soloist", "boot/firmware/config.txt",
          "etc/NetworkManager/conf.d/99-spotify-dac-wifi.conf", "etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf"]
 # what goes on after a power cut in a restore: put back at the very end. The first backups do not know "dac" and its service.
 LAST = ("usr/local/sbin/dac-backup", "usr/local/sbin/dac", "etc/systemd/system/spotify-dac-setup.service")
-SWITCHING = "var/lib/spotify-dac-setup/switching.json"  # an update that was cut off; see dac/setup/versions.py
+SETUP = "var/lib/spotify-dac-setup"  # an installation that was cut off; see SWITCHING and UNDO in dac/paths.py
 # read only when the box or its sound starts
 NEEDS_REBOOT = ("boot/", "etc/pipewire/", "etc/wireplumber/", "etc/NetworkManager/conf.d/")
 
@@ -277,7 +278,7 @@ def put_back(stage, manifest, wifi):
         run("nmcli", "connection", "reload")
     os.sync()
     (ROOT / STORE / RESTORING).unlink(missing_ok=True)
-    (ROOT / SWITCHING).unlink(missing_ok=True)
+    shutil.rmtree(ROOT / SETUP, ignore_errors=True)
     os.sync()
     for name in LAST:
         changed += put_back_file(stage, manifest, name)
@@ -287,13 +288,17 @@ def put_back(stage, manifest, wifi):
 
 def put_back_file(stage, manifest, name):
     """[name] when it was another one."""
+    # This program stays as it is, unless it is the link of a version: an older one could not undo the restore.
+    if name.endswith("/dac-backup") and not (stage / name).is_symlink():
+        return []
     if os.path.lexists(stage / name):
         put = put_boot_file if name.startswith("boot/") else put_file
         return [name] if put(stage / name, ROOT / name) else []
-    # this program stays in any case: it is needed to undo the restore
-    if (name in manifest["absent"] or name in LAST) and not name.endswith("/dac-backup") and there(name):
+    if (name in manifest["absent"] or name in LAST) and there(name):
         if name.endswith(".service"):
             run("systemctl", "disable", Path(name).stem)
+            if name in LAST and os.environ.get("SPOTIFY_DAC_AT_BOOT"):
+                return []  # this program runs in it, see the file
         (ROOT / name).unlink()
         return [name]
     return []
@@ -372,12 +377,18 @@ def main():
             return
         say(f"Going on with the restore of {name}")
         args.restore, args.wifi, args.yes = name, "--wifi" in more, True
-    chosen = choose(args) if args.restore else None  # before the locks: the power switch waits for them
-    with take_lock("spotify-dac-backup.lock", "Another backup or restore is running, waiting for its end"):
-        if chosen and not os.environ.get("SPOTIFY_DAC_SETUP"):  # the setup holds its lock itself
-            with take_lock("spotify-dac-setup.lock", "An installation is running, waiting for its end"):
-                restore_command(args, *chosen)
-        elif chosen:
+    try:
+        chosen = choose(args) if args.restore else None  # before the locks: the power switch waits for them
+    except SystemExit:
+        if args.finish:
+            (ROOT / STORE / RESTORING).unlink(missing_ok=True)  # it will not work at the next start either
+        raise
+    if chosen and not os.environ.get("SPOTIFY_DAC_SETUP"):  # the setup holds its lock itself, and makes backups: so its lock is the first
+        setup_lock = take_lock("spotify-dac-setup.lock", "An installation is running, waiting for its end")
+    else:
+        setup_lock = contextlib.nullcontext()
+    with setup_lock, take_lock("spotify-dac-backup.lock", "Another backup or restore is running, waiting for its end"):
+        if chosen:
             restore_command(args, *chosen)
         else:
             path = make_backup()

@@ -119,6 +119,7 @@ def prepare_switch(target, restart, previous, undo=None, back=None, old_files=()
             "undo": undo or {}, "back": back, "remove": sorted((set(saved_system_files(now)) | set(old_files)) - set(wanted))}
     os.sync()  # the version itself first
     files.write(paths.SWITCHING, json.dumps(plan), 0o600)
+    paths.UNDO.unlink(missing_ok=True)  # it is in the plan now
     os.sync()
     return plan
 
@@ -150,6 +151,13 @@ def switch(box, plan):
 
 def switch_done():
     paths.SWITCHING.unlink(missing_ok=True)
+    os.sync()
+
+
+def settled():
+    """After a success: nothing that was cut off earlier is to be finished or undone any more."""
+    for path in (paths.UNDO, paths.RESTORING, paths.SWITCHING):
+        path.unlink(missing_ok=True)
     os.sync()
 
 

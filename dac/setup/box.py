@@ -1,4 +1,5 @@
 """One run of the setup: installing, updating, going back, or finishing a switch after a power cut."""
+import json
 import os
 import shutil
 import signal
@@ -45,9 +46,8 @@ class Box:
         if self.answers.get("SOLOIST_API_KEY"):
             self.answers["SOLOIST_API_KEY"] = "".join(self.answers["SOLOIST_API_KEY"].split())
         # only what is another value: a setting that the app changes while this runs must stay
-        self.given = {}
-        before = self.values
-        self.given = {key: value for key, value in given.items() if key in settings.SETTINGS and value not in ("", before[key])}
+        before = self.stored()
+        self.given = {key: value for key, value in given.items() if key in settings.SETTINGS and value not in ("", before.get(key))}
         if self.origin and (self.origin / ".git").exists():
             self.given["SOURCE_DIR"] = str(self.origin)
 
@@ -127,6 +127,12 @@ class Box:
                 self.warn(f"{name} does not run, and it did not run before. See: sudo journalctl -b -u {name}")
         return [name for name in running if name in self.active_before or name == "spotify-dac-web"]
 
+    def remember(self, **before):
+        """What was before a change, on the disk before the change: after a power cut the next start puts it back."""
+        self.undo.update(before)
+        files.write(paths.UNDO, json.dumps(self.undo), 0o600)
+        os.sync()
+
     def start_switch(self, target, restart, previous, **options):
         """From here on Ctrl-C would leave the box half switched."""
         signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -184,8 +190,7 @@ def install(box):
         return False
     versions.clean_up()
     run.write(state="installed", stage=None)
-    if box.switching:
-        versions.switch_done()
+    versions.settled()
     box.log.line("==== done")
     return True
 
@@ -233,6 +238,7 @@ def failed_early(box, run, reason):
         try:
             paths.SWITCHING.unlink(missing_ok=True)
             undo_settings(box, box.undo)
+            paths.UNDO.unlink(missing_ok=True)
             if box.old_files:
                 versions.save_system_files(box.version.id, box.old_files)
         except OSError as err:
@@ -250,11 +256,15 @@ def undo_settings(box, undo):
         with files.settings_lock():
             files.write(paths.CONFIG, settings.merge(files.read(paths.CONFIG) or "", undo["settings"]))
     box.given = {}
-    if "key" in undo:
-        Settings.write_key(undo["key"])
+    for name, text in undo.get("secrets", {}).items():
+        Settings.put_secret(paths.CONF / name, text)
     if undo.get("boot") and files.read(paths.boot_config()) != undo["boot"]:
         BootConfig.write(undo["boot"])
         box.reboot = undo["boot_id"] != record.boot_id()  # after a power cut the box has started with the new ones
+
+
+def settings_in(undo):
+    return set(undo.get("settings", ())) | ({"SOLOIST_API_KEY"} if paths.API_KEY.name in undo.get("secrets", ()) else set())
 
 
 def go_back(box, plan, reason):
@@ -265,7 +275,7 @@ def go_back(box, plan, reason):
         if saved:
             restore_backup(box, saved.strip())
         return bool(saved)
-    changed_settings = set(undo.get("settings", ())) | ({"SOLOIST_API_KEY"} if "key" in undo else set())
+    changed_settings = settings_in(undo)
     if old == bad and not undo:
         return False
     undo_settings(box, undo)
@@ -311,6 +321,7 @@ class Back(Step):
             versions.switch(box, box.start_switch(target, restarts_for(target), versions.linked(paths.CURRENT)))
             return f"ok, {target}"
         box.restoring = True
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         restore_backup(box, files.read(paths.PREVIOUS_BACKUP).strip())
         return "ok, the installation from before the versions"
 
@@ -334,15 +345,20 @@ def rollback(box):
         failed(box, run, err)
         return False
     run.write(state="installed", stage=None)
-    versions.switch_done()
+    if to_version:
+        versions.settled()
     return True
 
 
 # ---------- after a power cut ----------
 
 def finish(box):
-    """Goes on with a switch that was cut off. Runs when the box starts."""
+    """Goes on with a switch that was cut off, or puts back what was changed before one. Runs when the box starts."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     plan = versions.read_plan()
+    if plan is None:
+        undo_after_a_cut(box)
+        return True
     before = record.read() or {}
     new, old = source.read_version(versions.folder(plan["to"])), source.read_version(versions.folder(plan["from"] or "-"))
     run = Run(box, before.get("from") or (old.commit if old else None), new.commit if new else None, "switch")
@@ -363,6 +379,18 @@ def finish(box):
         run.write(state="installed", stage=None)
     versions.switch_done()
     return True
+
+
+def undo_after_a_cut(box):
+    """The switch had not begun: only settings, passwords and boot settings can be new."""
+    undo, now, old = json.loads(files.read(paths.UNDO)), versions.linked(paths.CURRENT), source.installed()
+    run = Run(box, old.commit if old else None, None, "settings")
+    undo_settings(box, undo)
+    if now:  # they are running already, with the new settings
+        services.apply(box, restarts_for(now, settings_in(undo)))
+    run.write(state="failed", reason="It was cut off in the middle. The box is as it was before.")
+    paths.UNDO.unlink(missing_ok=True)
+    os.sync()
 
 
 # ---------- the update from GitHub ----------

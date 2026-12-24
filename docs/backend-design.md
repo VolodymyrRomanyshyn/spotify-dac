@@ -1,6 +1,7 @@
 # The new backend and installer
 
-Status: **proposal, waiting for a decision** (2026-12-24). Nothing here is built yet. What exists today, and what is weak:
+Status: **approved** (2026-12-24, all recommendations of section 11). Phase 0 is done, phase 1 is on its branch. The rest is not
+built yet, and the structure below is the goal: today `files/` and `bin/` are still there. What there was before, and what is weak:
 [backend-features.md](backend-features.md) (the numbers in brackets, like (5), are from its list).
 
 "Installation progress" is read in both ways: a new installation **process**, and a clear display of its **progress**.
@@ -241,5 +242,14 @@ Not in this redesign: Bluetooth. It can follow as one new source, from the branc
 - Whether Soloist reports **every** change as an event. Phase 3 starts with a recording on rpi-2. If something is missing, that part stays
   with asking, but less often.
 - Whether `soloist setup-api-key` works without a person typing. If not, the key stays on the command line.
-- How the hotspot behaves on the real box: the faults were found with simulated answers.
-- The settings of rpi-1: it was not reachable on 2026-12-24.
+
+Answered since: the hotspot stays on and the setup page opens by itself (tested with a phone in phase 0). rpi-1 is a Pi 4B with a
+Topping E30 on USB, a NESPi case with a fan on GPIO 21, and all three sources on.
+
+What phase 1 does differently from the text above:
+
+- System files belong to a version: it has a list of them, and step 7 only prepares that list. Step 10 writes them. So going back
+  brings the old services too, and really nothing is touched before step 10.
+- There is no helper service yet (phase 4). The switch after a power cut is finished by `spotify-dac-setup.service`.
+- The box as it was before it had versions comes back only with `sudo dac rollback` in a terminal, not with the button, because its
+  settings and stations go back too.

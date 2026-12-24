@@ -3,7 +3,7 @@
 # Parameters (environment variables, all optional):
 #   DAC_API     web address on the Pi      (default https://127.0.0.1:8443)
 #   DAC_CONFIG  config file                (default /etc/spotify-dac/config)
-#   DAC_OPT     installed web folder       (default /opt/spotify-dac)
+#   DAC_OPT     installed versions         (default /opt/spotify-dac)
 # Changes the device name and the default volume only briefly, and puts them back.
 set -u
 API="${DAC_API:-https://127.0.0.1:8443}"
@@ -39,17 +39,11 @@ else
   bad "unit file $UNIT not found: test 1 skipped"
 fi
 
-echo "== 2. catalog update keeps the radio catalogs"
-before=$(ls "$OPT/radio" | wc -l)
-out=$(post '{"confirm":true}' /api/code/update)
-echo "   answer: $out"
-echo "$out" | grep -q '"ok": true' && ok "update accepted" || bad "update refused"
-sleep 10
-[ -d "$OPT/radio" ] && [ "$(ls "$OPT/radio" | wc -l)" = "$before" ] \
-  && ok "radio catalogs present ($before files)" || bad "radio catalogs missing or changed"
-[ ! -e "$OPT/radio.new" ] && [ ! -e "$OPT/radio.old" ] \
-  && ok "no leftover .new or .old folder" || bad "leftover .new or .old folder"
-systemctl is-active spotify-dac-web | grep -q "^active$" && ok "web service back after update" || bad "web service not back"
+echo "== 2. the version in use is complete, and the setup has nothing to do"
+[ -f "$OPT/current/version.json" ] && [ -f "$OPT/current/system.json" ] && ok "version $(basename "$(readlink "$OPT/current")")" || bad "no complete version in $OPT/current"
+[ ! -e /var/lib/spotify-dac/code.switching ] && ok "no unfinished switch" || bad "an unfinished switch"
+broken=$(find /usr/local/sbin -xtype l)
+[ -z "$broken" ] && ok "every program is there" || bad "links that lead nowhere: $broken"
 
 echo "== 3. overlapping saves do not lose other settings"
 keys_before=$(cut -d= -f1 "$CFG" | sort)

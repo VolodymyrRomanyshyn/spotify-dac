@@ -14,11 +14,11 @@ from pathlib import Path
 _TMP = tempfile.mkdtemp(prefix="dac-tests-")
 os.environ["SPOTIFY_DAC_CONFIG"] = str(Path(_TMP) / "config")
 os.environ["SPOTIFY_DAC_SECRET"] = str(Path(_TMP) / "soloist.env")
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from api import auth, common, config  # noqa: E402
-from api import radio  # noqa: E402
-from api.common import ApiError  # noqa: E402
+from dac.api import auth, common, config  # noqa: E402
+from dac.api import radio  # noqa: E402
+from dac.api.common import ApiError  # noqa: E402
 
 
 class DeviceNameTests(unittest.TestCase):
@@ -99,7 +99,7 @@ class WatcherLogTests(unittest.TestCase):
     def test_repeating_error_logs_one_traceback_then_one_line(self):
         import contextlib
         import io
-        from api import radio
+        from dac.api import radio
 
         class Stop(BaseException):  # not an Exception, so the watcher's own handler cannot catch it
             pass
@@ -132,19 +132,19 @@ class StationCheckTests(unittest.TestCase):
         return item
 
     def test_accepts_a_good_station(self):
-        from api import radio
+        from dac.api import radio
         cleaned = radio._check_station(self.good(genre="News"))
         self.assertEqual(cleaned["id"], "rmf-on")
         self.assertEqual(cleaned["genre"], "News")
 
     def test_accepts_a_local_logo_and_backup_addresses(self):
-        from api import radio
+        from dac.api import radio
         cleaned = radio._check_station(self.good(logo="/logos/rmf.png", fallback=["http://a.example/s"]))
         self.assertEqual(cleaned["logo"], "/logos/rmf.png")
         self.assertEqual(cleaned["fallback"], ["http://a.example/s"])
 
     def test_rejects_bad_records(self):
-        from api import radio
+        from dac.api import radio
         bad = [
             "not an object",
             self.good(id="Bad Id"),
@@ -166,7 +166,7 @@ class StationCheckTests(unittest.TestCase):
 
 class StationSaveTests(unittest.TestCase):
     def test_duplicate_ids_are_refused_and_nothing_is_written(self):
-        from api import radio
+        from dac.api import radio
 
         class Req:
             body = (
@@ -182,7 +182,7 @@ class StationSaveTests(unittest.TestCase):
             self.assertFalse(target.exists())
 
     def test_valid_list_is_saved_and_the_old_file_backed_up(self):
-        from api import radio
+        from dac.api import radio
 
         class Req:
             body = b'[{"id": "a", "name": "A", "url": "https://x.example/a"}]'

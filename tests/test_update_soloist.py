@@ -14,11 +14,11 @@ import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "web"))
+sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SPOTIFY_DAC_CONFIG", "/nonexistent/config-for-tests")
 
-from api import soloist  # noqa: E402
-from api.common import ApiError  # noqa: E402
+from dac.api import soloist  # noqa: E402
+from dac.api.common import ApiError  # noqa: E402
 
 VERSION = "soloist {} build 1797616883 (20261218) (g9ed23c064a) (linux/aarch64)"
 

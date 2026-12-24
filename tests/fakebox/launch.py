@@ -62,10 +62,18 @@ def make_box():
     git(github, "commit", "-q", "-m", "first")
     git(BOX, "clone", "-q", str(github), str(BOX / "clone"))
     git(github, "commit", "-q", "--allow-empty", "-m", "a newer version")
+    # two installed versions: the commit of the clone, and one before it
+    commit = subprocess.run(["git", "-C", str(BOX / "clone"), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    (BOX / "etc/spotify-dac").symlink_to(".")
+    for link, version in (("current", commit), ("previous", "0123456789abcdef")):
+        folder = BOX / "opt/spotify-dac/versions" / version[:12]
+        folder.mkdir(parents=True)
+        (folder / "version.json").write_text(json.dumps({"id": version[:12], "commit": version, "subject": link}))
+        (BOX / "opt/spotify-dac" / link).symlink_to(folder)
 
 
 make_box()
-os.environ.update(FAKEBOX=str(BOX), PATH=f"{HERE / 'bin'}{os.pathsep}{os.environ['PATH']}",
+os.environ.update(FAKEBOX=str(BOX), SPOTIFY_DAC_ROOT=str(BOX), PATH=f"{HERE / 'bin'}{os.pathsep}{os.environ['PATH']}",
                   SPOTIFY_DAC_CONFIG=str(BOX / "etc/config"), SPOTIFY_DAC_SECRET=str(BOX / "etc/soloist.env"),
                   SPOTIFY_DAC_RADIO=str(BOX / "etc/radio.json"), SPOTIFY_DAC_RADIO_STATE=str(BOX / "run-radio.json"),
                   SPOTIFY_DAC_VOLUME=str(BOX / "state/volume.json"), SPOTIFY_DAC_START_LEVEL=str(BOX / "run-level.env"),
@@ -73,9 +81,9 @@ os.environ.update(FAKEBOX=str(BOX), PATH=f"{HERE / 'bin'}{os.pathsep}{os.environ
 (BOX / "run-started").touch()  # not the first start after a boot: the stored level is kept
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(PROJECT / "web"))
-import server  # noqa: E402
-from api import auth, common, radio, soloist, status, update, volume, wifi  # noqa: E402
+sys.path.insert(0, str(PROJECT))
+from dac import server  # noqa: E402
+from dac.api import auth, common, radio, soloist, status, update, volume, wifi  # noqa: E402
 
 me = pwd.getpwuid(os.getuid())
 pwd.getpwnam = lambda name: me  # the user "soloist" of the box
@@ -84,9 +92,7 @@ auth.AUTH_FILE = BOX / "etc/web.json"
 soloist.UPDATER = str(HERE / "bin/dac-update")
 soloist.CHECK_FILE, soloist.RESULT_FILE = BOX / "state/soloist.check", BOX / "state/soloist.update"
 soloist.installed_version = lambda: "soloist 2.1.1.8 build 1798027372 (20261223) (test)"
-update.WEB_DIR, update.RADIO_DIR = BOX / "opt/web", BOX / "opt/radio"
-update.RESULT_FILE, update.CHECK_FILE = BOX / "state/code.update", BOX / "state/code.check"
-update._restart = lambda: None
+update._start = lambda command: update.record.write({"state": "installed", "at": 1, "reason": None, "from": None, "to": None})
 wifi.HOTSPOT_PASSWORD_FILE = str(BOX / "etc/hotspot.env")
 wifi.HOTSPOT_REQUEST_FILE = str(BOX / "run-hotspot")
 wifi.DNS_CAPTIVE_CONF = str(BOX / "etc/dns/captive.conf")

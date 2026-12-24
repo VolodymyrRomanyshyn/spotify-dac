@@ -98,6 +98,7 @@ CHANGES = [
     ("POST", "/api/network/hotspot-allowed", {"allowed": True}, 200, HOTSPOT),
     ("POST", "/api/network/hotspot-password", {"password": "new-hot-pass"}, 200, HOTSPOT),
     ("POST", "/api/code/update", {"confirm": True}, 202, {"started": bool}),
+    ("POST", "/api/code/rollback", {"confirm": True}, 202, {"started": bool}),
 ]
 # refusals: the status decides what the app does, and the text is shown to the user
 REFUSALS = [

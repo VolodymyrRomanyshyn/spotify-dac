@@ -34,18 +34,19 @@ Switches, colours and the volume are saved at once. Text and numbers open a smal
 
 ## Updates
 
-**Web interface** and **Soloist** work the same way. The screen shows the installed version and the last known answer.
+**Software of the box** and **Soloist** work the same way. The screen shows the installed version and the last known answer.
 **Check for updates** asks GitHub or Spotify; opening the screen does not. When there is a newer version, **Update to
 (version)** appears and asks first. While it runs the screen shows each step, then "Updated to (version)", or the reason
 it failed with **Try again**.
 
-Web interface:
+Software of the box:
 
 - **Show changes** opens the list of changes. It is folded by default.
-- The steps are: download, check that the new version starts, copy the files, restart. A version that cannot start is not
-  installed. The app reloads when the restarted service answers.
-- An update copies only `web/` and `radio/`. When it also changes `install.sh`, `bin/`, `files/` or `lib/`, the screen shows the
-  installer command until the installer has run.
+- An update installs everything: programs, services, packages and the app. The screen shows the step, the same ones as the
+  installer in a terminal. Until the step "Switching to the new version" nothing that runs is touched.
+- When the new version does not work, the box goes back by itself, and the screen says why.
+- **Go back to (version)** returns to the version before. Settings and stations stay.
+- When a boot setting was changed, the screen asks for a restart of the box until it happened.
 - The result is kept in `/var/lib/spotify-dac/code.update`, and the time of the last check that GitHub answered in
   `/var/lib/spotify-dac/code.check`.
 

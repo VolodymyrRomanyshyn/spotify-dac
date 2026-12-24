@@ -1,0 +1,13 @@
+[Unit]
+Description=Spotify DAC: finish the switch to another version after a power cut
+ConditionPathExists=/var/lib/spotify-dac/code.switching
+Wants=network-online.target
+After=network-online.target soloist.service spotify-dac-web.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dac finish
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target

@@ -16,12 +16,12 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "web"
-sys.path.insert(0, str(WEB))
+sys.path.insert(0, str(WEB.parent))
 os.environ.setdefault("SPOTIFY_DAC_CONFIG", "/nonexistent/config-for-tests")
 
-import server  # noqa: E402
-from api import config, now  # noqa: E402
-from api.common import ApiError  # noqa: E402
+from dac import server  # noqa: E402
+from dac.api import config, now  # noqa: E402
+from dac.api.common import ApiError  # noqa: E402
 
 
 def _answer(data):
@@ -81,7 +81,7 @@ class DeviceTests(unittest.TestCase):
 
     def test_the_version_follows_the_files(self):
         self.assertEqual(config._files_version(), config.FILES_VERSION)
-        with unittest.mock.patch.object(config, "STATIC", WEB / "api"):
+        with unittest.mock.patch.object(config, "STATIC", WEB.parent / "dac" / "api"):
             self.assertNotEqual(config._files_version(), config.FILES_VERSION)
 
 

@@ -28,6 +28,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(os.environ.get("SPOTIFY_DAC_ROOT", "/"))  # another folder in the tests
+PROGRAM = Path(__file__).resolve()
 STORE = "var/backups/spotify-dac"
 KEEP, KEEP_BEFORE_RESTORE = 5, 2
 NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore)?\.tar\.gz")
@@ -40,10 +41,10 @@ FOLDERS = ["etc/spotify-dac", "var/lib/spotify-dac", "var/lib/soloist", "opt/spo
 # Raspberry Pi OS keeps most networks in netplan, not in NetworkManager's own folder.
 WIFI = ["etc/netplan", "etc/NetworkManager/system-connections"]
 UNITS = ["soloist", "spotify-dac-web", "spotify-dac-volume", "spotify-dac-boot-update", "spotify-dac-boot-apt",
-         "spotify-dac-airplay", "spotify-dac-netwatch", "nespi-power", "nespi-fan"]
+         "spotify-dac-airplay", "spotify-dac-netwatch", "spotify-dac-setup", "nespi-power", "nespi-fan"]
 # put back one by one: a file that was not there is removed again
 FILES = ["usr/local/bin/soloist", "boot/firmware/config.txt",
-         *(f"usr/local/sbin/{name}" for name in ("dac-update", "dac-status", "dac-sink-volume", "dac-netwatch", "dac-backup",
+         *(f"usr/local/sbin/{name}" for name in ("dac", "dac-update", "dac-status", "dac-sink-volume", "dac-netwatch", "dac-backup",
                                                  "nespi-power", "nespi-fan")),
          *(f"etc/systemd/system/{unit}.service" for unit in UNITS),
          "etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "etc/wireplumber/wireplumber.conf.d/50-spotify-dac.conf",
@@ -89,6 +90,11 @@ def add(tar, name):
     return tar.addfile(info, io.BytesIO(data))
 
 
+def there(name):
+    """Also a link that leads nowhere is there."""
+    return os.path.lexists(ROOT / name)
+
+
 def unit_states():
     return {unit: [run("systemctl", "is-enabled", unit), run("systemctl", "is-active", unit)] for unit in UNITS}
 
@@ -103,7 +109,7 @@ def make_backup(kind=""):
     taken = [int(NAME.fullmatch(p.name).group(3) or 1) for p in store.glob(stamp + "*.tar.gz") if NAME.fullmatch(p.name)]
     target = store / f"{stamp}{f'-{max(taken) + 1}' if taken else ''}{kind}.tar.gz"
     manifest = {"version": 1, "host": socket.gethostname(), "at": int(time.time()),
-                "absent": [name for name in FILES if not (ROOT / name).exists()],
+                "absent": [name for name in FILES if not there(name)],
                 "units": unit_states()}
     new = target.with_name(target.name + ".new")
     try:
@@ -122,7 +128,7 @@ def make_backup(kind=""):
                             except FileNotFoundError:
                                 pass  # a temporary file that is gone by now
                 for name in FILES:
-                    if (ROOT / name).exists():
+                    if there(name):
                         add(tar, name)
             handle.flush()
             os.fsync(handle.fileno())
@@ -154,6 +160,10 @@ def unfinished():
 def remove_old(*needed):
     """The needed ones stay in any case: after a wrong clock the newest backup may have the oldest name."""
     needed += (unfinished(),)
+    try:  # what "sudo dac rollback" needs, see dac/setup/box.py
+        needed += (ROOT / STORE / (ROOT / "opt/spotify-dac/previous-backup").read_text(encoding="utf-8").strip(),)
+    except OSError:
+        pass
     for old in backups()[KEEP:] + backups(before_restore=True)[KEEP_BEFORE_RESTORE:]:
         if old not in needed:
             old.unlink()
@@ -197,8 +207,11 @@ def replace_folder(new, target):
 
 
 def put_file(new, target):
-    """Moves a file of the unpacked backup to its place, with its owner and rights. True when the content is another."""
-    same = target.exists() and target.read_bytes() == new.read_bytes()
+    """Moves a file or link of the unpacked backup to its place, with its owner and rights. True when it is another."""
+    if new.is_symlink() or target.is_symlink():
+        same = new.is_symlink() and target.is_symlink() and os.readlink(new) == os.readlink(target)
+    else:
+        same = target.exists() and target.read_bytes() == new.read_bytes()
     target.parent.mkdir(parents=True, exist_ok=True)
     os.replace(new, target)
     return not same
@@ -239,10 +252,15 @@ def put_back(stage, manifest, wifi):
     changed = []
     # the boot file first: it is the only copy, so the only step that can still find a full disk
     for name in sorted(FILES, key=lambda name: not name.startswith("boot/")):
-        if (stage / name).exists():
+        if os.path.lexists(stage / name):
             if (put_boot_file if name.startswith("boot/") else put_file)(stage / name, ROOT / name):
                 changed.append(name)
-        elif name in manifest["absent"] and (ROOT / name).exists() and not name.endswith("/dac-backup"):  # it is needed to undo this
+        elif name.endswith("/dac-backup"):  # it is needed to undo this; a link would lead into the folder that goes away
+            if (ROOT / name).is_symlink():
+                beside = ROOT / (name + ".new")
+                shutil.copy(PROGRAM, beside)
+                os.replace(beside, ROOT / name)
+        elif name in manifest["absent"] and there(name):
             if name.endswith(".service"):
                 run("systemctl", "disable", Path(name).stem)
             (ROOT / name).unlink()
@@ -325,7 +343,10 @@ def main():
             print(f"{path.name}  {info.st_size / 1e6:.1f} MB  {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.st_mtime))}")
         return
     with take_lock("spotify-dac-backup.lock", "Another backup or restore is running, waiting for its end"):
-        if args.restore:
+        if args.restore and not os.environ.get("SPOTIFY_DAC_SETUP"):  # the setup holds its lock itself
+            with take_lock("spotify-dac-setup.lock", "An installation is running, waiting for its end"):
+                restore_command(args)
+        elif args.restore:
             restore_command(args)
         else:
             path = make_backup()

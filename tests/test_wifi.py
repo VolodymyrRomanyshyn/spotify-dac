@@ -14,11 +14,11 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("SPOTIFY_DAC_CONFIG", "/nonexistent/config-for-tests")
 
-from api import wifi  # noqa: E402
-from api.common import ApiError  # noqa: E402
+from dac.api import wifi  # noqa: E402
+from dac.api.common import ApiError  # noqa: E402
 
 NEARBY = [
     {"name": "Home-WiFi", "signal": 82, "secure": True},
@@ -512,7 +512,7 @@ class NmcliOutputTests(unittest.TestCase):
 
 class ResetButtonTests(unittest.TestCase):
     def setUp(self):
-        from api import resetbutton
+        from dac.api import resetbutton
         self.rb = resetbutton
 
     def test_quick_press_reboots_on_release(self):
@@ -532,7 +532,7 @@ class ResetButtonTests(unittest.TestCase):
 
 class CaptiveRoutingTests(unittest.TestCase):
     def setUp(self):
-        from api import captive
+        from dac.api import captive
         self.captive = captive
 
     def test_setup_page_and_its_files_are_served(self):
@@ -547,7 +547,7 @@ class CaptiveRoutingTests(unittest.TestCase):
         self.assertEqual(self.captive.decide("POST", "/api/network/hotspot-password"), ("api", None))
 
     def test_port_80_and_port_8443_serve_the_same_wi_fi_routes(self):
-        from api import wifi
+        from dac.api import wifi
         self.assertIs(self.captive.API_ROUTES, wifi.ROUTES)
 
     def ask(self, address, path):
@@ -673,7 +673,7 @@ class ScanModeTests(unittest.TestCase):
 
 class SoloistCheckTests(unittest.TestCase):
     def test_check_result(self):
-        from api import soloist
+        from dac.api import soloist
         self.assertEqual(soloist.parse_check("newer\n"), "newer")
         self.assertEqual(soloist.parse_check("up-to-date"), "up-to-date")
         self.assertIsNone(soloist.parse_check(""))
@@ -684,7 +684,7 @@ class SoloistSectionTests(unittest.TestCase):
     """The Settings section shows only when Spotify is on and Soloist is installed."""
 
     def check(self, spotify, installed_ok):
-        from api import soloist
+        from dac.api import soloist
         cfg = {"SPOTIFY_ENABLED": spotify}
         with unittest.mock.patch.object(soloist, "read_config", return_value=cfg), \
                 unittest.mock.patch.object(soloist, "installed", return_value=installed_ok):
@@ -702,7 +702,7 @@ class SoloistSectionTests(unittest.TestCase):
 
 class SoloistSyncTests(unittest.TestCase):
     def setUp(self):
-        from api import volume
+        from dac.api import volume
         self.v = volume
 
     def test_saved_level_is_applied_when_soloist_first_answers(self):
@@ -747,7 +747,7 @@ class SpotifyStartTests(unittest.TestCase):
     """Spotify sends its own level just after playback has come to this device; the saved one stays."""
 
     def setUp(self):
-        from api import volume
+        from dac.api import volume
         self.v = volume
         self.now = 100.0
         self.guard = volume.StartGuard(clock=lambda: self.now)
@@ -816,7 +816,7 @@ class SpotifyStartTests(unittest.TestCase):
 
 class BootMarkTests(unittest.TestCase):
     def setUp(self):
-        from api import volume
+        from dac.api import volume
         self.v = volume
         self.tmp = tempfile.TemporaryDirectory()
         self.mark = Path(self.tmp.name) / "started"
@@ -841,7 +841,7 @@ class StartLevelTests(unittest.TestCase):
     """Soloist starts at the level in use, or at the default after a boot; never at its own 40."""
 
     def setUp(self):
-        from api import volume
+        from dac.api import volume
         self.v = volume
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -896,7 +896,7 @@ class StartLevelTests(unittest.TestCase):
 
     def first_pass(self, first_start):
         """The first pass of the watcher, without Spotify and radio."""
-        from api import radio
+        from dac.api import radio
 
         class Stop(BaseException):
             pass
@@ -955,7 +955,7 @@ class RadioPlayingProcessTests(unittest.TestCase):
 
     def setUp(self):
         import subprocess
-        from api import radio
+        from dac.api import radio
         self.r = radio
         self.tmp = tempfile.TemporaryDirectory()
         self.state = Path(self.tmp.name) / "radio.json"
@@ -1006,7 +1006,7 @@ class RadioPlayingProcessTests(unittest.TestCase):
 
 class RadioLevelTests(unittest.TestCase):
     def test_player_has_one_level_the_shared_one(self):
-        from api import radio
+        from dac.api import radio
         user = unittest.mock.Mock(pw_uid=999)
         with unittest.mock.patch.object(radio.subprocess, "Popen") as popen:
             radio._start_mpv("/usr/bin/mpv", "http://a", user, 40)
@@ -1020,7 +1020,7 @@ class RadioReconnectTests(unittest.TestCase):
     """The reconnect step itself: starts mpv on the next address, records success or a failed try."""
 
     def setUp(self):
-        from api import radio
+        from dac.api import radio
         self.r = radio
         self.tmp = tempfile.TemporaryDirectory()
         self.state = Path(self.tmp.name) / "radio.json"
@@ -1029,7 +1029,7 @@ class RadioReconnectTests(unittest.TestCase):
             unittest.mock.patch.object(radio, "_current", return_value=None),
             unittest.mock.patch.object(radio, "_soloist_user", return_value=None),
             unittest.mock.patch.object(radio, "_mpv_set_volume", return_value=True),
-            unittest.mock.patch("api.volume.effective_level", return_value=51),
+            unittest.mock.patch("dac.api.volume.effective_level", return_value=51),
             unittest.mock.patch.object(radio.shutil, "which", return_value="/usr/bin/mpv"),
             unittest.mock.patch.object(radio.time, "sleep"),
             unittest.mock.patch.object(radio, "feature_on", return_value=True),
@@ -1187,7 +1187,7 @@ class RadioReconnectTests(unittest.TestCase):
 
 class RadioFailbackTests(unittest.TestCase):
     def setUp(self):
-        from api import radio
+        from dac.api import radio
         self.r = radio
         self.wanted = {"station": "rmf", "addresses": ["http://a", "http://b"], "tries": 0, "next": 0.0}
 

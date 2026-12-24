@@ -1,0 +1,159 @@
+"""The command of the box.
+
+  sudo dac update       install the newest version from GitHub
+  sudo dac rollback     go back to the version before
+  sudo dac settings     change the settings of the installation
+  sudo dac status       show how the box is doing
+  sudo dac uninstall    remove everything but the settings (--purge: those too)
+
+The installer is the same program: sudo bash install.sh [--config my.conf]
+"""
+import argparse
+import os
+import signal
+import sys
+from pathlib import Path
+
+from . import paths, server, settings  # noqa: F401  (server: a version whose web interface cannot be loaded must not start here either)
+from .setup import box as setup
+from .setup import files, questions, record, versions
+from .setup.engine import SetupError
+
+HERE = Path(__file__).resolve().parents[1]
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="dac", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True, metavar="")
+    add = commands.add_parser("install")
+    add.add_argument("--config", metavar="FILE", help="take the answers from a file and ask nothing, see config.example")
+    add.add_argument("--update", action="store_true", help=argparse.SUPPRESS)
+    commands.add_parser("update")
+    commands.add_parser("rollback").add_argument("--yes", action="store_true", help="do not ask")
+    commands.add_parser("settings")
+    commands.add_parser("status")
+    commands.add_parser("uninstall").add_argument("--purge", action="store_true", help="the settings and the Spotify login too")
+    commands.add_parser("finish")
+    args = parser.parse_args()
+    if str(paths.ROOT) == "/" and os.geteuid() != 0:
+        sys.exit(f"Run it with sudo: sudo {'bash install.sh' if args.command == 'install' else 'dac ' + args.command}")
+    if args.command == "status":
+        os.execv(HERE / "bin/dac-status", ["dac-status"])
+    if args.command == "finish" and not paths.SWITCHING.exists():
+        return
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)  # a closed terminal does not stop it
+    try:
+        done = run(args)
+    except (SetupError, settings.SettingError, record.Busy) as err:
+        sys.exit(f"{err}\n{getattr(err, 'hint', '')}".strip())
+    except (questions.Cancelled, KeyboardInterrupt):
+        sys.exit("\nCancelled. Nothing was changed.")
+    if not done:
+        sys.exit(1)
+
+
+def run(args):
+    """The lock is taken after the questions: the power switch waits for it."""
+    if args.command == "update":
+        with record.take() as lock:
+            return setup.update(setup.Box(), lock)
+    if args.command == "rollback":
+        return rollback(args)
+    if args.command == "finish":
+        with record.take():
+            return setup.finish(setup.Box())
+    if args.command == "uninstall":
+        if input("Uninstall Spotify DAC" + (", with its settings and the Spotify login" if args.purge else "") + "? Type yes: ").strip() != "yes":
+            sys.exit("Nothing was changed.")
+        with record.take():
+            setup.uninstall(setup.Box(), args.purge)
+        return True
+    return install(args)
+
+
+def terminal():
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def install(args):
+    config = getattr(args, "config", None)
+    given = {}
+    if config:
+        text = files.read(Path(config))
+        if text is None:
+            sys.exit(f"There is no such file: {config}")
+        given = settings.parse_answers(text)
+    box = setup.Box(HERE, given)
+    for key in sorted(set(given) - set(settings.SETTINGS) - settings.ANSWERS - {"WEB_UI"}):
+        box.warn(f"The answers file has {key}, which is not a setting.")
+    if given.get("WEB_UI") == "no":
+        box.warn("WEB_UI is not used any more: the app is always installed.")
+    ask = terminal() and not config and not getattr(args, "update", False)
+    if not ask and not box.was_installed and not given:
+        sys.exit("The first installation asks some questions: run it in a terminal, or with --config FILE.")
+    if ask:
+        with_questions(box, always=args.command == "settings" or not box.was_installed)
+    box.check_settings()
+    with record.take():
+        done = setup.install(box)
+    report(box, done, ask)
+    return done
+
+
+def with_questions(box, always):
+    """Shows what will be done. Asks the questions first when nothing is installed, or when the user wants to change something."""
+    if not box.commands.run("which", "whiptail")[0]:
+        box.commands.must("The dialogs (whiptail) could not be installed.", "apt-get", "install", "-y", "-q", "whiptail")
+    while True:
+        if always:
+            box.set_answers(questions.ask_all(box))
+        try:
+            box.check_settings()
+        except settings.SettingError as err:
+            questions.message(str(err))
+            always = True
+            continue
+        if questions.confirm(box, box.to_do()) == "install":
+            return
+        always = True
+
+
+def report(box, done, ask):
+    say = box.screen.say
+    for text in box.warnings:
+        say("\nNote: " + text)
+    if not done:
+        say(f"\nThe whole log: {paths.LOG}")
+        return
+    values = box.settings_now()
+    say("\nDone. " + ("Changed:" if box.changed else "Nothing had to be changed."))
+    for text in box.changed:
+        say("  - " + text)
+    say(f"\nThe app:  https://{box.hostname}.local:{values['WEB_PORT']}")
+    if values["SPOTIFY_ENABLED"] == "yes":
+        if setup.services.has_key():
+            say(f"Spotify:  choose \"{values['DEVICE_NAME']}\" in the list of devices of the Spotify app.")
+        else:
+            say("Spotify:  needs its API key. Add it in the app: Settings > Sources.")
+    if record.needs_restart(record.read()):
+        say("\nThe boot settings were changed. They work after a restart: sudo reboot")
+        if ask and questions.yes_no("The boot settings were changed. Restart the box now?", "yes") == "yes":
+            box.commands.run("systemctl", "reboot")
+
+
+def rollback(args):
+    kind = setup.can_go_back()
+    if kind is None:
+        raise SetupError("There is no version to go back to.")
+    if kind == "version":
+        print(f"Going back to {versions.linked(paths.PREVIOUS)}. The settings stay.")
+    else:
+        print("Going back to the installation from before the versions, from its backup.\n"
+              "The settings and stations are then as they were at that time.")
+    if not args.yes and input("Type yes: ").strip() != "yes":
+        sys.exit("Nothing was changed.")
+    with record.take():
+        box = setup.Box()
+        done = setup.rollback(box)
+    report(box, done, False)
+    return done

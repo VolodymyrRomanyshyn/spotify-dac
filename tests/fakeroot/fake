@@ -1,0 +1,52 @@
+#!/bin/sh
+# Every system program that the setup starts, for tests/test_setup.py. The name it is called by decides what it does.
+#   $FAKE/calls   what was called       $FAKE/fail   a call that starts with one of these lines does not succeed
+#   $FAKE/cut     the power goes off at a call that starts with this line
+# A version with the file bin/BROKEN: the services named in it stop right after their start.
+FAKE="$SPOTIFY_DAC_ROOT/fake"
+me="$(basename "$0")"
+call="$me $*"
+echo "$call" >> "$FAKE/calls"
+starts() { [ -f "$1" ] && while read -r begin; do case "$call" in "$begin"*) return 0 ;; esac; done < "$1"; return 1; }
+if starts "$FAKE/cut"; then rm "$FAKE/cut"; kill -9 "$PPID"; exit 1; fi
+if starts "$FAKE/fail"; then echo "$me: this went wrong"; exit 1; fi
+
+unit() { basename "$1" .service; }
+known() { [ -f "$SPOTIFY_DAC_ROOT/etc/systemd/system/$1.service" ] || [ "$1" = shairport-sync ]; }
+start() {
+  broken="$SPOTIFY_DAC_ROOT/opt/spotify-dac/current/bin/BROKEN"
+  if [ -f "$broken" ] && grep -qx "$1" "$broken"; then rm -f "$FAKE/active/$1"
+  elif known "$1" || [ "${1#user@}" != "$1" ]; then touch "$FAKE/active/$1"
+  else return 1; fi
+}
+case "$me" in
+  systemctl)
+    what="$1"; shift
+    for name in "$@"; do
+      name="$(unit "$name")"
+      case "$what $name" in
+        *" --now"|*" --no-block") ;;
+        "enable "*) known "$name" && touch "$FAKE/enabled/$name" ;;
+        "disable "*) rm -f "$FAKE/enabled/$name"; case "$*" in *--now*) rm -f "$FAKE/active/$name" ;; esac ;;
+        "start "*|"restart "*) start "$name" || exit 5 ;;
+        "stop "*) rm -f "$FAKE/active/$name" ;;
+        "is-enabled "*) if [ -f "$FAKE/enabled/$name" ]; then echo enabled; elif known "$name"; then echo disabled; exit 1; else echo not-found; exit 4; fi ;;
+        "is-active "*) if [ -f "$FAKE/active/$name" ]; then echo active; else echo inactive; exit 3; fi ;;
+      esac
+    done ;;
+  dpkg-query)
+    shift 2
+    for name in "$@"; do if grep -qx "$name" "$FAKE/packages"; then echo "$name installed"; else echo "$me: no packages found matching $name" >&2; fi; done ;;
+  apt-get)
+    case "$call" in *" install "*)
+      for name in "$@"; do case "$name" in -*|install|DPkg*) ;; *) echo "$name" >> "$FAKE/packages"; echo "Setting up $name (1.0) ..." ;; esac; done ;; esac ;;
+  id) [ -f "$FAKE/user" ] || { echo "id: no such user"; exit 1; }; case "$1" in -u) echo 999 ;; *) echo "soloist audio" ;; esac ;;
+  useradd) touch "$FAKE/user" ;;
+  userdel) rm -f "$FAKE/user" ;;
+  loginctl) mkdir -p "$SPOTIFY_DAC_ROOT/var/lib/systemd/linger"
+    case "$1" in enable-linger) touch "$SPOTIFY_DAC_ROOT/var/lib/systemd/linger/$2" ;; *) rm -f "$SPOTIFY_DAC_ROOT/var/lib/systemd/linger/$2" ;; esac ;;
+  uname) echo aarch64 ;;
+  curl) case "$call" in *http_code*) if [ -f "$FAKE/active/spotify-dac-web" ]; then printf 401; else printf 000; fi ;; esac ;;
+  openssl) while [ $# -gt 0 ]; do case "$1" in -keyout|-out) echo "made by openssl" > "$2" ;; esac; shift; done ;;
+esac
+exit 0

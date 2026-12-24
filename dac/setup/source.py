@@ -1,0 +1,116 @@
+"""Where a version comes from: the project folder (a git clone), or the folder of an installed version."""
+import hashlib
+import json
+import os
+import pwd
+import subprocess
+import time
+from collections import namedtuple
+from pathlib import Path
+
+from .. import paths, settings
+from . import files
+from .engine import SetupError
+
+PARTS = ("bin", "dac", "files", "radio", "web", "install.sh", "uninstall.sh", "config.example")  # what a version consists of
+VERSION_FILE = "version.json"
+Version = namedtuple("Version", "id commit subject")
+
+
+def git(folder, *args, timeout=60):
+    """Runs git as the owner of the clone, so that root leaves no files behind there. SetupError with git's own words."""
+    command = ["git", "-C", str(folder), *args]
+    owner = pwd.getpwuid(os.stat(folder).st_uid)
+    if os.geteuid() == 0 and owner.pw_uid != 0:
+        command = ["runuser", "-u", owner.pw_name, "--"] + command
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False,
+                              stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except FileNotFoundError:
+        raise SetupError("git is not installed.") from None
+    except subprocess.TimeoutExpired:
+        raise SetupError(f"git did not answer in {timeout} s.") from None
+    if done.returncode:
+        raise SetupError("git: " + (done.stderr.strip() or done.stdout.strip() or "failed"))
+    return done.stdout.rstrip("\n")
+
+
+def clone_folder():
+    """The project folder that updates come from. The installer writes it into the settings."""
+    folder = settings.parse(files.read(paths.CONFIG) or "").get("SOURCE_DIR")
+    if not folder or not (Path(folder) / ".git").exists():
+        raise SetupError("The project folder is not known.", "Run the installer from the cloned project once.")
+    return Path(folder)
+
+
+def branch_of(folder):
+    return git(folder, "rev-parse", "--abbrev-ref", "HEAD")
+
+
+def fetch(folder, branch):
+    """Asks GitHub, and remembers when it answered."""
+    try:
+        git(folder, "fetch", "-q", "origin", branch, timeout=120)
+    except SetupError as err:
+        if "couldn't find remote ref" in err.reason:
+            raise SetupError(f'The branch "{branch}" is no longer on GitHub.') from None
+        raise SetupError("Could not reach GitHub. Check the internet connection.") from None
+    try:
+        files.write(paths.CHECKED, f"{int(time.time())}\n")
+    except OSError as err:
+        print(f"the time of the check was not saved: {err}", flush=True)
+
+
+def download(folder):
+    """The newest commit of the branch into the clone."""
+    branch = branch_of(folder)
+    fetch(folder, branch)
+    try:
+        git(folder, "merge", "-q", "--ff-only", f"origin/{branch}")
+    except SetupError as err:
+        raise SetupError("The project folder on the box has changes of its own, so the update cannot be applied.",
+                         f"Look at it: git -C {folder} status") from err
+
+
+def read_version(folder):
+    """The version in a folder of /opt/spotify-dac/versions, or None."""
+    try:
+        return Version(**json.loads((Path(folder) / VERSION_FILE).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def installed():
+    return read_version(paths.CURRENT)
+
+
+def identify(folder):
+    """The version that a folder would install. A clone with changes that are not committed gets an id of its own."""
+    known = read_version(folder)
+    if known:
+        return known
+    if not (Path(folder) / ".git").exists():
+        raise SetupError("This folder is not a clone of the project.", "Install with bootstrap.sh, see the README.")
+    commit, subject = git(folder, "log", "-1", "--format=%H%n%s").split("\n", 1)
+    changes = git(folder, "status", "--porcelain", "--untracked-files=no", "--", *PARTS)
+    if not changes:
+        return Version(commit[:12], commit, subject)
+    return Version(f"{commit[:12]}-{digest(folder, tracked(folder))[:6]}", commit, subject + " (with changes)")
+
+
+def tracked(folder):
+    """The files of the version, as names below the folder."""
+    names = git(folder, "ls-files", "-z", "--", *PARTS).split("\0")
+    return [name for name in names if name and (Path(folder) / name).is_file()]
+
+
+def digest(folder, names):
+    """Changes when the content of one of these files or folders changes. Compiled Python files do not count."""
+    total = hashlib.sha256()
+    for name in sorted(names):
+        path = Path(folder) / name
+        inner = sorted(p for p in path.rglob("*") if p.is_file() and "__pycache__" not in p.parts) if path.is_dir() else [path]
+        for file in inner:
+            if file.is_file():
+                total.update(f"{file.relative_to(folder)}\0{file.stat().st_mode & 0o111}\0".encode() + file.read_bytes() + b"\0")
+    return total.hexdigest()

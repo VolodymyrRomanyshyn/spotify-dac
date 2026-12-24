@@ -6,11 +6,11 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("SPOTIFY_DAC_CONFIG", "/nonexistent/config-for-tests")
 
-from api import airplay, radio, spotify  # noqa: E402
-from api.common import ApiError  # noqa: E402
+from dac.api import airplay, radio, spotify  # noqa: E402
+from dac.api.common import ApiError  # noqa: E402
 
 
 def item(name):

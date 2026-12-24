@@ -20,6 +20,7 @@ raspberry_spotify_dac/
     bin/
       dac-update              Soloist and OS updates
       dac-status              status on the terminal
+      dac-backup              backup and restore of the whole box
       dac-sink-volume         DAC default sink and volume at boot
     systemd/
       soloist.service
@@ -131,7 +132,7 @@ Every plugin has one manifest. The installer and the web UI read it, so neither 
 |---|---|
 | `install.sh`, `uninstall.sh`, `config.example` | unchanged |
 | `lib/common.sh` | unchanged |
-| `bin/dac-update`, `bin/dac-status`, `bin/dac-sink-volume` | `core/bin/` |
+| `bin/dac-update`, `bin/dac-status`, `bin/dac-sink-volume`, `bin/dac-backup` | `core/bin/` |
 | `bin/nespi-power` | `plugins/cases/nespi/bin/` |
 | `bin/nespi-fan` | `plugins/fans/fan/bin/fan-control` (rewritten to read `plugin.json`) |
 | `files/systemd/soloist.service`, `spotify-dac-volume.service`, `spotify-dac-boot-*.service` | `core/systemd/` |

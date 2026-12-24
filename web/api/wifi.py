@@ -152,10 +152,13 @@ def ethernet_connected(text):
 
 
 def active_wifi_name(text):
-    """The name of the active Wi-Fi connection, or None. Input: `nmcli -t -f NAME,TYPE,DEVICE connection show --active`."""
+    """The name of the active Wi-Fi connection, or None. Input: `nmcli -t -f NAME,TYPE,DEVICE connection show --active`.
+    The box's own hotspot is listed there too. It is not a network the box has joined: without this check the
+    watcher took it for one, and stopped the hotspot 5 seconds after it had started it."""
     for line in text.splitlines():
         fields = _split_escaped(line)
-        if len(fields) >= 3 and fields[1] == "802-11-wireless" and fields[2] not in ("", "--"):
+        if (len(fields) >= 3 and fields[1] == "802-11-wireless" and fields[2] not in ("", "--")
+                and fields[0] != HOTSPOT_CON):
             return fields[0]
     return None
 
@@ -207,6 +210,17 @@ def captive_dns_conf():
     return "address=/#/10.42.0.1\n"
 
 
+def write_captive_dns(path=None):
+    """Puts the DNS setting of the hotspot in place. Without it a phone finds the setup page only by its number."""
+    path = path or DNS_CAPTIVE_CONF
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(captive_dns_conf())
+    except OSError as err:  # the hotspot is useful without it
+        print(f"hotspot: the setup page will not open by itself: {err}", flush=True)
+
+
 class NmcliWifi:
     """The real backend on the Pi, through NetworkManager's nmcli. Not tested on a Pi yet."""
 
@@ -246,6 +260,7 @@ class NmcliWifi:
         password = read_hotspot_password()
         if not password:
             return False
+        write_captive_dns()  # before the start: NetworkManager's DNS server reads it only then
         # an old hotspot connection keeps its old name, so it is removed first
         self._run(["connection", "delete", HOTSPOT_CON])
         rc, _ = self._run(hotspot_command(password, hotspot_name()))
@@ -503,14 +518,18 @@ class WifiService:
         if name not in self.backend.saved:
             raise ApiError(404, "That network is not saved")
         previous = self.backend.current
+        from_hotspot = self.backend.hotspot
         if self.backend.connect(name, self.backend.saved[name]):
             if self.backend.hotspot:
                 self.backend.stop_hotspot()
             return {"ok": True, "current": name}
         if previous and previous != name:
             self.backend.connect(previous, self.backend.saved.get(previous))
+        if from_hotspot and not self.backend.hotspot and self.backend.current is None:
+            self.backend.start_hotspot()  # the try took the radio from the hotspot: the phone must find it again
+        still_on = self.backend.current or ("the hotspot" if self.backend.hotspot else "nothing")
         return {"ok": False, "current": self.backend.current,
-                "error": "Could not connect to " + name + ". Still on " + (self.backend.current or "nothing") + "."}
+                "error": "Could not connect to " + name + ". Still on " + still_on + "."}
 
     def forget(self, name):
         if not valid_name(name):
@@ -558,11 +577,15 @@ class Watcher:
         elif mode in ("ethernet", "wifi") and backend.hotspot and not self.forced:
             backend.stop_hotspot()
             self.last_retry = None
-        elif backend.hotspot and self.last_retry is not None and now - self.last_retry >= RETRY_SECONDS:
-            self.last_retry = now
-            self.retry_saved()
+        elif backend.hotspot and not self.forced:
+            if self.last_retry is None:
+                self.last_retry = now  # the hotspot was on before this service started: retry from now on
+            elif now - self.last_retry >= RETRY_SECONDS:
+                self.last_retry = now
+                self.retry_saved()
         if not backend.hotspot:
             self.forced = False
+            self.last_retry = None  # an old time would end the next hotspot, which the user may have asked for
         return mode
 
     def retry_saved(self):

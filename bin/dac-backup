@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Backup of this box: settings, passwords, Spotify login, stations, Wi-Fi networks, programs and services.
+
+  sudo dac-backup                          make a backup
+  sudo dac-backup --list                   show the backups
+  sudo dac-backup --restore latest         put everything back (or the name of a backup); asks first
+  sudo dac-backup --restore latest --wifi  the Wi-Fi networks too
+
+The backups are in /var/backups/spotify-dac, readable by root only: they hold the API key and the Wi-Fi passwords.
+The newest 5 are kept. Before a restore the present state is saved as well, so a restore can be undone.
+"""
+import argparse
+import fcntl
+import gzip
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import time
+import zlib
+from pathlib import Path
+
+ROOT = Path(os.environ.get("SPOTIFY_DAC_ROOT", "/"))  # another folder in the tests
+STORE = "var/backups/spotify-dac"
+KEEP = 5
+NAME = re.compile(r"\d{8}-\d{6}(-\d+)?\.tar\.gz")
+MANIFEST = "manifest.json"
+
+# put back as a whole: files that came later are gone after a restore
+FOLDERS = ["etc/spotify-dac", "var/lib/spotify-dac", "var/lib/soloist", "opt/spotify-dac"]
+# only with --wifi, and only added or replaced: a network that was saved later stays.
+# Raspberry Pi OS keeps most networks in netplan, not in NetworkManager's own folder.
+WIFI = ["etc/netplan", "etc/NetworkManager/system-connections"]
+UNITS = ["soloist", "spotify-dac-web", "spotify-dac-volume", "spotify-dac-boot-update", "spotify-dac-boot-apt",
+         "spotify-dac-airplay", "spotify-dac-netwatch", "nespi-power", "nespi-fan"]
+# put back one by one: a file that was not there is removed again
+FILES = ["usr/local/bin/soloist", "boot/firmware/config.txt",
+         *(f"usr/local/sbin/{name}" for name in ("dac-update", "dac-status", "dac-sink-volume", "dac-netwatch", "dac-backup",
+                                                 "nespi-power", "nespi-fan")),
+         *(f"etc/systemd/system/{unit}.service" for unit in UNITS),
+         "etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "etc/wireplumber/wireplumber.conf.d/50-spotify-dac.conf",
+         "etc/NetworkManager/conf.d/99-spotify-dac-wifi.conf", "etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf"]
+
+
+def say(text):
+    print(f"[dac-backup] {text}", flush=True)
+
+
+def run(*args):
+    """The output of a command, or "" when it is not there. A restore must not stop halfway because of one."""
+    try:
+        return subprocess.run(args, capture_output=True, text=True, check=False).stdout.strip()
+    except OSError:
+        return ""
+
+
+# ---------- making a backup ----------
+
+def files_below(folder):
+    """The folder, and everything in it, as names below ROOT. Sockets and the like are left out."""
+    yield folder
+    for base, folders, names in os.walk(ROOT / folder):
+        for name in sorted(folders) + sorted(names):
+            path = Path(base) / name
+            if path.is_symlink() or path.is_dir() or path.is_file():
+                yield str(path.relative_to(ROOT))
+
+
+def add(tar, name):
+    info = tar.gettarinfo(str(ROOT / name), arcname=name)
+    if not info.isreg():
+        return tar.addfile(info)
+    # read first: Soloist may write to a file at this moment, and the size in the archive must be right
+    data = (ROOT / name).read_bytes()
+    info.size = len(data)
+    return tar.addfile(info, io.BytesIO(data))
+
+
+def make_backup():
+    store = ROOT / STORE
+    store.mkdir(parents=True, exist_ok=True)
+    store.chmod(0o700)
+    stamp, number = time.strftime("%Y%m%d-%H%M%S"), 1
+    target = store / f"{stamp}.tar.gz"
+    while target.exists():
+        number += 1
+        target = store / f"{stamp}-{number}.tar.gz"
+    manifest = {"version": 1, "host": socket.gethostname(), "at": int(time.time()),
+                "absent": [name for name in FILES if not (ROOT / name).exists()],
+                "units": {unit: [run("systemctl", "is-enabled", unit), run("systemctl", "is-active", unit)] for unit in UNITS}}
+    new = target.with_name(target.name + ".new")
+    new.unlink(missing_ok=True)
+    try:
+        # nobody else may read it, not even while it is written
+        with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as handle:
+            with tarfile.open(fileobj=handle, mode="w:gz", compresslevel=1) as tar:
+                text = json.dumps(manifest, indent=1).encode("utf-8")
+                info = tarfile.TarInfo(MANIFEST)
+                info.size = len(text)
+                tar.addfile(info, io.BytesIO(text))
+                for folder in FOLDERS + WIFI:
+                    if (ROOT / folder).is_dir():
+                        for name in files_below(folder):
+                            try:
+                                add(tar, name)
+                            except FileNotFoundError:
+                                pass  # a temporary file that is gone by now
+                for name in FILES:
+                    if (ROOT / name).exists():
+                        add(tar, name)
+            handle.flush()
+            os.fsync(handle.fileno())
+        read_backup(new)  # a backup that cannot be read is worse than none
+        new.rename(target)
+    finally:
+        new.unlink(missing_ok=True)
+    return target
+
+
+def backups():
+    """All backups, the newest first."""
+    store = ROOT / STORE
+    found = [p for p in store.glob("*.tar.gz") if NAME.fullmatch(p.name)] if store.is_dir() else []
+    # 20261224-120000-2 is newer than 20261224-120000
+    return sorted(found, key=lambda p: [int(part) for part in p.name[:-len(".tar.gz")].split("-")], reverse=True)
+
+
+def remove_old(keep_too=None):
+    for old in backups()[KEEP:]:
+        if old != keep_too:
+            old.unlink()
+
+
+# ---------- reading and restoring ----------
+
+def allowed(name):
+    if name.startswith("/") or ".." in name.split("/"):
+        return False
+    return name == MANIFEST or name in FILES or any(name == top or name.startswith(top + "/") for top in FOLDERS + WIFI)
+
+
+def read_backup(path):
+    """The manifest. Reads the archive to its end, so a damaged one is found before anything is changed."""
+    with gzip.open(path) as whole:  # tarfile stops before the last bytes, where the checksum is
+        while whole.read(1 << 20):
+            pass
+    with tarfile.open(path, "r:gz") as tar:
+        manifest = None
+        for member in tar:
+            if not allowed(member.name):
+                raise ValueError(f"unexpected file in the backup: {member.name}")
+            if member.isreg():
+                handle = tar.extractfile(member)
+                if member.name == MANIFEST:
+                    manifest = json.load(handle)
+    if not manifest or manifest.get("version") != 1:
+        raise ValueError("this is not a backup of dac-backup")
+    return manifest
+
+
+def replace_folder(new, target):
+    """Puts the folder "new" in the place of "target"; there is no moment with half of it."""
+    old = target.with_name("." + target.name + ".before-restore")
+    shutil.rmtree(old, ignore_errors=True)
+    if target.exists():
+        target.rename(old)
+    new.rename(target)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def put_file(new, target):
+    """Copies one file with its owner and rights. True when it was different."""
+    if target.exists() and target.read_bytes() == new.read_bytes():
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    beside = target.with_name(target.name + ".restore")
+    shutil.copyfile(new, beside)
+    info = new.stat()
+    try:
+        os.chown(beside, info.st_uid, info.st_gid)
+        os.chmod(beside, info.st_mode & 0o7777)
+    except PermissionError:
+        if not str(target).startswith(str(ROOT / "boot")):
+            raise  # the boot partition has no owners and rights; everything else has
+    os.replace(beside, target)
+    return True
+
+
+def update_lock():
+    """The lock of dac-update, so that no update of Soloist runs into a restore. Released when it is closed."""
+    (ROOT / "run").mkdir(exist_ok=True)
+    lock = open(ROOT / "run/spotify-dac-update.lock", "a", encoding="utf-8")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        say("An update is running, waiting for its end")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
+
+
+def restore(path, wifi):
+    manifest = read_backup(path)
+    if manifest["host"] != socket.gethostname():
+        sys.exit(f"This backup is from {manifest['host']}, not from this box. Nothing was changed.")
+    # unpack everything first, on the same disk: a full disk is found before anything is changed
+    stage = ROOT / STORE / ".restore"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(mode=0o700)
+    lock = update_lock()
+    try:
+        with tarfile.open(path, "r:gz") as tar:
+            tar.extraction_filter = getattr(tarfile, "fully_trusted_filter", None)  # read_backup has checked the names
+            tar.extractall(stage, numeric_owner=True)
+        say("Stopping the services")
+        # not nespi-power: it holds the pin that keeps the case powered, so it is only restarted at the end
+        run("systemctl", "stop", *(unit for unit in UNITS if not unit.startswith("nespi-")))
+        for folder in FOLDERS:
+            if (stage / folder).is_dir():
+                (ROOT / folder).parent.mkdir(parents=True, exist_ok=True)
+                replace_folder(stage / folder, ROOT / folder)
+        reboot = False
+        for name in FILES:
+            if (stage / name).exists():
+                reboot = put_file(stage / name, ROOT / name) and name.startswith("boot/") or reboot
+            elif name in manifest["absent"]:
+                (ROOT / name).unlink(missing_ok=True)
+        if wifi:
+            for folder in WIFI:
+                for new in sorted((stage / folder).glob("*")) if (stage / folder).is_dir() else []:
+                    put_file(new, ROOT / folder / new.name)
+            run("netplan", "generate")
+            run("nmcli", "connection", "reload")
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+        lock.close()  # before the start of Soloist, which may want it
+    run("systemctl", "daemon-reload")
+    say("Starting the services")
+    for unit, (enabled, active) in manifest["units"].items():
+        if (ROOT / f"etc/systemd/system/{unit}.service").exists():
+            run("systemctl", "enable" if enabled == "enabled" else "disable", unit)
+            if active == "active" and unit != "spotify-dac-airplay":  # AirPlay is only turned on in the app
+                run("systemctl", "restart", unit)
+    return reboot
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--list", action="store_true", help="show the backups")
+    parser.add_argument("--restore", metavar="NAME", help='the name of a backup, or "latest"')
+    parser.add_argument("--wifi", action="store_true", help="with --restore: the Wi-Fi networks too")
+    parser.add_argument("--yes", action="store_true", help="with --restore: do not ask")
+    args = parser.parse_args()
+    if str(ROOT) == "/" and os.geteuid() != 0:
+        sys.exit("Run with sudo: sudo dac-backup")
+
+    if args.list:
+        for path in backups():
+            print(f"{path.name}  {path.stat().st_size / 1e6:.1f} MB")
+        return
+    if not args.restore:
+        path = make_backup()
+        remove_old()
+        say(f"Saved: {path} ({path.stat().st_size / 1e6:.1f} MB)")
+        return
+
+    found = backups()
+    path = (found[0] if found else None) if args.restore == "latest" else next((p for p in found if p.name == args.restore), None)
+    if path is None:
+        sys.exit("There is no such backup. See: sudo dac-backup --list")
+    if not args.yes and input(f"Put back {path.name}? The music stops. Type yes: ").strip() != "yes":
+        sys.exit("Nothing was changed.")
+    try:
+        read_backup(path)
+    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as err:
+        sys.exit(f"The backup cannot be read, nothing was changed: {err}")
+    say(f"The present state is saved first: {make_backup().name}")
+    reboot = restore(path, args.wifi)
+    remove_old(keep_too=path)
+    say("Done." + (" The boot settings changed: restart the box with sudo reboot" if reboot else ""))
+
+
+if __name__ == "__main__":
+    main()

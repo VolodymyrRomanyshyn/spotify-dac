@@ -1,0 +1,7 @@
+#!/bin/sh
+# Everything runs, but the Soloist update of the app is not running and AirPlay is off.
+case "$*" in
+  *is-enabled*) echo enabled ;;
+  *is-active*soloist-update*|*is-active*airplay*) echo inactive; exit 3 ;;
+  *is-active*) echo active ;;
+esac

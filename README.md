@@ -105,12 +105,28 @@ sudo dac-status                     # services, Soloist build age, what the DAC 
 journalctl -u soloist -f            # Soloist log
 journalctl -u nespi-power -b -1     # what happened at the last power off
 sudo dac-update --force             # update Soloist + OS now
+sudo dac-backup                     # save settings, login, stations, Wi-Fi networks and programs
 soloist ctl -w 127.0.0.1:9090 now   # now playing
 ```
 
 Settings live in `/etc/spotify-dac/config`. The API key is in
 `/etc/spotify-dac/soloist.env`, mode 640. Most settings can be changed on the web
 interface's Settings page; the sound card, case and boot changes need the installer again.
+
+## Backup
+
+`sudo dac-backup` saves everything that belongs to this project in `/var/backups/spotify-dac`: the settings, the
+passwords, the Spotify login, the stations, the Wi-Fi networks, the programs and the services. The newest 5 backups
+are kept. They hold the API key and the Wi-Fi passwords, so only root can read them.
+
+```bash
+sudo dac-backup --list
+sudo dac-backup --restore latest          # asks first; the present state is saved too, so it can be undone
+sudo dac-backup --restore latest --wifi   # the Wi-Fi networks too
+```
+
+A backup is on the same SD card as the box, so it does not help when the card breaks, and it can only be put back
+on the box it was made on. System packages are not part of it.
 
 ## Web interface
 

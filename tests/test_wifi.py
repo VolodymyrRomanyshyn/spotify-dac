@@ -1,4 +1,6 @@
 """Tests for the Wi-Fi settings backend, with a fake Wi-Fi (no Pi needed): python3 -m unittest discover -s tests"""
+import contextlib
+import io
 import json
 import os
 import sys
@@ -303,6 +305,122 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(backend.current, "Office")
 
 
+class OneRadio(wifi.NmcliWifi):
+    """The real nmcli code, with an nmcli that behaves like a Pi with one radio: a hotspot or a network, not both."""
+
+    def __init__(self, reachable=()):
+        self.active = None          # the profile on the radio
+        self.reachable = set(reachable)
+        self.log = []
+
+    def _run(self, args, timeout=60):
+        line = " ".join(args)
+        if line == "-t -f DEVICE,TYPE,STATE device":
+            return 0, "wlan0:wifi:connected\neth0:ethernet:unavailable"
+        if line == "-t -f NAME,TYPE,DEVICE connection show --active":
+            return 0, f"{self.active}:802-11-wireless:wlan0" if self.active else ""
+        if line == "-t -f NAME connection show --active":
+            return 0, self.active or ""
+        if line.startswith("-t -f NAME,TYPE,AUTOCONNECT-PRIORITY"):
+            return 0, "home-profile:802-11-wireless:100\n" + wifi.HOTSPOT_CON + ":802-11-wireless:0"
+        if line.startswith("-s -g"):
+            return 0, ("my-box" if args[-1] == wifi.HOTSPOT_CON else "Home") + "\nsecret-pass\nwpa-psk"
+        if line.startswith("device wifi hotspot"):
+            self.active = wifi.HOTSPOT_CON
+            self.log.append("hotspot on")
+            return 0, ""
+        if line.startswith("connection down"):
+            if self.active != args[-1]:
+                return 10, "not active"
+            self.active = None
+            self.log.append("hotspot off")
+            return 0, ""
+        if line.startswith("connection up"):
+            self.active = args[-1] if args[-1] in self.reachable else None
+            return (0, "") if self.active else (4, "network not found")
+        return 0, ""
+
+
+class HotspotOnThePiTests(unittest.TestCase):
+    """The automatic hotspot stopped 5 seconds after its start, because the box took it for a joined network."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.dns = Path(self.dir.name) / "dnsmasq-shared.d" / "dac-captive.conf"
+        for name, value in (("hotspot_name", lambda path=None: "my-box"), ("read_hotspot_password", lambda: "hot-spot-pass"),
+                            ("DNS_CAPTIVE_CONF", str(self.dns))):
+            patch = unittest.mock.patch.object(wifi, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.clock = 1000.0
+
+    def make(self, **kwargs):
+        backend = OneRadio(**kwargs)
+        service = wifi.WifiService(backend, store=FakeStore(allowed=True, password="hot-spot-pass"))
+        return backend, service, wifi.Watcher(service, fallback_seconds=60, clock=lambda: self.clock)
+
+    def run_for(self, watcher, seconds):
+        for _ in range(seconds // 5):
+            watcher.tick()
+            self.clock += 5
+
+    def test_it_stays_on(self):
+        backend, service, watcher = self.make()
+        self.run_for(watcher, 280)
+        self.assertEqual(backend.log, ["hotspot on"])
+        state = service.state()
+        self.assertEqual((state["mode"], state["current"], state["saved"]), ("hotspot", None, ["Home"]))
+
+    def test_it_ends_when_a_saved_network_is_back(self):
+        backend, service, watcher = self.make()
+        self.run_for(watcher, 200)
+        backend.reachable.add("home-profile")
+        self.run_for(watcher, 300)
+        self.assertEqual(service.state()["mode"], "wifi")
+
+    def test_it_is_back_after_a_retry_that_failed(self):
+        backend, _, watcher = self.make()
+        self.run_for(watcher, 400)
+        self.assertEqual(backend.log, ["hotspot on", "hotspot on"])
+        self.assertTrue(backend.hotspot)
+
+    def test_a_restarted_watcher_still_looks_for_the_saved_networks(self):
+        backend, service, _ = self.make(reachable=["home-profile"])
+        backend.start_hotspot()
+        self.run_for(wifi.Watcher(service, fallback_seconds=60, clock=lambda: self.clock), 320)
+        self.assertEqual(service.state()["mode"], "wifi")
+
+    def test_a_hotspot_the_user_asked_for_is_not_ended_by_an_old_retry_time(self):
+        backend, _, watcher = self.make(reachable=["home-profile"])
+        self.run_for(watcher, 400)            # an automatic one, ended by a retry
+        self.assertEqual(backend.active, "home-profile")
+        backend.start_hotspot()
+        watcher.forced = True
+        self.clock += 1000
+        self.run_for(watcher, 1000)
+        self.assertTrue(backend.hotspot)
+
+    def test_a_network_that_refuses_leaves_the_hotspot_on(self):
+        backend, service, _ = self.make()
+        backend.start_hotspot()
+        answer = service.switch("Home")
+        self.assertFalse(answer["ok"])
+        self.assertIn("Still on the hotspot", answer["error"])
+        self.assertTrue(backend.hotspot)
+
+    def test_every_name_leads_to_the_setup_page(self):
+        backend, _, _ = self.make()
+        backend.start_hotspot()
+        self.assertEqual(self.dns.read_text(encoding="utf-8"), "address=/#/10.42.0.1\n")
+
+    def test_a_folder_that_cannot_be_written_does_not_stop_the_hotspot(self):
+        backend, _, _ = self.make()
+        self.dns.parent.write_text("a file is in the way", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(backend.start_hotspot())
+
+
 class NmcliOutputTests(unittest.TestCase):
     def test_ethernet_is_connected_only_when_up(self):
         up = "eth0:ethernet:connected:netplan-eth0\nwlan0:wifi:connected:Home\n"
@@ -314,6 +432,7 @@ class NmcliOutputTests(unittest.TestCase):
         text = "netplan-wlan0-home:802-11-wireless:wlan0\nlo:loopback:lo\n"
         self.assertEqual(wifi.active_wifi_name(text), "netplan-wlan0-home")
         self.assertIsNone(wifi.active_wifi_name("eth0:802-3-ethernet:eth0\n"))
+        self.assertIsNone(wifi.active_wifi_name(wifi.HOTSPOT_CON + ":802-11-wireless:wlan0\n"))
 
     def test_saved_wifi_names_skip_the_hotspot_and_other_types(self):
         text = "Home-WiFi:802-11-wireless\ndevice-hotspot:802-11-wireless\nwired:802-3-ethernet\n"

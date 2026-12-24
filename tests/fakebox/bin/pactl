@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$*" = "list sink-inputs" ] && printf 'Sink Input #7\n\tCorked: no\n\tapplication.name = "soloist"\n'
+exit 0

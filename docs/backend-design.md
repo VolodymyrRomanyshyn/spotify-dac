@@ -264,3 +264,13 @@ What phase 3 does differently from the text above:
 - The stations stay in `/etc/spotify-dac/radio.json` until phase 4, when the state gets its new folder.
 - The routes stay in `dac/api/`; `api/playing.py` has those of the player.
 - For 3 seconds after Spotify starts here, its own level is still answered with the saved one: Soloist reports that level like any other.
+
+Measured on rpi-2 (Pi 3B+), before and after phase 3:
+
+| | before | after |
+|---|---|---|
+| a station starts | 4.2 s (one station) | 1.1 to 1.9 s |
+| the status page | 1.2 s | 0.2 s |
+| `/api/now` | 170 ms | 10 ms on an open connection, 30 ms on a new one |
+| the web server, app open | 17% of one core | 2 to 3% |
+| the web server, nobody asks | 31% (it asked the sources) | below 1% |

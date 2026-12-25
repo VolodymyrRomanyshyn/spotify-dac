@@ -23,7 +23,7 @@ Switches, colours and the volume are saved at once. Text and numbers open a smal
 
 ## Name and volume
 
-- **Device name** (`DEVICE_NAME`): 1-32 characters: letters, digits, spaces, `-`, `_`, `+`. Spotify restarts after a change.
+- **Device name** (`DEVICE_NAME`): 1-32 characters, but no double quotes, backslashes, `$` or backticks. Spotify restarts after a change.
 - **Default volume** (`DEFAULT_VOLUME`, 0-100): the level after every start of the box. It does not change the level now.
   Soloist itself starts at this level; when only Soloist restarts (an update), it starts at the level in use.
 

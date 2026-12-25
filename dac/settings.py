@@ -44,7 +44,7 @@ def one_of(*values):
 
 def number(low, high, meaning=""):
     return Rule(f"a whole number from {low} to {high}" + (f" ({meaning})" if meaning else ""),
-                lambda value: bool(re.fullmatch(r"0|[1-9]\d{0,5}", value)) and low <= int(value) <= high)
+                lambda value: bool(re.fullmatch(r"0|[1-9][0-9]{0,5}", value)) and low <= int(value) <= high)
 
 
 def like(pattern, hint):
@@ -67,7 +67,7 @@ class Setting(NamedTuple):
 
 # in the order of the file
 SETTINGS = {
-    "DEVICE_NAME": Setting("", like(r"[A-Za-z0-9 _+\-]{1,32}", "1-32 characters: letters, digits, space, - _ +"), "Device name", "config"),  # default: the computer's
+    "DEVICE_NAME": Setting("", like(r".{1,32}", "1-32 characters, but no double quotes, backslashes, $ or backticks"), "Device name", "config"),  # default: the computer's
     "SPOTIFY_ENABLED": Setting("yes", YES_NO, "Spotify", "config"),
     "RADIO_ENABLED": Setting("yes", YES_NO, "Internet radio", "config"),
     "AIRPLAY_ENABLED": Setting("no", YES_NO, "AirPlay", "config"),
@@ -81,11 +81,11 @@ SETTINGS = {
     "UPDATE_TRIGGER": Setting("", one_of("poweroff", "boot", "none")),   # the default follows from CASE
     "SOLOIST_UPDATE_AFTER_DAYS": Setting("45", number(1, 89), "Days until a Soloist update", "config"),  # a build stops working after 90 days
     "APT_UPGRADE": Setting("yes", YES_NO),
-    "APT_UPGRADE_AFTER_DAYS": Setting("7", number(0, 365, "0: each time updates run"), "Days until an update of the system packages", "config"),
+    "APT_UPGRADE_AFTER_DAYS": Setting("7", number(0, 3650, "0: each time updates run"), "Days until an update of the system packages", "config"),
     "UPDATE_TIMEOUT_MINUTES": Setting("30", number(1, 600)),
     "SOLOIST_WS_PORT": Setting("9090", number(1, 65535)),
     "WIFI_POWERSAVE_OFF": Setting("yes", YES_NO),
-    "GPIO_CHIP": Setting("/dev/gpiochip0", like(r"/dev/gpiochip\d+", "/dev/gpiochip with a number")),
+    "GPIO_CHIP": Setting("/dev/gpiochip0", like(r"/dev/gpiochip[0-9]+", "/dev/gpiochip with a number")),
     "SAFE_SHUTDOWN": Setting("yes", YES_NO),
     "DEFAULT_VOLUME": Setting("25", number(0, 100), "Default volume", "config"),
     "HOTSPOT_ENABLED": Setting("no", YES_NO, "Hotspot", "hotspot"),
@@ -154,14 +154,16 @@ def complete(values, hostname):
 
 def not_allowed(key, value):
     """What is allowed, when this value is not."""
-    if UNSAFE.search(value):
-        return "text without quotes, backslashes, $ or backticks"
     rule = SETTINGS[key].rule
-    return None if rule.allows(value) else rule.hint
+    if rule.allows(value) and not UNSAFE.search(value) and value.isprintable():
+        return None
+    return "text without double quotes, backslashes, $ or backticks" if rule is ANYTHING else rule.hint
 
 
 def usable(found):
     """(the values that can be used, {key: value} of the others, from an editor: they get their default)."""
+    if len(found.get("DEVICE_NAME", "")) > 32:  # the installer did not count them once
+        found = {**found, "DEVICE_NAME": found["DEVICE_NAME"][:32]}
     wrong = {key: value for key, value in found.items() if key in SETTINGS and value and not_allowed(key, value)}
     return {key: value for key, value in found.items() if key not in wrong}, wrong
 
@@ -246,13 +248,13 @@ def write(values):
 
 
 def save(changes):
-    """Saves what the app changes. Returns every setting before and after. SettingError: nothing was saved."""
+    """Saves what the app changes. Returns every setting before and after, and the keys that changed. SettingError: nothing was saved."""
     wrong = [f"{SETTINGS[key].title or key}: {hint}" for key, hint in ((key, not_allowed(key, value)) for key, value in changes.items()) if hint]
     if wrong:
         raise SettingError("; ".join(wrong))
     with files.settings_lock():
         found = stored()
-        good = usable(found)[0]
+        good, broken = usable(found)
         old = complete(good, socket.gethostname())
         if changes.get("CASE") == "nespi" and old["CASE"] != "nespi":
             good.pop("UPDATE_TRIGGER", None)  # without a case it was always "boot"; now there is a power switch
@@ -262,7 +264,8 @@ def save(changes):
             if text not in conflicts(old):
                 raise SettingError(text)
         write({**changes, **{key: new[key] for key in FOLLOW if new[key] != found.get(key, old[key])}})
-    return old, new
+    # the services still have a value from an editor that could not be used, also when its default is saved now
+    return old, new, {key for key in new if new[key] != old[key]} | (set(changes) & set(broken))
 
 
 # ---------- the API key and the password of the hotspot: files of their own ----------

@@ -169,8 +169,8 @@ def saved_wifi_names(text):
 
 
 def hotspot_name():
-    """The hotspot's Wi-Fi name: the name of the box."""
-    return settings.current()["DEVICE_NAME"]
+    """The hotspot's Wi-Fi name: the name of the box. A Wi-Fi name has 32 bytes at most, and "é" is two of them."""
+    return settings.current()["DEVICE_NAME"].encode("utf-8")[:32].decode("utf-8", "ignore")
 
 
 def parse_wifi_names(text):
@@ -357,8 +357,8 @@ class FileStore:
         if on and os.path.exists(HOTSPOT_REQUEST_FILE):
             os.remove(HOTSPOT_REQUEST_FILE)  # from the reset button, when nobody was there to see it
         saved = apply.save({"HOTSPOT_ENABLED": "yes" if on else "no"})
-        if saved.failed:
-            raise ApiError(502, saved.done[-1])
+        if saved.errors:
+            raise ApiError(502, "; ".join(saved.errors))
 
     def has_password(self):
         return settings.hotspot_password() != ""

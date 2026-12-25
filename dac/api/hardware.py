@@ -33,9 +33,9 @@ def post_hardware(req):
             raise ApiError(400, "fan_enabled must be true or false")
         changes["FAN_ENABLED"] = "yes" if body["fan_enabled"] else "no"
     saved = apply.save(changes)
-    failed = [name for name in saved.failed if name in apply.CASE_SERVICES]
-    if failed:
+    if saved.stopped:
         apply.undo(saved)
-        names = " and the ".join(apply.CASE_SERVICES[name] for name in failed)
-        raise ApiError(409, f"The {names} did not start with these pins, so the settings from before are back. Is a pin used by something else?")
+        names = " and the ".join(apply.CASE_SERVICES[name] for name in sorted(saved.stopped))
+        reason = "The pins of the case are free after the next start of the box." if saved.old["CASE"] != saved.new["CASE"] == "none" else "Is a pin used by something else?"
+        raise ApiError(409, f"The {names} did not start with these pins, so the settings from before are back. {reason}")
     return 200, {"saved": sorted(changes), "restarted": saved.done}

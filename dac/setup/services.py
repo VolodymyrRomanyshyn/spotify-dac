@@ -85,7 +85,8 @@ def follow(old, new, changed):
     if old["AIRPLAY_ENABLED"] == "yes" and new["AIRPLAY_ENABLED"] == "no":
         todo.append(("spotify-dac-airplay", "stop"))
     again = [name for name in USES if name in running and before[name] and changed & set(USES[name][1])]
-    if {"nespi-fan", "nespi-power"} <= set(again):  # they may exchange a pin: it has to be free first
+    if "nespi-fan" in again and ("nespi-power" in again or not before["nespi-power"] and "nespi-power" in running):
+        # the power switch may get the pin that the fan leaves: it has to be free first
         todo.append(("nespi-fan", "stop"))
     for name in ("nespi-power", *(name for name in USES if name != "nespi-power")):
         if name in again:

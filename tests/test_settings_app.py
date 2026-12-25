@@ -3,6 +3,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -27,7 +28,7 @@ class AppTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.dir = Path(folder.name)
-        self.calls, self.broken = [], set()
+        self.calls, self.broken, self.active = [], set(), {"nespi-power.service"}
         for target, name, value in (
                 (paths, "CONF", self.dir), (paths, "CONFIG", self.dir / "config"), (paths, "API_KEY", self.dir / "soloist.env"),
                 (paths, "HOTSPOT", self.dir / "hotspot.env"), (apply, "systemctl", self.systemctl), (apply, "CHECK_SECONDS", 0),
@@ -41,9 +42,18 @@ class AppTests(unittest.TestCase):
 
     def systemctl(self, *args, **kwargs):
         if args[0] == "is-active":
-            return args[-1] not in self.broken, ""
+            return args[-1] in self.active, ""
         self.calls.append(" ".join(args).replace(".service", ""))
+        if args[0] in ("stop", "restart"):
+            pin_is_free = args[-1] not in self.broken and not (args[-1] == "nespi-power.service" and self.fan_holds(settings.stored()))
+            (self.active.add if args[0] == "restart" and pin_is_free else self.active.discard)(args[-1])
+            self.fan_pin = settings.stored().get("FAN_PIN") if args[-1] == "nespi-fan.service" and args[0] == "restart" else self.fan_pin
         return " ".join(args[:1] + args[-1:]) not in self.broken, "it went wrong"
+
+    fan_pin = None  # of the fan program that runs
+
+    def fan_holds(self, values):
+        return "nespi-fan.service" in self.active and self.fan_pin in (values["POWER_PIN"], values["RESET_PIN"], values["LED_PIN"])
 
     def box(self, **values):
         paths.CONFIG.write_text(settings.merge("", {**BOX, **values}))
@@ -75,9 +85,9 @@ class FileTests(AppTests):
 
     def test_what_is_refused(self):
         for key, values in {
-                "DEVICE_NAME": ["Kitchen\n", 'a"b', "a$b", "a`b", "a\\b", "", "   ", "x" * 33, "tab\there", 5.5, None, ["a"]],
-                "DEFAULT_VOLUME": [101, -1, "abc", True, 2.5, "", "007", float("inf")], "AIRPLAY_ENABLED": ["true", True], "ACCENT_COLOR": ["pink"],
-                "SOLOIST_UPDATE_AFTER_DAYS": [0, 90], "APT_UPGRADE_AFTER_DAYS": [366], "SOLOIST_API_KEY": ["short", "with a space", 'abc"defgh', 5],
+                "DEVICE_NAME": ["Kitchen\n", 'a"b', "a$b", "a`b", "a\\b", "", "   ", "x" * 33, "tab\there", 5.5, None, ["a"], "two\u2028lines"],
+                "DEFAULT_VOLUME": [101, -1, "abc", True, 2.5, "", "007", "1\u0662", float("inf")], "AIRPLAY_ENABLED": ["true", True], "ACCENT_COLOR": ["pink"],
+                "SOLOIST_UPDATE_AFTER_DAYS": [0, 90], "APT_UPGRADE_AFTER_DAYS": [3651], "SOLOIST_API_KEY": ["short", "with a space", 'abc"defgh', 5],
                 "AUDIO_OUTPUT": ["usb"], "CASE": ["none"], "POWEROFF_MODE": ["x"], "NOTHING": ["1"]}.items():
             for value in values:
                 with self.subTest(key, value=value):
@@ -107,6 +117,12 @@ class FileTests(AppTests):
         config.get_device(None)
         hardware.get_hardware(None)
         self.post(config.post_config, AIRPLAY_ENABLED="yes")  # and they are not in the way of another setting
+
+    def test_a_name_with_accents(self):
+        self.post(config.post_config, DEVICE_NAME="Volodymyr's K\u00fcche")
+        self.assertEqual(config.get_device(None)[1]["name"], "Volodymyr's K\u00fcche")
+        self.box(DEVICE_NAME="\u00e9" * 40)  # a Wi-Fi name has 32 bytes at most
+        self.assertEqual((settings.current()["DEVICE_NAME"], wifi.hotspot_name()), ("\u00e9" * 32, "\u00e9" * 16))
 
     def test_a_conflict_from_an_editor_does_not_stop_other_settings(self):
         self.box(LED_PIN="4")
@@ -189,6 +205,16 @@ class ServiceTests(AppTests):
             store.set_allowed(True)
         self.assertIn("The network watcher: start failed: it went wrong", error.exception.message)
 
+    def test_a_forbidden_hotspot_ends_with_its_watcher(self):
+        """The watcher may be starting it at that moment."""
+        unit = (ROOT / "files/systemd/spotify-dac-netwatch.service").read_text()
+        test, _, down = re.search(r"^ExecStopPost=-/bin/sh -c '(.*)'$", unit, re.M).group(1).partition(" || ")
+        self.assertEqual(down, f"nmcli connection down {wifi.HOTSPOT_CON}")
+        for allowed in ("yes", "no"):
+            self.box(HOTSPOT_ENABLED=allowed)
+            command = test.replace("/etc/spotify-dac/config", str(paths.CONFIG))
+            self.assertEqual(subprocess.run(["sh", "-c", command], check=False).returncode == 0, allowed == "yes")
+
     def test_the_hotspot_stops_before_its_watcher(self):
         settings.save({"HOTSPOT_ENABLED": "yes"})
         backend = wifi.FakeWifi()
@@ -247,6 +273,9 @@ class CaseTests(AppTests):
         self.box(FAN_ENABLED="yes")
         self.assertEqual(self.post(hardware.post_hardware, fan_pin=14, led_pin=21)["restarted"], ["power switch restarted", "fan restarted"])
         self.assertEqual(self.calls, ["stop nespi-fan", "restart nespi-power", "restart nespi-fan"])
+        self.box(FAN_ENABLED="yes", CASE="none", FAN_PIN="14", LED_PIN="15")
+        self.active, self.fan_pin = {"nespi-fan.service"}, "14"
+        self.assertEqual(self.post(hardware.post_hardware, case="nespi", led_pin=14, fan_pin=21)["restarted"], ["power switch on", "fan restarted"])
         self.box(FAN_ENABLED="yes")
         self.post(hardware.post_hardware, fan_enabled=False, led_pin=21)
         self.assertLess(self.calls.index("stop nespi-fan"), self.calls.index("restart nespi-power"))
@@ -257,6 +286,54 @@ class CaseTests(AppTests):
         self.assertEqual(self.post(hardware.post_hardware, refused="The power switch did not start with these pins", led_pin=15), 409)
         self.assertEqual(self.calls, ["restart nespi-power"] * 2)
         self.assertEqual(settings.stored(), before)
+
+    def test_the_program_of_the_case_is_never_left_stopped(self):
+        """After "No case" it still holds the pin that keeps the case powered."""
+        self.post(hardware.post_hardware, case="none")
+        real, self.broken = self.systemctl, {"nespi-power.service"}
+
+        def later_the_pin_works(*args, **kwargs):
+            answer = real(*args, **kwargs)
+            if args == ("restart", "nespi-power.service"):
+                self.broken.clear()
+            return answer
+
+        with unittest.mock.patch.object(apply, "systemctl", later_the_pin_works):
+            self.post(hardware.post_hardware, refused="The power switch did not start", case="nespi", led_pin=15)
+        self.assertNotIn("stop nespi-power", self.calls)
+        self.assertEqual(self.calls[-1], "restart nespi-power")
+        self.assertIn("nespi-power.service", self.active)
+
+    def test_a_case_that_never_worked_is_not_tried_for_ever(self):
+        self.box(CASE="none", UPDATE_TRIGGER="boot")
+        self.active, self.broken = set(), {"nespi-power.service"}
+        self.post(hardware.post_hardware, refused="The power switch did not start", case="nespi")
+        self.assertEqual(self.calls[-1], "stop nespi-power")
+
+    def test_a_service_that_only_cannot_be_enabled_goes_on(self):
+        self.box(CASE="none")
+        self.broken = {"enable nespi-power.service"}
+        self.assertIn("The power switch of the case: enable failed: it went wrong", self.post(hardware.post_hardware, case="nespi")["restarted"])
+        self.assertIn("nespi-power.service", self.active)
+        self.assertEqual(settings.stored()["CASE"], "nespi")
+
+    def test_the_fan_cannot_have_a_pin_of_the_case_before_the_restart(self):
+        self.box(FAN_ENABLED="yes")
+        self.broken = {"nespi-fan.service"}
+        self.post(hardware.post_hardware, refused="free after the next start", case="none", fan_pin=14)
+        self.assertNotIn("stop nespi-power", self.calls)
+
+    def test_systemd_that_does_not_answer_is_a_failure_too(self):
+        def slow(*args, **kwargs):
+            raise ApiError(504, "systemctl did not answer in 60 s")
+
+        with unittest.mock.patch.object(apply, "systemctl", slow):
+            self.assertEqual(self.post(hardware.post_hardware, refused="did not start", led_pin=15), 409)
+
+    def test_a_value_that_could_not_be_used_is_repaired(self):
+        self.box(LED_PIN="99")
+        self.assertEqual(self.post(hardware.post_hardware, led_pin=14)["restarted"], ["power switch restarted"])
+        self.assertEqual(settings.stored()["LED_PIN"], "14")
 
     def test_a_fan_that_does_not_start_is_turned_off_again(self):
         self.box(FAN_ENABLED="no")

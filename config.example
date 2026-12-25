@@ -1,7 +1,7 @@
 # Answers file for unattended installs:  sudo ./install.sh --config my.conf
 # Copy to my.conf (gitignored), fill in, keep it private - it holds your API key.
 
-# 1-32 characters: letters, digits, space, - _ +
+# 1-32 characters, but no double quotes, backslashes, $ or backticks
 DEVICE_NAME="Living Room"
 
 # What this box plays: Spotify (Soloist, needs the API key below) and/or internet radio

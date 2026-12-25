@@ -21,10 +21,13 @@ TOLD = {
 
 
 class Saved(NamedTuple):
-    old: dict     # every setting before
+    old: dict      # every setting before
     new: dict
-    done: list    # texts for the user
-    failed: list  # services
+    changed: set   # keys
+    power: bool    # the program of the case was running before
+    done: list     # texts for the user
+    errors: list   # those of them that tell a failure
+    stopped: set   # services that do not run with the new settings
 
 
 def as_text(value):
@@ -40,49 +43,59 @@ def save(changes, api_key=None):
     try:
         if api_key is not None:
             settings.check_api_key(api_key)
-        old, new = settings.save(changes)
+        old, new, changed = settings.save(changes)
     except settings.SettingError as err:
         raise ApiError(400, str(err))
-    changed = different(old, new)
     if api_key is not None:
         settings.write_api_key(api_key)
         changed.add("SOLOIST_API_KEY")
-    return Saved(old, new, *follow(old, new, changed))
-
-
-def different(old, new):
-    return {key for key in new if new[key] != old[key]}
-
-
-def follow(old, new, changed):
     todo = services.follow(old, new, changed)
-    done, failed = [], []
+    power = ("nespi-power", "start") in todo and is_active("nespi-power")  # it goes on after "No case"
+    return Saved(old, new, changed, power, *follow(todo))
+
+
+def tell(*command):
+    """systemctl, without an exception when it takes too long."""
+    try:
+        return systemctl(*command)
+    except ApiError as err:
+        return False, err.message
+
+
+def is_active(name):
+    return tell("is-active", "--quiet", f"{name}.service")[0]
+
+
+def follow(todo):
+    done, errors, stopped = [], [], set()
     for name, action in todo:
         # "restart" starts too. The watcher may be the program that runs this, for the setup page of the hotspot: it cannot wait for its own end.
         command = {"start": ["restart"], "stop": ["stop", *(["--no-block"] if name == WATCHER else [])]}.get(action, [action])
-        try:
-            ok, detail = systemctl(*command, f"{name}.service")
-        except ApiError as err:
-            ok, detail = False, err.message
+        ok, detail = tell(*command, f"{name}.service")
         if not ok:
-            failed.append(name)
-            done.append(f"{services.NAMES.get(name, name)}: {action} failed: {detail}")
+            errors.append(f"{services.NAMES.get(name, name)}: {action} failed: {detail}")
+            done.append(errors[-1])
+            if action in ("start", "restart"):
+                stopped.add(name)
         elif (name, action) in TOLD and (action == "restart" or (name, "restart") not in todo):
             done.append(TOLD[name, action])
-    started = [name for name, action in todo if name in CASE_SERVICES and action in ("start", "restart") and name not in failed]
-    if started:
-        time.sleep(CHECK_SECONDS * float(os.environ.get("SPOTIFY_DAC_SECONDS", "1")))
-        failed += [name for name in started if not systemctl("is-active", "--quiet", f"{name}.service")[0]]
-    return done, failed
+    started = {name for name, action in todo if name in CASE_SERVICES and action in ("start", "restart")} - stopped
+    end = time.monotonic() + CHECK_SECONDS * float(os.environ.get("SPOTIFY_DAC_SECONDS", "1"))
+    while started and not stopped:
+        stopped |= {name for name in started if not is_active(name)}
+        if time.monotonic() >= end:
+            break
+        time.sleep(0.2)  # short: when the program of the case has stopped, nothing holds the pin that keeps it powered
+    return done, errors, stopped
 
 
 def undo(saved):
     """Puts the settings from before back, when a service does not work with the new ones."""
-    changed = different(saved.old, saved.new)
     with files.settings_lock():
-        settings.write({key: saved.old[key] for key in changed})
-    follow(saved.new, saved.old, changed)
+        settings.write({key: saved.old[key] for key in saved.changed if key in settings.SETTINGS})
+    follow(services.follow(saved.new, saved.old, saved.changed))
     enabled = services.wanted(saved.old)[0]
-    for name in saved.failed:
+    for name in saved.stopped:
         if not enabled[name]:
-            systemctl("stop", f"{name}.service")  # systemd would try to start it again and again
+            # the program of the case is never stopped when it was running: it holds the pin that keeps the case powered
+            tell("restart" if name == "nespi-power" and saved.power else "stop", f"{name}.service")

@@ -72,6 +72,14 @@ def _checked_at():
         return None
 
 
+def _is_newer(folder, one, other):
+    """Whether one version was made after the other. After going back, "previous" is the newer one."""
+    try:
+        return bool(source.git(folder, "log", "-1", "--format=%h", f"{other}..{one}"))
+    except SetupError:
+        return False  # a version that this clone does not have
+
+
 def _known(folder):
     """The version in use, and the newer one that the clone knows of since the last check. Does not ask GitHub."""
     branch = source.branch_of(folder)
@@ -84,7 +92,8 @@ def _known(folder):
         subjects = source.git(folder, "log", "--format=%s", f"{current}..{latest}").splitlines()
     except SetupError:
         pass  # this branch was never fetched
-    return {"branch": branch, "current": current[:7], "latest": _short(latest), "source": str(folder),
+    before = source.read_version(paths.PREVIOUS)
+    return {"previous_is_newer": before is not None and _is_newer(folder, before.commit, current), "branch": branch, "current": current[:7], "latest": _short(latest), "source": str(folder),
             "update_available": bool(subjects), "count": len(subjects), "commits": subjects[:10], "checked_at": _checked_at()}
 
 

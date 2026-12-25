@@ -45,7 +45,7 @@ Software of the box:
 - An update installs everything: programs, services, packages and the app. The screen shows the step, the same ones as the
   installer in a terminal. Until the step "Switching to the new version" nothing that runs is touched.
 - When the new version does not work, the box goes back by itself, and the screen says why.
-- **Go back to (version)** returns to the version before. Settings and stations stay.
+- **Go back to (version)** returns to the version before. After that the button is **Return to (version)**. Settings and stations stay.
 - When a boot setting was changed, the screen asks for a restart of the box until it happened.
 - The result is kept in `/var/lib/spotify-dac/code.update`, and the time of the last check that GitHub answered in
   `/var/lib/spotify-dac/code.check`.

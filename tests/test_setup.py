@@ -613,7 +613,7 @@ class GoingBack(FakeBox):
         commit = self.publish({"files/systemd/soloist.service": "new\n"})
         self.dac("update")
         self.assertIn("Nothing was changed", self.dac("rollback", ok=False, answer="no\n"))
-        self.dac("rollback", answer="yes\n")
+        self.assertIn(f"version {self.first}", self.dac("rollback", answer="yes\n"))
         self.assertEqual((self.version(), self.version("previous")), (self.first, commit[:12]))
         self.assertEqual(self.restarted(), {"soloist", "spotify-dac-web", "spotify-dac-netwatch"})
         self.assertEqual(self.snapshot("opt/spotify-dac/versions", "opt/spotify-dac/previous", "opt/spotify-dac/current"), self.before)

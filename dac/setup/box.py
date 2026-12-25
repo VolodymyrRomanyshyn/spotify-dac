@@ -326,6 +326,7 @@ class Back(Step):
         target = versions.linked(paths.PREVIOUS)
         if target:
             versions.switch(box, box.start_switch(target, restarts_for(target), versions.linked(paths.CURRENT)))
+            box.changed.append(f"version {target}")
             return f"ok, {target}"
         box.restoring = True
         signal.signal(signal.SIGINT, signal.SIG_IGN)

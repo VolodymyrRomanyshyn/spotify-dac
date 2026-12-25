@@ -128,7 +128,7 @@ const updatesScreen = (function () {
   const backButton = textButton("Go back", goBack);
   backButton.hidden = true;
   code.updateButton.after(backButton);
-  let previous = null;
+  let previous = null, goBackText = "";
   const changes = el("details", "changes"), changesTitle = el("summary"), changesList = el("ul");
   changes.append(changesTitle, changesList);
   changes.hidden = true;
@@ -214,7 +214,8 @@ const updatesScreen = (function () {
   function drawBack(info) {
     previous = info.previous;
     backButton.hidden = !previous || info.update_available && previous.version === info.latest;
-    if (previous) setText(backButton, "Go back to " + previous.version);
+    // after going back, the other version is the newer one
+    if (previous) setText(backButton, goBackText = (info.previous_is_newer ? "Return to " : "Go back to ") + previous.version);
   }
   function showCode(info, justChecked) {
     if (info.updating) { showCodeProgress(info); followCode(); return; }
@@ -241,7 +242,7 @@ const updatesScreen = (function () {
     startCode("/api/code/update", {}, "Try again");
   }
   async function goBack() {
-    if (!previous || !await confirmAction("Go back to " + previous.version + "?", "\u201c" + previous.subject + "\u201d. Your settings and stations stay.", "Go back")) return;
+    if (!previous || !await confirmAction(goBackText + "?", "\u201c" + previous.subject + "\u201d. Your settings and stations stay.", goBackText.split(" to ")[0])) return;
     startCode("/api/code/rollback", { stage: "back" }, null);
   }
   async function startCode(path, progress, again) {

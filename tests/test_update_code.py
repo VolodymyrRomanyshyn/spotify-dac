@@ -197,6 +197,20 @@ class VersionTests(unittest.TestCase):
             update.post_rollback(Request({}))
         update.post_rollback(Request({"confirm": True}))
         self.assertEqual(self.started[0][-2:], ["rollback", "--yes"])
+
+    def test_after_going_back_the_other_version_is_the_newer_one(self):
+        old = self.head(self.clone)
+        self.publish("second")
+        self.git(self.clone, "pull", "-q")
+        new = self.head(self.clone)
+        for current, previous, newer in ((new, old, False), (old, new, True), (old, "0123456789abcdef", False)):
+            self.install("current", current)
+            self.install("previous", previous)
+            self.assertIs(self.status()["previous_is_newer"], newer)
+
+    def test_going_back_shows_its_step(self):
+        self.install("previous", "0123456789abcdef")
+        update.post_rollback(Request({"confirm": True}))
         self.assertEqual(self.status()["stage"], "back")
 
     # ---------- the record ----------

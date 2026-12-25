@@ -787,6 +787,12 @@ class SpotifyTests(PlayerCase):
         self.phone._send(self.phone.auth())
         self.is_soon(lambda: self.p.now()["spotify"] is None)
 
+    def test_the_end_of_the_app_is_no_error(self):
+        started = time.monotonic()
+        self.p.close()
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertNotIn("ended", self.out.getvalue())
+
     def test_nobody_is_signed_in(self):
         self.phone.logged_in = False
         self.phone.drop()

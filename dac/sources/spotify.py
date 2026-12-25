@@ -110,6 +110,8 @@ class Spotify:
                 if feature_on("spotify"):
                     self.connect_and_read()
             except (OSError, ValueError) as err:
+                if self._closed.is_set():
+                    return
                 if not isinstance(err, ConnectionRefusedError) and str(err) != last_error:  # refused: Soloist is just not running
                     last_error = str(err)
                     print(f"spotify: the connection to Soloist ended: {err}", flush=True)

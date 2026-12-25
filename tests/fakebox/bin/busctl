@@ -1,0 +1,6 @@
+#!/bin/sh
+# no AirPlay receiver on the bus
+case "$*" in
+  *monitor) exec sleep 3600 ;;
+esac
+exit 1

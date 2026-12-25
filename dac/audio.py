@@ -10,6 +10,7 @@ from .system import ApiError, in_session, kill, run
 
 SETTLE_SECONDS = 0.2  # several changes come together
 MOST_SECONDS = 1      # they are not collected for longer
+LEVEL = re.compile(r"^\s*volume:.*?(\d+)%", re.MULTILINE)  # in a description in small letters
 EVENT = re.compile(r"Event '(\w+)' on ([\w-]+) #")
 
 
@@ -25,16 +26,21 @@ def streams(text):
 
 class Sound:
     def __init__(self, changed=lambda: None):
-        """changed(): when a stream has started or stopped to play."""
+        """changed(): when a stream has started or stopped to play, or has another level."""
         self._changed = changed
         self._closed = threading.Event()
         self._reader = None  # the program that tells the events
-        self._playing = None  # descriptions of the streams that play; None: not known
+        self._streams = None  # see streams(); None: not known
 
     def plays(self, name=""):
         """Whether a stream plays whose description has this name; without a name: any stream. None when PipeWire does not answer."""
-        playing = self._playing
-        return None if playing is None else any(name in description for description in playing)
+        found = self._streams
+        return None if found is None else any(plays and name in description for _, plays, description in found)
+
+    def levels(self, name):
+        """{number: percent} of the streams whose description has this name."""
+        found = {number: LEVEL.search(description) for number, _, description in self._streams or () if name in description}
+        return {number: int(level[1]) for number, level in found.items() if level}
 
     def set_volume(self, name, percent):
         rc, out, _ = run(in_session("pactl", "list", "sink-inputs"))
@@ -44,8 +50,8 @@ class Sound:
 
     def look(self):
         rc, out, _ = run(in_session("pactl", "list", "sink-inputs"))
-        playing = [description for _, plays, description in streams(out) if plays] if rc == 0 else None
-        changed, self._playing = playing != self._playing, playing
+        found = streams(out) if rc == 0 else None
+        changed, self._streams = found != self._streams, found
         if changed:
             self._changed()
 
@@ -104,7 +110,7 @@ class Sound:
                 if any(kind == "sink-input" for _, kind in events):
                     self.look()
         finally:
-            self._playing = None
+            self._streams = None
             kill(reader)
             reader.wait()
             reader.stdout.close()

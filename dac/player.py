@@ -42,6 +42,7 @@ class Player:
         self._bells = [threading.Event(), threading.Event()]  # one for each work()
         self._threads, self._closed = [], False
         self._switching = 0              # requests that are just stopping other sources, for a newer choice
+        self._choices = 0                # their number: the newest choice wins
         self._switched = 0.0             # when the last one of them was done
         self._telling = threading.Lock() # Soloist gets the levels in the order of the changes
         self._sent = []                  # [[level, until]]: what Soloist was told and has not reported yet
@@ -85,11 +86,13 @@ class Player:
     def play_station(self, station):
         """Returns (the station that plays now, its address)."""
         addresses = addresses_of(station)
-        with self._switch():
-            choice = self.radio.play(station["id"], addresses, self.level.percent)
+        with self._switch() as newest:
+            with self._lock:
+                choice = self.radio.play(station["id"], addresses, self.level.percent)
             # the station needs a moment to start, so the others are silent before it plays
-            self._stop_airplay()
-            self.spotify.pause()
+            if newest():
+                self._stop_airplay()
+                self.spotify.pause()
         result = self.radio.wait(choice)
         if result == FAILED:
             raise ApiError(502, "no address of this station answers; try again later")
@@ -103,18 +106,22 @@ class Player:
         if not on:
             self.airplay.stop()
             return
-        with self._switch():
+        with self._switch() as newest:
             self.radio.stop()
             self.spotify.pause()
-            self.airplay.start()
+            if newest():
+                self.airplay.start()
 
     @contextlib.contextmanager
     def _switch(self):
-        """While other sources are stopped for a newer choice, what they still play does not stop that one."""
+        """While other sources are stopped for a newer choice, what they still play does not stop that one.
+        Gives a function that says whether that choice is still the newest one."""
         with self._lock:
             self._switching += 1
+            self._choices += 1
+            number = self._choices
         try:
-            yield
+            yield lambda: self._choices == number
         finally:
             with self._lock:
                 self._switching -= 1
@@ -187,7 +194,11 @@ class Player:
 
     def _spotify_event(self, event):
         """In the thread that reads Soloist's events: it must not wait for an answer."""
+        starts = self.guard.starts
         answer = self.guard.event(event, lambda: self.level.percent)
+        if self.guard.starts != starts:
+            with self._lock:  # Spotify starts here: one_level() looks at the level, also when Soloist does not report another one
+                self._in_step, self._tries, self._next_try = False, 0, 0.0
         self._level_of_spotify(self.spotify.volume)
         if answer is not None:
             print(f"volume: Spotify started with {event.get('volume')}%, back to {answer}%", flush=True)
@@ -206,25 +217,30 @@ class Player:
     def _note_sent(self, percent):
         """Soloist is told this level. Returns the note: [level, until when its report is awaited]."""
         with self._lock:
+            self._sent = [note for note in self._sent if time.monotonic() < note[1]]
             last = self._sent[-1] if self._sent else [self._reported, 0]
             if percent != last[0]:  # otherwise nothing changes, and Soloist reports nothing
-                last = [percent, float("inf")]
+                last = [percent, 0]
                 self._sent.append(last)
+            last[1] = float("inf")
             return last
 
     def _level_of_spotify(self, percent):
         """What Soloist reports. Only a level that differs from its last one says something: with every other event it repeats what it
         has, which may be the level from before the last command."""
         with self._lock:
-            if percent is None or percent == self._reported:
+            if percent is None:  # nobody is signed in
+                self._reported, self._in_step = None, False
+            if percent == self._reported:
                 return
             first, self._reported = self._reported is None, percent
             self._sent = [note for note in self._sent if time.monotonic() < note[1]]
             told = [level for level, _ in self._sent]
+            if percent in told:
+                del self._sent[:told.index(percent) + 1]
             if first or self.guard.starting():
                 self._in_step = False  # the guard answers at once, and one_level() looks at the result
             elif percent in told:
-                del self._sent[:told.index(percent) + 1]
                 self._in_step = percent == self.level.percent
             else:  # the phone changed it: that level is kept
                 self._in_step, self._tries = True, 0

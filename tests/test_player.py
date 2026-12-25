@@ -185,6 +185,16 @@ class OneSourceTests(PlayerCase):
         self.stays(lambda: self.mpv.playing, 1.5)
         self.assertFalse(self.airplay_on)
 
+    def test_a_station_chosen_while_airplay_is_turned_on(self):
+        ask = self.p.spotify.ask
+        self.p.spotify.ask = lambda *args, **more: (time.sleep(0.2), ask(*args, **more))[1]
+        first = threading.Thread(target=self.p.turn_airplay, args=(True,))
+        first.start()
+        self.is_soon(lambda: self.p._switching)
+        self.p.play_station(ROCK)
+        first.join(5)
+        self.assertEqual((self.airplay_on, self.mpv.playing), (False, "http://ok/rock"))
+
     def test_spotify_that_does_not_pause_wins_after_a_moment(self):
         """Never two at once."""
         self.phone.refuse["pause"] = "no"
@@ -261,6 +271,72 @@ class LevelTests(PlayerCase):
         self.assertTrue(self.p.set_volume(70))
         self.phone._send(self.phone.state())
         self.stays(lambda: (self.p.level.percent, self.mpv.volume) == (70, 70), 0.2)
+
+    def test_a_refused_level_is_sent_again(self):
+        with unittest.mock.patch.object(player, "APPLY_SECONDS", 0.2):
+            self.phone.refuse["set_volume"] = "not now"
+            self.assertFalse(self.p.set_volume(60))
+            self.phone.refuse.clear()
+            self.is_soon(lambda: self.level() == 60)
+
+    def test_a_level_that_was_never_carried_out_is_forgotten(self):
+        """Later it may be one that the phone chooses."""
+        ask = self.p.spotify.ask
+        with unittest.mock.patch.object(player, "ECHO_SECONDS", 0.05):
+            self.p.spotify.ask = lambda *args, **more: {}
+            self.p.set_volume(70)
+            self.p.spotify.ask = ask
+            time.sleep(0.1)
+            for level in (40, 70):
+                self.phone.change(volume=level)
+                self.is_soon(lambda: self.p.level.percent == level)
+            self.stays(lambda: self.level() == 70, 0.2)
+
+    def test_spotify_starts_when_soloist_has_not_taken_the_level(self):
+        """It reports no other level then, so only the start itself says that there is something to do."""
+        self.phone.refuse["set_volume"] = "not active"
+        self.assertFalse(self.p.set_volume(60))
+        self.is_soon(lambda: self.p._tries == player.MAX_APPLY_TRIES)
+        self.phone.refuse.clear()
+        self.stays(lambda: self.phone.volume == 25, 0.1)
+        self.phone.change(status="playing", active=True)
+        self.is_soon(lambda: self.level() == 60)
+
+    def test_the_phone_goes_back_to_the_level_of_the_guard(self):
+        self.phone.change(status="playing", active=True)
+        self.phone.change(volume=40)
+        self.is_soon(lambda: self.level() == 25)
+        time.sleep(0.45)  # the guard is over
+        for level in (40, 25):
+            self.phone.change(volume=level)
+            self.is_soon(lambda: self.p.level.percent == level)
+            self.stays(lambda: self.level() == level, 0.1)
+
+    def test_a_retry_that_is_carried_out_late(self):
+        with unittest.mock.patch.object(player, "ECHO_SECONDS", 0.1), unittest.mock.patch.object(player, "APPLY_SECONDS", 60):
+            self.p._next_try = time.monotonic() + 60
+            self.phone.refuse["set_volume"] = "not now"
+            self.p.set_volume(60)
+            self.phone.refuse.clear()
+            tell = self.p.spotify.tell
+            self.p.spotify.tell = lambda *args, **more: (time.sleep(0.3), tell(*args, **more))
+            retry = threading.Thread(target=self.p._tell_spotify)
+            retry.start()
+            time.sleep(0.05)
+            self.p.set_volume(30)
+            retry.join(5)
+            self.stays(lambda: self.p.level.percent == 30, 0.2)
+            self.is_soon(lambda: self.level() == 30)
+
+    def test_signing_out_and_in(self):
+        self.p.set_volume(33)
+        self.phone.logged_in = False
+        self.phone._send(self.phone.auth())
+        self.is_soon(lambda: self.p.spotify.volume is None)
+        self.phone.logged_in, self.phone.volume = True, 70
+        self.phone._send(self.phone.auth())
+        self.phone._send(self.phone.state())
+        self.is_soon(lambda: self.level() == 33)
 
     def test_a_slow_soloist(self):
         """It carries a level out later than ECHO_SECONDS."""
@@ -608,6 +684,18 @@ class RadioStepTests(unittest.TestCase):
         self.sent.append(("nothing", None))
         self.r._tick()
         self.assertEqual((self.r.active, self.sent[-1][0]), (False, "stop"))
+
+    def test_a_late_answer_about_the_start_before(self):
+        choice = self.r.play("a", ["http://a"], 25)
+        self.plays()
+        self.event("end-file", reason="error")
+        late = self.sent[-1][1]
+        self.drops()
+        self.r._tick()
+        self.assertEqual(choice.phase, radio.STARTING)
+        self.answer("loadfile", {"playlist_entry_id": 2})
+        late({"data": True})
+        self.assertEqual(choice.phase, radio.STARTING)
 
     def test_dead_addresses_at_the_start_are_no_drops(self):
         choice = self.r.play("a", [f"http://{number}" for number in range(7)], 25)

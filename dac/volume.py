@@ -94,6 +94,7 @@ class StartGuard:
         self._active = False
         self._until = None
         self._tries = 0
+        self.starts = 0  # how often playback has come to this device
 
     def starting(self):
         until = self._until
@@ -105,7 +106,7 @@ class StartGuard:
         if kind in ("auth_state", "device_changed"):
             active = event.get("is_active") is True
             if active and not self._active:
-                self._until, self._tries = self._clock() + START_SECONDS, 0
+                self._until, self._tries, self.starts = self._clock() + START_SECONDS, 0, self.starts + 1
             self._active = active
         elif kind == "volume_changed" and self.starting() and self._tries < START_TRIES:
             level = saved()

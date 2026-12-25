@@ -1,4 +1,4 @@
-// Settings > Updates: the web interface from GitHub, and Soloist (the Spotify player). Both show their state the same
+// Settings > Updates: the software of the box from GitHub, and Soloist (the Spotify player). Both show their state the same
 // way. GitHub and Spotify are asked for a newer version only when the user presses "Check for updates".
 const updatesScreen = (function () {
   // ---- one block: a headline, a bar while it runs, details, and the buttons ----
@@ -115,19 +115,26 @@ const updatesScreen = (function () {
   }
 
   // ---- the web interface from GitHub ----
+  // the steps of dac/setup/steps.py, in their order; "back" comes only when a version is left again
   const CODE_STAGES = {
-    download: "Downloading the update...", check: "Checking that the new version starts...",
-    install: "Installing the new files...", restart: "Restarting the web interface...",
+    download: "Downloading the update...", system: "Checking the box...", backup: "Saving a backup...",
+    packages: "Installing packages...", user: "Checking the sound session...", settings: "Checking the settings...",
+    version: "Checking that the new version starts...", files: "Preparing the services...", boot: "Checking the boot settings...",
+    soloist: "Checking Soloist...", switch: "Switching to the new version...", check: "Checking that everything works...",
+    back: "Going back to the version before...",
   };
   const CODE_LOST_SECONDS = 90;  // a restart takes a few seconds; after this long something is wrong
   const code = block(checkCode, updateCode);
+  const backButton = textButton("Go back", goBack);
+  backButton.hidden = true;
+  code.updateButton.after(backButton);
+  let previous = null, goBackText = "";
   const changes = el("details", "changes"), changesTitle = el("summary"), changesList = el("ul");
   changes.append(changesTitle, changesList);
   changes.hidden = true;
-  const installer = el("p", "update-detail"), command = el("code");
-  installer.append("Some audio or system changes are not installed yet. To finish, run this on the Pi: ", command);
-  installer.hidden = true;
-  code.extra.append(changes, installer);
+  const restart = el("p", "update-detail", "A boot setting was changed. Restart the box to finish.");
+  restart.hidden = true;
+  code.extra.append(changes, restart);
   let codeTimer = null, codeLostSince = null, codeRunning = false;
 
   // justChecked: GitHub has answered now; otherwise this is what the Pi knows from the last check
@@ -137,21 +144,21 @@ const updatesScreen = (function () {
     const now = "Installed: " + info.current + " (" + info.branch + ").";
     const failed = last && last.state === "failed";
     // like every result, a failure is the headline until the next check: that one can have found a repaired version
-    if (failed && info.update_available && !justChecked && last.at >= (info.checked_at || 0)) {
-      return { text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: "Try again",
+    if (failed && !justChecked && last.at >= (info.checked_at || 0)) {
+      return { text: "It did not work. " + (last.reason || ""), tone: last.works ? "warn" : "bad", busy: false, update: info.update_available ? "Try again" : null,
         detail: now + " Tried " + when(last.at) + "." };
     }
     if (info.update_available) {
       return { text: info.count === 1 ? "An update is available." : "An update with " + info.count + " changes is available.",
         tone: "warn", busy: false, update: "Update to " + info.latest,
         detail: now + (failed && last.to === info.latest ? " This version could not be installed before: " + (last.reason || "") : "") +
-          " The web interface restarts during the update." };
+          " The app restarts during the update." };
     }
     if (last && last.state === "installed" && !justChecked && last.at >= (info.checked_at || 0)) {
       return { text: "Updated to " + last.to + ".", tone: "ok", busy: false, update: null,
         detail: (last.from ? "Previous version: " + last.from + ". " : "") + "Finished " + when(last.at) + "." };
     }
-    if (justChecked) return { text: "The web interface is up to date.", tone: "ok", busy: false, update: null, detail: now };
+    if (justChecked) return { text: "The software is up to date.", tone: "ok", busy: false, update: null, detail: now };
     if (info.checked_at) {
       return { text: "Up to date at the last check.", tone: "", busy: false, update: null, detail: now + " Checked " + when(info.checked_at) + "." };
     }
@@ -170,8 +177,10 @@ const updatesScreen = (function () {
   function showCodeProgress(info) {
     codeRunning = true;
     drawChanges({});
-    installer.hidden = true;
-    code.draw({ text: CODE_STAGES[info.stage] || "Starting the update...", tone: "", busy: true, update: null, detail: "The app reloads when the update is done." });
+    restart.hidden = backButton.hidden = true;
+    const names = Object.keys(CODE_STAGES), step = names.indexOf(info.stage) + 1;
+    code.draw({ text: CODE_STAGES[info.stage] || "Starting...", tone: "", busy: true, update: null,
+      detail: (step && info.stage !== "back" ? "Step " + step + " of " + (names.length - 1) + ". " : "") + "The app reloads at the end." });
   }
   function followCode() {
     clearTimeout(codeTimer);
@@ -186,7 +195,8 @@ const updatesScreen = (function () {
       if (info.last_update && info.last_update.state === "failed") {
         const last = info.last_update;
         codeRunning = false;
-        code.draw({ text: "Update failed. " + (last.reason || ""), tone: "bad", busy: false, update: "Try again", detail: "Installed: " + last.from + "." });
+        if (info.error) code.draw({ text: "It did not work. " + (last.reason || ""), tone: "bad", busy: false, update: null, detail: "" });
+        else showCode(info, false);
         return;
       }
       location.reload();  // the new files; the app opens on the same screen, and Updates shows the result
@@ -196,16 +206,23 @@ const updatesScreen = (function () {
       if (Date.now() - codeLostSince > CODE_LOST_SECONDS * 1000) {
         code.draw({ text: "The web interface has not come back.", tone: "bad", busy: true, update: null,
           detail: "Restart the Pi, or check that this device is on the same network. The app keeps trying." });
-      } else showCodeProgress({ stage: "restart" });
+      } else showCodeProgress({ stage: "switch" });
       followCode();
     }
+  }
+  // hidden when the version before is the newer one (after going back): then "Update to" leads there
+  function drawBack(info) {
+    previous = info.previous;
+    backButton.hidden = !previous || info.update_available && previous.version === info.latest;
+    // after going back, the other version is the newer one
+    if (previous) setText(backButton, goBackText = (info.previous_is_newer ? "Return to " : "Go back to ") + previous.version);
   }
   function showCode(info, justChecked) {
     if (info.updating) { showCodeProgress(info); followCode(); return; }
     code.draw(codeView(info, justChecked));
     drawChanges(info);
-    command.textContent = "sudo bash " + info.source + "/install.sh";
-    installer.hidden = !info.installer;
+    drawBack(info);
+    restart.hidden = !info.installer;
   }
   // when the screen opens: what the Pi knows already, without asking GitHub
   async function loadCode() {
@@ -221,14 +238,21 @@ const updatesScreen = (function () {
     }
   }
   async function updateCode() {
-    if (!await confirmAction("Update the web interface?", "It restarts during the update, and the app reloads when it is done.", "Update")) return;
-    showCodeProgress({});
+    if (!await confirmAction("Update the box?", "This takes a few minutes. Internet radio pauses for a moment. If the new version does not work, the box goes back by itself.", "Update")) return;
+    startCode("/api/code/update", {}, "Try again");
+  }
+  async function goBack() {
+    if (!previous || !await confirmAction(goBackText + "?", "\u201c" + previous.subject + "\u201d. Your settings and stations stay.", goBackText.split(" to ")[0])) return;
+    startCode("/api/code/rollback", { stage: "back" }, null);
+  }
+  async function startCode(path, progress, again) {
+    showCodeProgress(progress);
     try {
-      await api("/api/code/update", { body: { confirm: true } });
+      await api(path, { body: { confirm: true } });
       followCode();
     } catch (err) {
       codeRunning = false;
-      code.draw({ text: err.message, tone: "bad", busy: false, update: "Try again", detail: "Nothing was changed." });
+      code.draw({ text: err.message, tone: "bad", busy: false, update: again, detail: "Nothing was changed." });
     }
   }
 
@@ -257,7 +281,7 @@ const updatesScreen = (function () {
     title: "Updates",
     busy() { return codeRunning; },
     show(host) {
-      host.replaceChildren(group("Web interface", [code.box]), soloistGroup, daysHost);
+      host.replaceChildren(group("Software of the box", [code.box]), soloistGroup, daysHost);
       shown = true;
       settingsScreen.loadConfig().then(drawDays).catch(function (err) { toast(err.message, "bad"); });
       if (!codeRunning) loadCode();

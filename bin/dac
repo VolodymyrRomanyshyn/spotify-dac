@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""The command of the box: see dac/cli.py. A link in /usr/local/sbin leads here, into the version in use."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from dac.cli import main  # noqa: E402
+
+main()

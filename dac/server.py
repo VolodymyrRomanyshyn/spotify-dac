@@ -20,12 +20,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))  # so that this file can be started by its name
 
-from api import airplay, auth, config, hardware, now, radio, soloist, spotify, status, update, volume, wifi  # noqa: E402
-from api.common import MAX_BODY, ApiError, Request, feature_on  # noqa: E402
+from dac.api import airplay, auth, config, hardware, now, radio, soloist, spotify, status, update, volume, wifi  # noqa: E402
+from dac.api.common import MAX_BODY, ApiError, Request, feature_on  # noqa: E402
 
-STATIC = HERE / "static"
+STATIC = HERE.parent / "web" / "static"
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 ROUTES = {
@@ -60,6 +60,7 @@ ROUTES = {
     ("GET", "/api/code/update"): update.get_update,
     ("GET", "/api/code/status"): update.get_status,
     ("POST", "/api/code/update"): update.post_update,
+    ("POST", "/api/code/rollback"): update.post_rollback,
     ("GET", "/api/config"): config.get_config,
     ("POST", "/api/config"): config.post_config,
     ("POST", "/api/config/apply"): config.post_apply,
@@ -204,7 +205,10 @@ def main():
     parser.add_argument("--cert", default="/etc/spotify-dac/web/cert.pem")
     parser.add_argument("--key", default="/etc/spotify-dac/web/key.pem")
     parser.add_argument("--http", action="store_true", help="development only: serve plain HTTP")
+    parser.add_argument("--check", action="store_true", help="only see whether this version can start (the installer asks)")
     args = parser.parse_args()
+    if args.check:  # every module is loaded by now
+        sys.exit(None if (STATIC / "index.html").is_file() else "the pages are missing")
 
     radio.restore_wanted()
     threading.Thread(target=radio.watch_sources, daemon=True).start()

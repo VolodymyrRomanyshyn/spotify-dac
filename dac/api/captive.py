@@ -16,8 +16,7 @@ from urllib.parse import urlsplit
 from . import wifi
 from .common import MAX_BODY, ApiError, Request
 
-HERE = Path(__file__).resolve().parent
-STATIC = HERE.parent / "static"
+STATIC = Path(__file__).resolve().parents[2] / "web" / "static"
 HOTSPOT_ADDRESS = "10.42.0.1"
 SETUP_PAGE = "/network.html"
 SETUP_FILES = {"/network.html", "/network.js", "/style.css", "/common.js"}

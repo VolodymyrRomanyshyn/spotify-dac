@@ -1,0 +1,15 @@
+[Unit]
+Description=Spotify DAC web interface
+After=network-online.target soloist.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/spotify-dac/config
+ExecStart=/usr/bin/python3 /opt/spotify-dac/current/dac/server.py --host 0.0.0.0 --port ${WEB_PORT} \
+  --cert /etc/spotify-dac/web/cert.pem --key /etc/spotify-dac/web/key.pem
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

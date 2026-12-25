@@ -140,7 +140,7 @@ class CoverageTests(unittest.TestCase):
         listed = {path.split("?")[0] for path in [*contract.GET, *contract.GET_SLOW, *(change[1] for change in contract.CHANGES)]}
         self.assertEqual(asked, listed)
         routes = {("GET", path) for path in [*contract.GET, *contract.GET_SLOW]} | {change[:2] for change in contract.CHANGES}
-        self.assertEqual(len(routes), 35)
+        self.assertEqual(len(routes), 36)
 
 
 if __name__ == "__main__":

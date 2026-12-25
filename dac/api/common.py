@@ -137,7 +137,7 @@ FEATURE_DEFAULTS = {"spotify": "yes", "radio": "yes", "airplay": "no"}  # AirPla
 # A source is only offered when the installer put its parts on this device.
 INSTALLED_CHECKS = {
     "spotify": lambda: Path("/usr/local/bin/soloist").exists() and Path("/etc/systemd/system/soloist.service").exists(),
-    "radio": lambda: shutil.which("mpv") is not None and Path("/opt/spotify-dac/radio").is_dir(),
+    "radio": lambda: shutil.which("mpv") is not None,
     "airplay": lambda: shutil.which("shairport-sync") is not None and Path("/etc/systemd/system/spotify-dac-airplay.service").exists(),
 }
 

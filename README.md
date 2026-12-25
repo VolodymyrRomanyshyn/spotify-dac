@@ -25,8 +25,7 @@ On a fresh Pi OS Lite, one command installs git, downloads the project and runs 
 curl -fsSL https://raw.githubusercontent.com/VolodymyrRomanyshyn/spotify-dac/main/bootstrap.sh | sudo bash
 ```
 
-To update later, run the same script from the project folder: `sudo bash bootstrap.sh`.
-It pulls the newest code and runs the installer again, keeping your settings.
+To update later, use the app (Settings > Updates) or `sudo dac update`, see [Updates and going back](#updates-and-going-back).
 
 Or do it by hand:
 
@@ -37,14 +36,28 @@ cd spotify-dac
 sudo bash install.sh
 ```
 
-The installer asks whether to turn on Spotify and radio, the device name, sound card,
-case, update policy and API key (Spotify only),
-then downloads Soloist straight from Spotify. It reboots if the boot config changed.
+The first time, the installer asks what the box plays, its name, sound card, case, update policy, passwords and
+API key (Spotify only). Then it shows its 11 steps, what each one does and for how long. Soloist is downloaded straight from
+Spotify. When the boot settings changed, it offers to restart the box at the end.
 Then open Spotify on your phone, tap the devices icon and pick your device.
 
 Unattended or repeat installs: copy `config.example` to `my.conf`, fill it in, then run
-`sudo bash install.sh --config my.conf`. Running the installer again keeps your
-current settings as defaults.
+`sudo bash install.sh --config my.conf`. Running the installer again is safe: it keeps your settings, does only what is
+needed, and first shows what that is. The details of each run are in `/var/log/spotify-dac-install.log`.
+
+## Updates and going back
+
+```bash
+sudo dac update       # the newest version from GitHub; the same as the button in the app
+sudo dac rollback     # back to the version before; your settings and stations stay
+sudo dac settings     # answer the questions of the installer again
+```
+
+Each version is in its own folder in `/opt/spotify-dac/versions`. Until everything is downloaded, installed and tested, the
+box goes on with the version it has. Then it switches, and checks that everything runs. When that does not work within a
+minute, it goes back by itself and says why. After a power cut in the middle, the next start finishes the switch.
+On a box that was installed before there were versions, `sudo dac rollback` puts the old installation back from the backup
+that the installer made, with the settings and stations of that time.
 
 ## How it works
 
@@ -111,13 +124,13 @@ soloist ctl -w 127.0.0.1:9090 now   # now playing
 
 Settings live in `/etc/spotify-dac/config`. The API key is in
 `/etc/spotify-dac/soloist.env`, mode 640. Most settings can be changed on the web
-interface's Settings page; the sound card, case and boot changes need the installer again.
+interface's Settings page; the sound card is changed with `sudo dac settings`.
 
 ## Backup
 
 `sudo dac-backup` saves everything that belongs to this project in `/var/backups/spotify-dac`: the settings, the
 passwords, the Spotify login, the stations, the Wi-Fi networks, the programs and the services. The newest 5 backups
-are kept. They hold the API key and the Wi-Fi passwords, so only root can read them.
+are kept. An update makes one by itself. They hold the API key and the Wi-Fi passwords, so only root can read them.
 
 ```bash
 sudo dac-backup --list
@@ -130,8 +143,7 @@ on the box it was made on. System packages are not part of it.
 
 ## Web interface
 
-The installer turns it on (`WEB_UI`, default yes) and serves it over HTTPS on port 8443
-(`WEB_PORT`). Open `https://<hostname>.local:8443`; the browser warns about the
+It is served over HTTPS on port 8443 (`WEB_PORT`). Open `https://<hostname>.local:8443`; the browser warns about the
 self-signed certificate once. With `WEB_USE_PASSWORD=yes` (default) the installer asks for a password,
 stored as a salted hash. Pages: **Home** (sources, volume, AirPlay on/off, radio), **Radio**
 (station list), **Status** (services, CPU, temperature, last update) and **Settings**.

@@ -1,0 +1,11 @@
+#!/bin/sh
+# In the place of bin/dac-update in the versions of tests/test_setup.py: "downloads" a Soloist that tells its version.
+echo "dac-update $*" >> "$SPOTIFY_DAC_ROOT/fake/calls"
+if [ -f "$SPOTIFY_DAC_ROOT/fake/fail" ] && grep -q "^dac-update" "$SPOTIFY_DAC_ROOT/fake/fail"; then echo "Download failed"; exit 1; fi
+if grep -qs "^dac-update" "$SPOTIFY_DAC_ROOT/fake/cut"; then rm "$SPOTIFY_DAC_ROOT/fake/cut"; kill -9 "$PPID"; exit 1; fi
+bin="$SPOTIFY_DAC_ROOT/usr/local/bin/soloist"
+mkdir -p "$(dirname "$bin")" "$SPOTIFY_DAC_ROOT/var/lib/spotify-dac"
+[ ! -f "$bin" ] || cp -p "$bin" "$bin.prev"
+printf '#!/bin/sh\necho "soloist %s"\n' "$(cat "$SPOTIFY_DAC_ROOT/fake/soloist-version" 2>/dev/null || echo 1.0)" > "$bin.new"
+chmod 755 "$bin.new"; mv "$bin.new" "$bin"
+date +%s | tee "$SPOTIFY_DAC_ROOT/var/lib/spotify-dac/soloist.installed" > "$SPOTIFY_DAC_ROOT/var/lib/spotify-dac/soloist.last-check"

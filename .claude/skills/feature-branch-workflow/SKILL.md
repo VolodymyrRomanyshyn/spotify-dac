@@ -27,23 +27,19 @@ Name the branch after the change: `feature/radio-page-fixes`, `fix/status-date`.
 
 ## 3. Test on rpi-2 from the branch
 
-The test Pi is rpi-2 (`ssh rpi-2`). Its web files live in `/opt/spotify-dac/web` and
-`/opt/spotify-dac/radio`, and the Pi keeps a clone in `~/spotify-dac`.
+The test Pi is rpi-2 (`ssh rpi-2`). It keeps a clone in `~/spotify-dac` and its versions in `/opt/spotify-dac/versions`.
 
 1. Put the clone on the branch:
    ```bash
    ssh rpi-2 'cd ~/spotify-dac && git fetch -q origin && git checkout -q feature/<short-name> && git merge -q --ff-only origin/feature/<short-name>'
    ```
-2. Copy the web and radio files and restart the web service. Copying into `/opt` needs sudo,
-   so run it in a terminal tab where the user types the password (`ssh -t rpi-2 '...'`):
+2. Install it. This needs sudo, so run it in a terminal tab where the user types the password. It takes over only
+   what changed, and goes back by itself when it does not work:
    ```bash
-   sudo cp -r web/. /opt/spotify-dac/web/
-   sudo cp -r radio/. /opt/spotify-dac/radio/     # only if the radio files changed
-   sudo systemctl restart spotify-dac-web
+   ssh -t rpi-2 'cd ~/spotify-dac && sudo bash install.sh --config /etc/spotify-dac/config'
    ```
-3. Check the result: `curl -sk https://127.0.0.1:8443/api/status` over ssh, and the page in a
-   browser. Installer changes (`install.sh`, `bin/`, `files/`) need a full run on the Pi
-   (`sudo bash install.sh` from the clone), not a copy.
+   From then on the Update button of the app follows this branch. `sudo dac rollback` leads back.
+3. Check the result: `python3 tests/contract.py https://<host>:8443`, and the page in a browser.
 4. Fix anything found on the branch, commit, and repeat from step 2.
 
 Before the test, back up anything the change will overwrite on the Pi (for example the station
@@ -69,7 +65,8 @@ Then put the Pi clone back on `main`, so future updates from GitHub follow `main
 ssh rpi-2 'cd ~/spotify-dac && git fetch -q origin && git checkout -q main && git merge -q --ff-only origin/main'
 ```
 
-rpi-1 follows `main` through its Settings page (Update from GitHub) or the bootstrap script.
+rpi-1 stays on the version from before the new installer until the last phase of the redesign (docs/backend-design.md, section 10):
+its Update button refuses the new structure. Do not run `bootstrap.sh` or `install.sh` there.
 
 ## Rules
 

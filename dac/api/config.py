@@ -26,7 +26,7 @@ ACCENTS = {
     "teal": ("#0f8a86", "#4fd1c5"),
     "grey": ("#5b6270", "#9aa1ad"),
 }
-STATIC = Path(__file__).resolve().parents[1] / "static"
+STATIC = Path(__file__).resolve().parents[2] / "web" / "static"
 APPLY_SERVICES = {"soloist", "spotify-dac-volume"}
 
 

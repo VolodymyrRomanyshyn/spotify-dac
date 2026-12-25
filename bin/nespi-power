@@ -10,6 +10,9 @@ Reset button      -> quick press (released before 5s): LED blinks, then reboot.
                      Hold for 5s: LED goes solid and the device hotspot is requested
                      (dac-netwatch starts it when it sees HOTSPOT_REQUEST_FILE).
 """
+from __future__ import annotations
+
+import fcntl
 import json
 import os
 import signal
@@ -26,6 +29,7 @@ LOG_PREFIX = "[nespi-power]"
 UPDATER = "/usr/local/sbin/dac-update"
 SOLOIST_CTL = ["soloist", "ctl", "-w", "127.0.0.1:9090"]
 RADIO_STATE = "/run/spotify-dac-radio.json"
+SETUP_LOCK = "/run/spotify-dac-setup.lock"  # held while a version is installed
 
 
 def env_int(name: str, default: int) -> int:
@@ -105,7 +109,25 @@ def run_cmd(cmd: list[str], timeout: int | None = None) -> None:
         log(f"Command {' '.join(cmd)} failed: {exc}")
 
 
-HOTSPOT_HOLD_SECONDS = 5.0  # keep in step with web/api/resetbutton.py
+def wait_for_setup(timeout: float, lock_file: str = SETUP_LOCK) -> bool:
+    """Power is not cut in the middle of an installation. False when it still runs after the timeout (seconds)."""
+    try:
+        handle = open(lock_file, "rb")
+    except OSError:
+        return True  # none since the start of the box
+    end = time.monotonic() + timeout
+    with handle:
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                return True
+            except OSError:
+                if time.monotonic() >= end:
+                    return False
+            time.sleep(1)
+
+
+HOTSPOT_HOLD_SECONDS = 5.0  # keep in step with dac/api/resetbutton.py
 HOTSPOT_REQUEST_FILE = "/run/spotify-dac-hotspot-request"
 
 
@@ -201,6 +223,9 @@ class Controller:
     def power_off(self) -> None:
         self.led.blink(0.5)
         stop_playback()  # only once the switch has been held long enough to mean a real power off
+        log("Waiting for an installation, if one is running")
+        if not wait_for_setup(self.update_timeout):
+            log("The installation still runs; going on without it")
         if self.update_on_poweroff:
             log("Running updates before power off")
             run_cmd([UPDATER, "--trigger", "poweroff"], timeout=self.update_timeout)

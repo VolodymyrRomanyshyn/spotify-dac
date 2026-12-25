@@ -4,11 +4,15 @@
 
     python3 -m unittest discover -s tests -p "test_*.py"
 
-`contract.py` lists what the app gets from each of the 35 routes it uses. `test_api_contract.py` asks the real server
+`contract.py` lists what the app gets from each of the 36 routes it uses. `test_api_contract.py` asks the real server
 for all of them, on the fake box in `fakebox/`. A new backend changes `fakebox/launch.py`, but not `contract.py`.
 The same list can be checked on a running box without a password for the web page; this only reads:
 
     python3 tests/contract.py https://<hostname>.local:8443
+
+`test_setup.py` runs the real installer into a temporary folder, with the system programs of `fakeroot/`: first and second
+installation, update, errors in each step, power cuts, going back, uninstalling, and the move from the installation before
+there were versions. It takes some minutes; one part alone: `-p test_setup.py -k PowerCut`.
 
 **Checks on a Pi** (changes the device name and volume briefly, and puts them back; needs the Pi's sudo password once):
 

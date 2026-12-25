@@ -1,7 +1,6 @@
 [Unit]
 Description=Spotify DAC: set the USB DAC sink to 100% volume
 After=soloist.service
-Wants=soloist.service
 
 [Service]
 Type=oneshot

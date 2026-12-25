@@ -1,7 +1,7 @@
 # The new backend and installer
 
-Status: **approved** (2026-12-24, all recommendations of section 11). Phases 0, 1 and 2 are done, and phase 3 is in
-test. The rest is not built yet, and the structure below is the goal: today `files/` and `bin/` are still there. What there was before, and what is weak:
+Status: **approved** (2026-12-24, all recommendations of section 11). Phases 0, 1, 2 and 3 are done. The rest is not
+built yet, and the structure below is the goal: today `files/` and `bin/` are still there. What there was before, and what is weak:
 [backend-features.md](backend-features.md) (the numbers in brackets, like (5), are from its list).
 
 "Installation progress" is read in both ways: a new installation **process**, and a clear display of its **progress**.

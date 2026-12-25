@@ -124,7 +124,7 @@ class Box:
             return running
         for name in running:
             if name not in self.active_before and name != "spotify-dac-web" and services.not_working(self, [name]):
-                self.warn(f"{name} does not run, and it did not run before. See: sudo journalctl -b -u {name}")
+                self.warn(f"{services.NAMES[name]} does not run, and it did not run before. See: sudo journalctl -b -u {name}")
         return [name for name in running if name in self.active_before or name == "spotify-dac-web"]
 
     def remember(self, **before):
@@ -225,9 +225,16 @@ def failed(box, run, err):
         run.write(state="failed", reason=f"{reason} Going back did not succeed either: {reason_of(second)}")
         say(f"This did not succeed: {reason_of(second)}\nTry: sudo dac rollback, or a backup: sudo dac-backup --list")
     else:
-        run.write(state="failed", reason=f"{reason} The box is as it was before." if back else reason)
-        say("The box is as it was before." if back else "There is nothing before it to go back to.")
+        run.write(state="failed", works=back, reason=f"{reason} {after_going_back(plan)}" if back else reason)
+        say(after_going_back(plan) if back else "There is nothing before it to go back to.")
     versions.switch_done()
+
+
+def after_going_back(plan):
+    if plan["from"] is None:
+        return "The installation from before is back, from its backup."
+    return ("The box went back to the settings before, and everything works again." if plan["to"] == plan["from"]
+            else "The box went back to the version before, and everything works again.")
 
 
 def failed_early(box, run, reason):
@@ -243,7 +250,7 @@ def failed_early(box, run, reason):
                 versions.save_system_files(box.version.id, box.old_files)
         except OSError as err:
             box.log.line(f"not everything was put back: {err}")
-    run.write(state="failed", reason=reason)
+    run.write(state="failed", works=box.was_installed and not box.restoring, reason=reason)
     if box.restoring:
         return
     box.screen.say("\nThe box still runs the version it had." if box.was_installed
@@ -373,7 +380,7 @@ def finish(box):
         failed(box, run, err)
         return False
     if plan["back"]:
-        run.write(state="failed", stage=None, reason=plan["back"] + " The box is as it was before.")
+        run.write(state="failed", works=True, stage=None, reason=f"{plan['back']} The box went back, and everything works again.")
     else:
         versions.clean_up()
         run.write(state="installed", stage=None)
@@ -388,7 +395,7 @@ def undo_after_a_cut(box):
     undo_settings(box, undo)
     if now:  # they are running already, with the new settings
         services.apply(box, restarts_for(now, settings_in(undo)))
-    run.write(state="failed", reason="It was cut off in the middle. The box is as it was before.")
+    run.write(state="failed", works=True, reason="It was cut off in the middle. The box is as it was before.")
     paths.UNDO.unlink(missing_ok=True)
     os.sync()
 
@@ -407,7 +414,7 @@ def update(box, lock):
         program = folder / "bin/dac"
         box.commands.must("The new version does not start on this device, so it was not installed.", sys.executable, "-B", program, "--help")
     except (Exception, KeyboardInterrupt) as err:
-        run.write(state="failed", reason=reason_of(err))
+        run.write(state="failed", works=True, reason=reason_of(err))
         box.log.line("FAILED while downloading: " + reason_of(err))
         raise
     os.execve(sys.executable, [sys.executable, "-B", str(program), "install", "--update"], {**os.environ, **record.pass_on(lock)})

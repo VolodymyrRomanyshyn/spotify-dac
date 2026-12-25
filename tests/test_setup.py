@@ -410,13 +410,14 @@ class FailedUpdate(FakeBox):
                          "files/systemd/soloist.service": f"# {broken}\n", "dac/api/now.py": (self.github / "dac/api/now.py").read_text() + "\n"}
                 self.publish(files, message="bad")
                 output = self.dac("update", ok=False)
-                self.assertIn("The box is as it was before", output)
+                self.assertIn("The box went back to the version before", output)
                 self.assertEqual((self.version(), self.version("previous")), (good, self.first))
                 self.assertEqual(self.snapshot(), before)
                 self.assertIn(broken, self.services())
                 record = self.record()
                 self.assertEqual(record["state"], "failed")
-                self.assertIn("is as it was before", record["reason"])
+                self.assertIn("everything works again", record["reason"])
+                self.assertTrue(record["works"])
                 self.assertFalse(any(path.exists() for path in self.unfinished()))
 
     def test_a_new_setting_goes_back_with_the_version(self):
@@ -488,7 +489,7 @@ class FailedUpdate(FakeBox):
     def test_a_service_that_did_not_run_before_does_not_count_against_the_new_version(self):
         (self.fake / "active/soloist").unlink()
         commit = self.publish({"bin/BROKEN": "soloist\n"})
-        self.assertIn("soloist does not run, and it did not run before", self.dac("update"))
+        self.assertIn("Soloist (Spotify) does not run, and it did not run before", self.dac("update"))
         self.assertEqual(self.version(), commit[:12])
 
     def test_changes_in_the_project_folder_are_not_lost(self):

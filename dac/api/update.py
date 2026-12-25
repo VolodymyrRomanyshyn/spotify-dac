@@ -57,7 +57,7 @@ def _status():
     busy = record.running()
     result = None
     if last and not busy:
-        result = {"state": last["state"], "reason": last.get("reason"), "at": last["at"],
+        result = {"state": last["state"], "reason": last.get("reason"), "works": last.get("works", False), "at": last["at"],
                   "from": _short(last.get("from")), "to": _short(last.get("to"))}
     before = source.read_version(paths.PREVIOUS) if versions.linked(paths.PREVIOUS) else None
     return {"updating": busy, "stage": last.get("stage") if busy and last else None, "last_update": result,

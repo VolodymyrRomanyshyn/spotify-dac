@@ -145,7 +145,7 @@ const updatesScreen = (function () {
     const failed = last && last.state === "failed";
     // like every result, a failure is the headline until the next check: that one can have found a repaired version
     if (failed && !justChecked && last.at >= (info.checked_at || 0)) {
-      return { text: "It did not work. " + (last.reason || ""), tone: "bad", busy: false, update: info.update_available ? "Try again" : null,
+      return { text: "It did not work. " + (last.reason || ""), tone: last.works ? "warn" : "bad", busy: false, update: info.update_available ? "Try again" : null,
         detail: now + " Tried " + when(last.at) + "." };
     }
     if (info.update_available) {

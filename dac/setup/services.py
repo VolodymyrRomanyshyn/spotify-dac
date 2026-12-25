@@ -15,6 +15,9 @@ USES = {
     "spotify-dac-netwatch": ((ALL,), ("HOTSPOT_FALLBACK_SECONDS",)),
     "spotify-dac-web": ((ALL,), ("WEB_PORT",)),
 }
+# how the messages call them
+NAMES = {"soloist": "Soloist (Spotify)", "nespi-fan": "The fan of the case", "nespi-power": "The power switch of the case",
+         "spotify-dac-netwatch": "The network watcher", "spotify-dac-web": "The app"}
 VOLUME = "spotify-dac-volume"
 SOUND_FILES = ("/etc/pipewire/", "/etc/wireplumber/")
 SOUND = "sound"  # PipeWire and WirePlumber in the session of the user "soloist"
@@ -127,17 +130,17 @@ def working(box):
 
 
 def not_working(box, names):
-    """The first of these services that does not work, as text for the user, or None."""
+    """(service, text for the user) for the first of these that does not work, or None."""
     for name in names:
         if state(box, name, "is-active") != "active":
-            return f"{name} does not run."
+            return name, f"{NAMES[name]} does not start."
     if "spotify-dac-web" in names:
         port = box.settings_now()["WEB_PORT"]
         for path, right in (("/", ("200",)), ("/api/device", ("200", "401"))):  # 401: it wants the password
             code = box.commands.run("curl", "-sk", "--max-time", "10", "-o", "/dev/null", "-w", "%{http_code}",
                                     f"https://127.0.0.1:{port}{path}", timeout=20)[1]
             if code not in right:
-                return "The web interface does not answer."
+                return "spotify-dac-web", "The app does not answer."
     return None
 
 
@@ -151,6 +154,6 @@ def check(box, names, after_change=True):
         if good >= (STABLE_ROUNDS if after_change else 1):
             return
         if wrong and time.monotonic() > end:
-            raise SetupError(wrong, "See why: sudo journalctl -b -n 50 -u " + (wrong.split()[0] if wrong[0] != "T" else "spotify-dac-web"))
-        box.screen.doing(f"waiting for {wrong.split()[0] if wrong and wrong[0] != 'T' else 'the web interface'}" if wrong else "watching")
+            raise SetupError(wrong[1], f"See why: sudo journalctl -b -n 50 -u {wrong[0]}")
+        box.screen.doing(f"waiting for {wrong[0]}" if wrong else "watching")
         time.sleep(box.seconds(3))

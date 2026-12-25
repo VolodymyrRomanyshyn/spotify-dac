@@ -169,8 +169,8 @@ def saved_wifi_names(text):
 
 
 def hotspot_name():
-    """The hotspot's Wi-Fi name: the name of the box. A Wi-Fi name has 32 bytes at most, and "é" is two of them."""
-    return settings.current()["DEVICE_NAME"].encode("utf-8")[:32].decode("utf-8", "ignore")
+    """The hotspot's Wi-Fi name: the name of the box."""
+    return settings.current()["DEVICE_NAME"]
 
 
 def parse_wifi_names(text):

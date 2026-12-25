@@ -93,9 +93,13 @@ def undo(saved):
     """Puts the settings from before back, when a service does not work with the new ones."""
     with files.settings_lock():
         settings.write({key: saved.old[key] for key in saved.changed if key in settings.SETTINGS})
-    follow(services.follow(saved.new, saved.old, saved.changed))
-    enabled = services.wanted(saved.old)[0]
-    for name in saved.stopped:
-        if not enabled[name]:
-            # the program of the case is never stopped when it was running: it holds the pin that keeps the case powered
-            tell("restart" if name == "nespi-power" and saved.power else "stop", f"{name}.service")
+    todo = services.follow(saved.new, saved.old, saved.changed)
+    if ("nespi-power", "disable") in todo:  # this change had turned the case on, and follow() lets its program go on
+        tell("stop", "nespi-fan.service")   # each may hold a pin that the other one had
+        # it is never stopped when it was running before: it holds the pin that keeps the case powered
+        tell("restart" if saved.power else "stop", "nespi-power.service")
+        if saved.old["FAN_ENABLED"] == "yes" and ("nespi-fan", "restart") not in todo:
+            todo.append(("nespi-fan", "restart"))
+    follow(todo)
+    if "nespi-fan" in saved.stopped and saved.old["FAN_ENABLED"] == "no":
+        tell("stop", "nespi-fan.service")  # systemd would try to start it again and again

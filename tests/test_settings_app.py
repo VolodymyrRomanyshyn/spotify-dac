@@ -29,6 +29,7 @@ class AppTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.dir = Path(folder.name)
         self.calls, self.broken, self.active = [], set(), {"nespi-power.service"}
+        self.pins, self.taken = {}, set()  # what each program holds since its start, and what something else holds
         for target, name, value in (
                 (paths, "CONF", self.dir), (paths, "CONFIG", self.dir / "config"), (paths, "API_KEY", self.dir / "soloist.env"),
                 (paths, "HOTSPOT", self.dir / "hotspot.env"), (apply, "systemctl", self.systemctl), (apply, "CHECK_SECONDS", 0),
@@ -45,15 +46,13 @@ class AppTests(unittest.TestCase):
             return args[-1] in self.active, ""
         self.calls.append(" ".join(args).replace(".service", ""))
         if args[0] in ("stop", "restart"):
-            pin_is_free = args[-1] not in self.broken and not (args[-1] == "nespi-power.service" and self.fan_holds(settings.stored()))
-            (self.active.add if args[0] == "restart" and pin_is_free else self.active.discard)(args[-1])
-            self.fan_pin = settings.stored().get("FAN_PIN") if args[-1] == "nespi-fan.service" and args[0] == "restart" else self.fan_pin
+            name, others = args[-1].partition(".")[0], {pin for unit in self.active - {args[-1]} for pin in self.pins.get(unit.partition(".")[0], ())}
+            self.pins[name] = {settings.current()[key] for key in self.PINS.get(name, ())}
+            starts = args[0] == "restart" and args[-1] not in self.broken and not self.pins[name] & (others | self.taken)
+            (self.active.add if starts else self.active.discard)(args[-1])
         return " ".join(args[:1] + args[-1:]) not in self.broken, "it went wrong"
 
-    fan_pin = None  # of the fan program that runs
-
-    def fan_holds(self, values):
-        return "nespi-fan.service" in self.active and self.fan_pin in (values["POWER_PIN"], values["RESET_PIN"], values["LED_PIN"])
+    PINS = {"nespi-power": ("POWER_PIN", "RESET_PIN", "LED_PIN", "POWER_EN_PIN"), "nespi-fan": ("FAN_PIN",)}
 
     def box(self, **values):
         paths.CONFIG.write_text(settings.merge("", {**BOX, **values}))
@@ -121,8 +120,9 @@ class FileTests(AppTests):
     def test_a_name_with_accents(self):
         self.post(config.post_config, DEVICE_NAME="Volodymyr's K\u00fcche")
         self.assertEqual(config.get_device(None)[1]["name"], "Volodymyr's K\u00fcche")
-        self.box(DEVICE_NAME="\u00e9" * 40)  # a Wi-Fi name has 32 bytes at most
-        self.assertEqual((settings.current()["DEVICE_NAME"], wifi.hotspot_name()), ("\u00e9" * 32, "\u00e9" * 16))
+        self.post(config.post_config, refused="counts as two", DEVICE_NAME="\u00e9" * 17)  # a Wi-Fi name has 32 bytes at most
+        self.box(DEVICE_NAME="\u00e9" * 40)
+        self.assertEqual((settings.current()["DEVICE_NAME"], wifi.hotspot_name()), ("\u00e9" * 16,) * 2)
 
     def test_a_conflict_from_an_editor_does_not_stop_other_settings(self):
         self.box(LED_PIN="4")
@@ -274,7 +274,7 @@ class CaseTests(AppTests):
         self.assertEqual(self.post(hardware.post_hardware, fan_pin=14, led_pin=21)["restarted"], ["power switch restarted", "fan restarted"])
         self.assertEqual(self.calls, ["stop nespi-fan", "restart nespi-power", "restart nespi-fan"])
         self.box(FAN_ENABLED="yes", CASE="none", FAN_PIN="14", LED_PIN="15")
-        self.active, self.fan_pin = {"nespi-fan.service"}, "14"
+        self.active, self.pins = {"nespi-fan.service"}, {"nespi-fan": {"14"}}
         self.assertEqual(self.post(hardware.post_hardware, case="nespi", led_pin=14, fan_pin=21)["restarted"], ["power switch on", "fan restarted"])
         self.box(FAN_ENABLED="yes")
         self.post(hardware.post_hardware, fan_enabled=False, led_pin=21)
@@ -301,14 +301,62 @@ class CaseTests(AppTests):
         with unittest.mock.patch.object(apply, "systemctl", later_the_pin_works):
             self.post(hardware.post_hardware, refused="The power switch did not start", case="nespi", led_pin=15)
         self.assertNotIn("stop nespi-power", self.calls)
-        self.assertEqual(self.calls[-1], "restart nespi-power")
+        self.assertEqual(self.calls.count("restart nespi-power"), 2)
         self.assertIn("nespi-power.service", self.active)
 
     def test_a_case_that_never_worked_is_not_tried_for_ever(self):
         self.box(CASE="none", UPDATE_TRIGGER="boot")
         self.active, self.broken = set(), {"nespi-power.service"}
         self.post(hardware.post_hardware, refused="The power switch did not start", case="nespi")
-        self.assertEqual(self.calls[-1], "stop nespi-power")
+        self.assertGreater(self.calls.index("stop nespi-power"), self.calls.index("restart nespi-power"))
+        self.assertNotIn("restart nespi-fan", self.calls)
+
+    def test_a_fan_that_fails_takes_the_new_case_back(self):
+        """The power switch got the pin that the fan had, and the fan cannot use its new one."""
+        for power in (True, False):  # the program of the case still runs after "No case", or not
+            with self.subTest(power=power):
+                self.box(CASE="none", UPDATE_TRIGGER="boot", FAN_ENABLED="yes", FAN_PIN="21")
+                self.active, self.pins = {"nespi-fan.service"}, {"nespi-fan": {"21"}}
+                if power:
+                    self.systemctl("restart", "nespi-power.service")
+                self.taken = {"20"}
+                self.post(hardware.post_hardware, refused="The fan did not start", case="nespi", led_pin=21, fan_pin=20)
+                self.assertEqual("nespi-power.service" in self.active, power)
+                self.assertIn("nespi-fan.service", self.active)
+                self.assertEqual("stop nespi-power" in self.calls, not power)
+
+    def test_every_change_that_fails_is_taken_back(self):
+        """All combinations of case, fan and pins, with a pin that something else holds: the programs then hold what they held before."""
+        states = [dict(CASE=case, FAN_ENABLED=fan, LED_PIN=led, FAN_PIN=pin) for case in ("none", "nespi") for fan in ("no", "yes")
+                  for led in ("14", "20") for pin in ("14", "20", "21") if led != pin]
+        refused = 0
+        for old in states:
+            for new in states:
+                for power in ((True,) if old["CASE"] == "nespi" else (True, False)):
+                    self.taken, self.active, self.pins = set(), set(), {}
+                    self.box(**old, UPDATE_TRIGGER="poweroff" if old["CASE"] == "nespi" else "boot")
+                    if power:
+                        if old["CASE"] == "none" and old["FAN_ENABLED"] == "yes" and old["FAN_PIN"] == old["LED_PIN"]:
+                            continue
+                        self.systemctl("restart", "nespi-power.service")
+                    if old["FAN_ENABLED"] == "yes":
+                        self.systemctl("restart", "nespi-fan.service")
+                    before = {name: self.pins[name] for name in ("nespi-power", "nespi-fan") if f"{name}.service" in self.active}
+                    held = set().union(*before.values()) if before else set()
+                    self.taken = {pin for pin in ("14", "20", "21") if pin not in held}
+                    self.calls.clear()
+                    try:
+                        hardware.post_hardware(self.request(dict(case=new["CASE"], fan_enabled=new["FAN_ENABLED"] == "yes",
+                                                                 led_pin=int(new["LED_PIN"]), fan_pin=int(new["FAN_PIN"]))))
+                    except ApiError as err:
+                        self.assertEqual(err.status, 409)
+                        refused += 1
+                        now = {name: self.pins[name] for name in ("nespi-power", "nespi-fan") if f"{name}.service" in self.active}
+                        self.assertEqual(now, before, (old, new, power, self.calls))
+                    if power:
+                        self.assertNotIn("stop nespi-power", self.calls)
+                        self.assertIn("nespi-power.service", self.active)
+        self.assertGreater(refused, 100)
 
     def test_a_service_that_only_cannot_be_enabled_goes_on(self):
         self.box(CASE="none")

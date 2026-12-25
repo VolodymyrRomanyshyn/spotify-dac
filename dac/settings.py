@@ -54,6 +54,9 @@ def like(pattern, hint):
 ANYTHING = Rule("text", lambda value: True)
 YES_NO = one_of("yes", "no")
 PIN = number(0, 27)
+NAME_BYTES = 32  # of a Wi-Fi name, for the hotspot; the name in AirPlay may have a few more
+NAME = Rule("1-32 characters (one with an accent counts as two), but no double quotes, backslashes, $ or backticks",
+            lambda value: value.strip() != "" and len(value.encode("utf-8")) <= NAME_BYTES)
 
 
 # ---------- the list ----------
@@ -67,7 +70,7 @@ class Setting(NamedTuple):
 
 # in the order of the file
 SETTINGS = {
-    "DEVICE_NAME": Setting("", like(r".{1,32}", "1-32 characters, but no double quotes, backslashes, $ or backticks"), "Device name", "config"),  # default: the computer's
+    "DEVICE_NAME": Setting("", NAME, "Device name", "config"),  # default: the computer's
     "SPOTIFY_ENABLED": Setting("yes", YES_NO, "Spotify", "config"),
     "RADIO_ENABLED": Setting("yes", YES_NO, "Internet radio", "config"),
     "AIRPLAY_ENABLED": Setting("no", YES_NO, "AirPlay", "config"),
@@ -162,8 +165,8 @@ def not_allowed(key, value):
 
 def usable(found):
     """(the values that can be used, {key: value} of the others, from an editor: they get their default)."""
-    if len(found.get("DEVICE_NAME", "")) > 32:  # the installer did not count them once
-        found = {**found, "DEVICE_NAME": found["DEVICE_NAME"][:32]}
+    if "DEVICE_NAME" in found:  # the installer did not count once: a long name is cut, not lost
+        found = {**found, "DEVICE_NAME": found["DEVICE_NAME"].encode("utf-8")[:NAME_BYTES].decode("utf-8", "ignore")}
     wrong = {key: value for key, value in found.items() if key in SETTINGS and value and not_allowed(key, value)}
     return {key: value for key, value in found.items() if key not in wrong}, wrong
 

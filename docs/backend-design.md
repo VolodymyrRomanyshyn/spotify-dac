@@ -1,6 +1,6 @@
 # The new backend and installer
 
-Status: **approved** (2026-12-24, all recommendations of section 11). Phase 0 is done, phase 1 is on its branch. The rest is not
+Status: **approved** (2026-12-24, all recommendations of section 11). Phases 0 and 1 are done. The rest is not
 built yet, and the structure below is the goal: today `files/` and `bin/` are still there. What there was before, and what is weak:
 [backend-features.md](backend-features.md) (the numbers in brackets, like (5), are from its list).
 

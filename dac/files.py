@@ -4,7 +4,7 @@ import fcntl
 import os
 import shutil
 
-from .. import paths
+from . import paths
 
 
 def write(path, content, mode=0o644, group=None):
@@ -39,7 +39,7 @@ def link(path, target):
 
 @contextlib.contextmanager
 def settings_lock():
-    """The app takes the same lock when it saves a setting (dac/api/common.py)."""
+    """Held around each read-change-write of the settings, by the app and by the setup."""
     paths.CONF.mkdir(parents=True, exist_ok=True)
     with open(paths.CONFIG.with_name("config.lock"), "a", encoding="utf-8") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)

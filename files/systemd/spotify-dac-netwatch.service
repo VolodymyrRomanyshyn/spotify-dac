@@ -8,6 +8,8 @@ Type=simple
 User=root
 EnvironmentFile=-/etc/spotify-dac/config
 ExecStart=/usr/local/sbin/dac-netwatch
+# a hotspot that is not allowed any more must not stay when this ends, also one that was just starting
+ExecStopPost=-/bin/sh -c 'grep -q "^HOTSPOT_ENABLED=.yes" /etc/spotify-dac/config || nmcli connection down device-hotspot'
 Restart=always
 RestartSec=10
 

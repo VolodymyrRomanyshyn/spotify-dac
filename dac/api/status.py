@@ -7,8 +7,9 @@ import threading
 import time
 from pathlib import Path
 
+from .. import settings
 from . import airplay
-from .common import SOLOIST_CTL, SOLOIST_USER, installed, read_config, run
+from .common import SOLOIST_CTL, SOLOIST_USER, installed, run
 
 SERVICES = ["soloist", "nespi-power", "nespi-fan", "spotify-dac-volume", "spotify-dac-web"]
 UPDATE_LOG = Path("/var/log/spotify-dac-update.log")
@@ -223,7 +224,7 @@ def get_status(req):
         "power": power,
         "system": _system(),
         "last_update": _last_update(),
-        "airplay": {"installed": installed("airplay"), "enabled": read_config().get("AIRPLAY_ENABLED") == "yes",
+        "airplay": {"installed": installed("airplay"), "enabled": settings.is_on("AIRPLAY_ENABLED"),
                     "active": airplay.is_active(),
                     "playing": airplay.playing() if airplay.is_active() else False},
     }

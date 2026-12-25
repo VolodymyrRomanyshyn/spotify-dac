@@ -12,8 +12,9 @@ bin/                        the programs of the box; /usr/local/sbin has links t
   nespi-power, nespi-fan    the case
 dac/                        the backend, one Python package
   paths.py                  every path of an installed box
-  settings.py               every setting: default and rule
-  server.py, api/           the web server and its routes
+  settings.py               every setting: default and rule; the only code that reads and writes them
+  files.py                  writing a file safely
+  server.py, api/           the web server and its routes; api/apply.py makes the services follow a changed setting
   cli.py                    the command "dac"
   setup/                    installing, updating, going back, uninstalling
     steps.py                the 11 steps
@@ -24,7 +25,6 @@ dac/                        the backend, one Python package
     source.py               git, and what a version consists of
     questions.py            the dialogs
     record.py               what the app shows about an update; one at a time
-    files.py                writing a file safely
 files/                      systemd, PipeWire, WirePlumber and NetworkManager files
 web/static/                 the app
 radio/                      station catalogs and the starter list

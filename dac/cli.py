@@ -15,9 +15,9 @@ import sys
 import time
 from pathlib import Path
 
-from . import paths, server, settings  # noqa: F401  (server: a version whose web interface cannot be loaded must not start here either)
+from . import files, paths, server, settings  # noqa: F401  (server: a version whose web interface cannot be loaded must not start here either)
 from .setup import box as setup
-from .setup import files, questions, record, versions
+from .setup import questions, record, versions
 from .setup.engine import SetupError
 
 HERE = Path(__file__).resolve().parents[1]
@@ -99,7 +99,7 @@ def install(args):
             record.write({"from": None, "to": None, **(record.read() or {}), "state": "failed", "stage": None,
                           "reason": f"{err}.".replace("..", "."), "at": int(time.time())})
         raise
-    for key in sorted(set(given) - set(settings.SETTINGS) - settings.ANSWERS - {"WEB_UI"}):
+    for key in sorted(set(given) - set(settings.SETTINGS) - settings.ANSWERS - settings.NOT_USED_ANY_MORE):
         box.warn(f"The answers file has {key}, which is not a setting.")
     if given.get("WEB_UI") == "no":
         box.warn("WEB_UI is not used any more: the app is always installed.")
@@ -140,13 +140,13 @@ def report(box, done, ask):
     if not done:
         say(f"\nThe whole log: {paths.LOG}")
         return
-    values = box.settings_now()
+    values = settings.current()
     say("\nDone. " + ("Changed:" if box.changed else "Nothing had to be changed."))
     for text in box.changed:
         say("  - " + text)
     say(f"\nThe app:  https://{box.hostname}.local:{values['WEB_PORT']}")
     if values["SPOTIFY_ENABLED"] == "yes":
-        if setup.services.has_key():
+        if settings.api_key():
             say(f"Spotify:  choose \"{values['DEVICE_NAME']}\" in the list of devices of the Spotify app.")
         else:
             say("Spotify:  needs its API key. Add it in the app: Settings > Sources.")

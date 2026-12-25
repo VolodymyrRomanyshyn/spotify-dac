@@ -74,7 +74,7 @@ def make_box():
 
 make_box()
 os.environ.update(FAKEBOX=str(BOX), SPOTIFY_DAC_ROOT=str(BOX), PATH=f"{HERE / 'bin'}{os.pathsep}{os.environ['PATH']}",
-                  SPOTIFY_DAC_CONFIG=str(BOX / "etc/config"), SPOTIFY_DAC_SECRET=str(BOX / "etc/soloist.env"),
+                  SPOTIFY_DAC_SECONDS="0.01",
                   SPOTIFY_DAC_RADIO=str(BOX / "etc/radio.json"), SPOTIFY_DAC_RADIO_STATE=str(BOX / "run-radio.json"),
                   SPOTIFY_DAC_VOLUME=str(BOX / "state/volume.json"), SPOTIFY_DAC_START_LEVEL=str(BOX / "run-level.env"),
                   SPOTIFY_DAC_BOOT_MARK=str(BOX / "run-started"))
@@ -93,11 +93,8 @@ soloist.UPDATER = str(HERE / "bin/dac-update")
 soloist.CHECK_FILE, soloist.RESULT_FILE = BOX / "state/soloist.check", BOX / "state/soloist.update"
 soloist.installed_version = lambda: "soloist 2.1.1.8 build 1798027372 (20261223) (test)"
 update._start = lambda command: update.record.write({"state": "installed", "at": 1, "reason": None, "from": None, "to": None})
-wifi.HOTSPOT_PASSWORD_FILE = str(BOX / "etc/hotspot.env")
 wifi.HOTSPOT_REQUEST_FILE = str(BOX / "run-hotspot")
 wifi.DNS_CAPTIVE_CONF = str(BOX / "etc/dns/captive.conf")
-read_password = wifi.read_hotspot_password
-wifi.read_hotspot_password = lambda path=None: read_password(path or wifi.HOTSPOT_PASSWORD_FILE)
 status.UPDATE_LOG = BOX / "state/update.log"
 
 

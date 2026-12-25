@@ -5,9 +5,9 @@ import shutil
 import sys
 import time
 
-from .. import paths, settings
+from .. import files, paths, settings
 from ..api import auth
-from . import files, record, services, source, versions
+from . import record, services, source, versions
 from .engine import SetupError, Step
 
 FREE_MB = 700  # packages, Soloist and a backup need much less
@@ -165,13 +165,12 @@ class Settings(Step):
 
     def do(self, box):
         with files.settings_lock():  # the app may save a setting at any moment
-            old, new, text = settings.parse(files.read(paths.CONFIG) or ""), box.values, box.config_text()
+            old, new = settings.stored(), box.values
             box.changed_settings = {key for key, value in new.items() if old.get(key) != value} if old else set(new)
             if old and box.changed_settings:
                 before = settings.complete(old, box.hostname)
                 box.remember(settings={key: before[key] for key in box.changed_settings})
-            if files.read(paths.CONFIG) != text:
-                files.write(paths.CONFIG, text)
+            settings.write(new)
         key = box.answers.get("SOLOIST_API_KEY") or box.old_key
         if not paths.API_KEY.exists() or key != box.old_key:
             self.write_secret(box, paths.API_KEY, f'SOLOIST_API_KEY="{key}"\n')
@@ -192,16 +191,7 @@ class Settings(Step):
     def write_secret(cls, box, path, text):
         if box.was_installed:
             box.remember(secrets={**box.undo.get("secrets", {}), path.name: files.read(path)})
-        cls.put_secret(path, text)
-
-    @staticmethod
-    def put_secret(path, text):
-        if text is None:
-            files.remove(path)
-        elif path == paths.API_KEY:
-            files.write(path, text, 0o640, group=paths.SOLOIST_USER)
-        else:
-            files.write(path, text, 0o600)
+        settings.write_secret(path, text)
 
     @staticmethod
     def make_certificate(box):

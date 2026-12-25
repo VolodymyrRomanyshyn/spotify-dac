@@ -15,7 +15,7 @@ import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-os.environ.setdefault("SPOTIFY_DAC_CONFIG", "/nonexistent/config-for-tests")
+os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
 from dac.api import wifi  # noqa: E402
 from dac.api.common import ApiError  # noqa: E402
@@ -38,16 +38,6 @@ class ModeRuleTests(unittest.TestCase):
         self.assertEqual(wifi.next_mode(False, False, 59, 60), "none")
         self.assertEqual(wifi.next_mode(False, False, 60, 60), "hotspot")
         self.assertEqual(wifi.next_mode(False, False, 200, 300), "none")
-
-    def test_fallback_limits(self):
-        self.assertTrue(wifi.valid_fallback(60))
-        self.assertTrue(wifi.valid_fallback(300))
-        self.assertFalse(wifi.valid_fallback(59))
-        self.assertFalse(wifi.valid_fallback(301))
-        self.assertFalse(wifi.valid_fallback(True))
-        self.assertEqual(wifi.parse_fallback("120"), 120)
-        with self.assertRaises(ApiError):
-            wifi.parse_fallback("10")
 
 
 class InputRuleTests(unittest.TestCase):
@@ -352,9 +342,9 @@ class HotspotOnThePiTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.dns = Path(self.dir.name) / "dnsmasq-shared.d" / "dac-captive.conf"
-        for name, value in (("hotspot_name", lambda path=None: "my-box"), ("read_hotspot_password", lambda: "hot-spot-pass"),
+        for name, value in (("hotspot_name", lambda: "my-box"), ("settings.hotspot_password", lambda: "hot-spot-pass"),
                             ("DNS_CAPTIVE_CONF", str(self.dns))):
-            patch = unittest.mock.patch.object(wifi, name, value)
+            patch = unittest.mock.patch(f"dac.api.wifi.{name}", value)
             patch.start()
             self.addCleanup(patch.stop)
         self.clock = 1000.0
@@ -437,7 +427,7 @@ class HotspotOnThePiTests(unittest.TestCase):
 
     def test_after_a_new_name_the_old_hotspot_is_not_a_saved_network(self):
         backend, service, _ = self.make()
-        with unittest.mock.patch.object(wifi, "hotspot_name", lambda path=None: "a-new-name"):
+        with unittest.mock.patch.object(wifi, "hotspot_name", lambda: "a-new-name"):
             self.assertEqual(service.state()["saved"], ["Home"])
 
     def test_a_restarted_watcher_still_looks_for_the_saved_networks(self):
@@ -501,13 +491,6 @@ class NmcliOutputTests(unittest.TestCase):
 
     def test_captive_dns_sends_every_name_to_the_hotspot(self):
         self.assertEqual(wifi.captive_dns_conf().strip(), "address=/#/10.42.0.1")
-
-    def test_hotspot_password_is_read_from_the_root_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "hotspot.env"
-            path.write_text('HOTSPOT_PASSWORD="hot-spot-pass"\n', encoding="utf-8")
-            self.assertEqual(wifi.read_hotspot_password(str(path)), "hot-spot-pass")
-            self.assertIsNone(wifi.read_hotspot_password(str(Path(tmp) / "missing")))
 
 
 class ResetButtonTests(unittest.TestCase):
@@ -632,23 +615,6 @@ class PriorityAndSwitchTests(unittest.TestCase):
             svc.switch("Cafe Free")
 
 
-class HotspotNameTests(unittest.TestCase):
-    def test_name_is_the_device_name_from_the_config(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "config"
-            path.write_text('DEVICE_NAME="volodymyr-pi-dac-2"\nCASE="nespi"\n', encoding="utf-8")
-            self.assertEqual(wifi.hotspot_name(str(path)), "volodymyr-pi-dac-2")
-
-    def test_falls_back_to_device_when_missing(self):
-        self.assertEqual(wifi.hotspot_name("/nonexistent/config"), "device")
-
-    def test_bad_device_name_falls_back(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "config"
-            path.write_text('DEVICE_NAME="%s"\n' % ("x" * 40), encoding="utf-8")
-            self.assertEqual(wifi.hotspot_name(str(path)), "device")
-
-
 class ConnectionListTests(unittest.TestCase):
     def test_keeps_only_wifi_connections_with_their_priority(self):
         text = "Home:802-11-wireless:10\nwired:802-3-ethernet:0\nOffice:802-11-wireless:-5\n"
@@ -685,9 +651,9 @@ class SoloistSectionTests(unittest.TestCase):
 
     def check(self, spotify, installed_ok):
         from dac.api import soloist
-        cfg = {"SPOTIFY_ENABLED": spotify}
-        with unittest.mock.patch.object(soloist, "read_config", return_value=cfg), \
-                unittest.mock.patch.object(soloist, "installed", return_value=installed_ok):
+        from dac.api import common
+        with unittest.mock.patch.object(common.settings, "is_on", lambda key: {"SPOTIFY_ENABLED": spotify}[key] == "yes"), \
+                unittest.mock.patch.object(common, "installed", return_value=installed_ok):
             return soloist.available()
 
     def test_shown_when_spotify_on_and_installed(self):

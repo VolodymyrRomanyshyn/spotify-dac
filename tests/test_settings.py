@@ -51,7 +51,7 @@ class SettingsTests(unittest.TestCase):
         for text, given in (("GPIO 3 is used by the sound card", dict(AUDIO_OUTPUT="hat", AUDIO_HAT_OVERLAY="x", CASE="nespi", POWER_PIN="3")),
                             ("used for both", dict(CASE="nespi", LED_PIN="4")), ("at least one", dict(SPOTIFY_ENABLED="no", RADIO_ENABLED="no")),
                             ("AUDIO_HAT_OVERLAY", dict(AUDIO_OUTPUT="hat")), ("from 1 to 89", dict(SOLOIST_UPDATE_AFTER_DAYS="90")),
-                            ("from 60 to 300", dict(HOTSPOT_FALLBACK_SECONDS="10")), ("cannot hold", dict(DEVICE_NAME='a"b')),
+                            ("from 60 to 300", dict(HOTSPOT_FALLBACK_SECONDS="10")), ("no double quotes", dict(DEVICE_NAME='a"b')), ("1-32 characters", dict(DEVICE_NAME="x" * 33)),
                             ("yes or no", dict(HOTSPOT_ENABLED="maybe")), ("0 to 27", dict(FAN_PIN="28")), ("1024", dict(WEB_PORT="80"))):
             with self.assertRaises(settings.SettingError) as refused:
                 settings.check(self.box(**given))
@@ -120,6 +120,11 @@ class QuestionTests(unittest.TestCase):
         answers, _ = self.ask({"Sound card": "hifiberry-dac", "Case:": "nespi"})
         settings.check(settings.complete(answers, "pi"))
         self.assertEqual((answers["POWER_PIN"], answers["AUDIO_HAT_OVERLAY"]), ("17", "hifiberry-dac"))
+
+    def test_with_a_new_case_the_updates_run_at_power_off(self):
+        """Without a case it was "boot", because there was no other way."""
+        self.assertEqual(self.ask({"Case:": "nespi"})[0]["UPDATE_TRIGGER"], "poweroff")
+        self.assertEqual(self.ask({}, CASE="nespi", UPDATE_TRIGGER="none")[0]["UPDATE_TRIGGER"], "none")
 
     def test_a_wrong_answer_is_asked_again(self):
         answers, asked = self.ask({"volume": ["loud", "30"], "Case:": "nespi", "LED": ["99", "15"]})

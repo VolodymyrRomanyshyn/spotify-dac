@@ -8,8 +8,7 @@ import time
 from collections import namedtuple
 from pathlib import Path
 
-from .. import paths, settings
-from . import files
+from .. import files, paths, settings
 from .engine import SetupError
 
 PARTS = ("bin", "dac", "files", "radio", "web", "install.sh", "uninstall.sh", "config.example")  # what a version consists of
@@ -37,7 +36,7 @@ def git(folder, *args, timeout=60):
 
 def clone_folder():
     """The project folder that updates come from. The installer writes it into the settings."""
-    folder = settings.parse(files.read(paths.CONFIG) or "").get("SOURCE_DIR")
+    folder = settings.stored().get("SOURCE_DIR")
     if not folder or not (Path(folder) / ".git").exists():
         raise SetupError("The project folder is not known.", "Run the installer from the cloned project once.")
     return Path(folder)

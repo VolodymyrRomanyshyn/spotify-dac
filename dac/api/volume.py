@@ -12,19 +12,15 @@ import threading
 import time
 from pathlib import Path
 
-from .common import SOLOIST_CTL, ApiError, feature_on, read_config, run
+from .. import settings
+from .common import SOLOIST_CTL, ApiError, feature_on, run
 
 VOLUME_FILE = Path(os.environ.get("SPOTIFY_DAC_VOLUME", "/var/lib/spotify-dac/volume.json"))
-FALLBACK_DEFAULT = 25  # used when DEFAULT_VOLUME is not set in the config
 
 
 def default_level():
-    """DEFAULT_VOLUME from the config page (0-100), or 25 when it is not set."""
-    try:
-        value = int(read_config().get("DEFAULT_VOLUME", FALLBACK_DEFAULT))
-    except ValueError:
-        return FALLBACK_DEFAULT
-    return min(100, max(0, value))
+    """The level after a start of the box (0-100)."""
+    return int(settings.current()["DEFAULT_VOLUME"])
 
 
 def get_level():

@@ -40,7 +40,7 @@ done
 [ -f "$CONFIG" ] && . "$CONFIG"
 SOLOIST_UPDATE_AFTER_DAYS="${SOLOIST_UPDATE_AFTER_DAYS:-45}"
 APT_UPGRADE="${APT_UPGRADE:-yes}"
-APT_UPGRADE_AFTER_DAYS="${APT_UPGRADE_AFTER_DAYS:-0}"
+APT_UPGRADE_AFTER_DAYS="${APT_UPGRADE_AFTER_DAYS:-7}"
 
 mkdir -p "$STATE_DIR"
 log() { printf '%s [dac-update:%s] %s\n' "$(date -u +%FT%TZ)" "$TRIGGER" "$*" | tee -a "$LOG_FILE" >&2; }

@@ -12,12 +12,12 @@ import re
 import subprocess
 import time
 
+from .. import settings
+from . import apply
 from .common import ApiError
 
-HOTSPOT_NAME_FALLBACK = "device"  # used when DEVICE_NAME is not set in the config
-CONFIG_FILE = os.environ.get("SPOTIFY_DAC_CONFIG", "/etc/spotify-dac/config")
 CONNECT_TIMEOUT = 30          # seconds to wait for a network to accept the password
-FALLBACK_MIN, FALLBACK_MAX, FALLBACK_DEFAULT = 60, 300, 60
+FALLBACK_SECONDS = int(settings.SETTINGS["HOTSPOT_FALLBACK_SECONDS"].default)
 SSID_MAX = 32
 PASSWORD_MIN, PASSWORD_MAX = 8, 63
 
@@ -30,10 +30,6 @@ def valid_name(name):
 
 def valid_password(password):
     return isinstance(password, str) and PASSWORD_MIN <= len(password) <= PASSWORD_MAX
-
-
-def valid_fallback(seconds):
-    return isinstance(seconds, int) and not isinstance(seconds, bool) and FALLBACK_MIN <= seconds <= FALLBACK_MAX
 
 
 def next_mode(ethernet_up, wifi_up, offline_seconds, fallback_seconds):
@@ -139,7 +135,6 @@ def _split_escaped(line):
 
 HOTSPOT_CON = "device-hotspot"       # the connection NetworkManager makes for the hotspot
 DNS_CAPTIVE_CONF = "/etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf"
-HOTSPOT_PASSWORD_FILE = "/etc/spotify-dac/hotspot.env"
 
 
 def ethernet_connected(text):
@@ -173,18 +168,9 @@ def saved_wifi_names(text):
     return names
 
 
-def hotspot_name(path=None):
-    """The hotspot's Wi-Fi name: the device name from the config (DEVICE_NAME), e.g. volodymyr-pi-dac-2."""
-    try:
-        with open(path or CONFIG_FILE, encoding="utf-8") as handle:
-            for line in handle:
-                if line.startswith("DEVICE_NAME="):
-                    value = line.split("=", 1)[1].strip().strip('"')
-                    if valid_name(value):
-                        return value
-    except OSError:
-        pass
-    return HOTSPOT_NAME_FALLBACK
+def hotspot_name():
+    """The hotspot's Wi-Fi name: the name of the box."""
+    return settings.current()["DEVICE_NAME"]
 
 
 def parse_wifi_names(text):
@@ -257,7 +243,7 @@ class NmcliWifi:
             self._run(["connection", "delete", connection])
 
     def start_hotspot(self):
-        password = read_hotspot_password()
+        password = settings.hotspot_password()
         if not password:
             return False
         write_captive_dns()  # before the start: NetworkManager's DNS server reads it only then
@@ -361,32 +347,24 @@ class NmcliWifi:
 # ---------- hotspot settings store ----------
 
 class FileStore:
-    """Where the hotspot settings live on the Pi: HOTSPOT_ENABLED in the config, the password in hotspot.env."""
+    """Where the hotspot settings live on the Pi: HOTSPOT_ENABLED in the settings, the password in a file of its own."""
 
     def get_allowed(self):
-        try:
-            with open(CONFIG_FILE, encoding="utf-8") as handle:
-                for line in handle:
-                    if line.startswith("HOTSPOT_ENABLED="):
-                        return line.split("=", 1)[1].strip().strip('"') == "yes"
-        except OSError:
-            pass
-        return False
+        return settings.is_on("HOTSPOT_ENABLED")
 
     def set_allowed(self, on):
-        from .common import write_config
-        write_config({"HOTSPOT_ENABLED": "yes" if on else "no"})
+        """Saves it, and starts or stops the watcher, the program that owns the hotspot."""
+        if on and os.path.exists(HOTSPOT_REQUEST_FILE):
+            os.remove(HOTSPOT_REQUEST_FILE)  # from the reset button, when nobody was there to see it
+        saved = apply.save({"HOTSPOT_ENABLED": "yes" if on else "no"})
+        if saved.errors:
+            raise ApiError(502, "; ".join(saved.errors))
 
     def has_password(self):
-        return read_hotspot_password() is not None
+        return settings.hotspot_password() != ""
 
     def set_password(self, password):
-        import os as _os
-        path = HOTSPOT_PASSWORD_FILE
-        _os.makedirs(_os.path.dirname(path), exist_ok=True)
-        fd = _os.open(path, _os.O_WRONLY | _os.O_CREAT | _os.O_TRUNC, 0o600)
-        with _os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write('HOTSPOT_PASSWORD="%s"\n' % password)
+        settings.write_hotspot_password(password)
 
     def request_start(self):
         """Asks dac-netwatch to start the hotspot (it is the process that owns the hotspot)."""
@@ -400,7 +378,7 @@ HOTSPOT_REQUEST_FILE = "/run/spotify-dac-hotspot-request"
 # ---------- the service: what the web API does ----------
 
 class WifiService:
-    def __init__(self, backend, fallback_seconds=FALLBACK_DEFAULT, store=None):
+    def __init__(self, backend, fallback_seconds=FALLBACK_SECONDS, store=None):
         self.backend = backend
         self.fallback_seconds = fallback_seconds
         self.store = store  # None: no stored settings, the hotspot is allowed (used by the tests)
@@ -419,9 +397,9 @@ class WifiService:
             raise ApiError(409, "Hotspot settings are not stored on this device")
         if on and not self.store.has_password():
             raise ApiError(409, "Set a hotspot password first")
-        self.store.set_allowed(on)
         if not on and self.backend.hotspot:
-            self.backend.stop_hotspot()
+            self.backend.stop_hotspot()  # before the watcher ends: this may run in it, for the setup page
+        self.store.set_allowed(on)
         return self.hotspot_status()
 
     def set_hotspot_on(self, on):
@@ -439,8 +417,10 @@ class WifiService:
 
     def set_hotspot_password(self, password):
         """Changes the hotspot password. If the hotspot is on, it is restarted with the new one."""
-        if not valid_password(password):
-            raise ApiError(400, "Password must be 8 to 63 characters")
+        try:
+            settings.check_hotspot_password(password if isinstance(password, str) else "")
+        except settings.SettingError as err:
+            raise ApiError(400, str(err))
         if self.store is None:
             raise ApiError(409, "Hotspot settings are not stored on this device")
         self.store.set_password(password)
@@ -550,7 +530,7 @@ class Watcher:
     """Called every few seconds: starts the hotspot after the fallback time without a network,
     stops it when a network or cable comes back, and retries the saved networks while it runs."""
 
-    def __init__(self, service, fallback_seconds=FALLBACK_DEFAULT, clock=time.monotonic):
+    def __init__(self, service, fallback_seconds=FALLBACK_SECONDS, clock=time.monotonic):
         self.service = service
         self.fallback_seconds = fallback_seconds
         self.clock = clock
@@ -666,29 +646,6 @@ def post_hotspot_password(req):
 def post_switch(req):
     result = _service.switch(req.json().get("name", ""))
     return (200 if result["ok"] else 422), result
-
-
-def read_hotspot_password(path=HOTSPOT_PASSWORD_FILE):
-    """The hotspot password from the root-only file written by the installer, or None."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            for line in handle:
-                if line.startswith("HOTSPOT_PASSWORD="):
-                    return line.split("=", 1)[1].strip().strip('"')
-    except OSError:
-        return None
-    return None
-
-
-def parse_fallback(value):
-    """The installer and Settings use this for HOTSPOT_FALLBACK_SECONDS (60 to 300 seconds)."""
-    try:
-        seconds = int(value)
-    except (TypeError, ValueError):
-        raise ApiError(400, "Fallback time must be a whole number of seconds")
-    if not valid_fallback(seconds):
-        raise ApiError(400, "Fallback time must be 60 to 300 seconds")
-    return seconds
 
 
 # every Wi-Fi API route; the main server and the hotspot's port-80 server both use this list

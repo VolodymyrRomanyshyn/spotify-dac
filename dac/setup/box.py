@@ -8,10 +8,10 @@ import sys
 import time
 import traceback
 
-from .. import paths, settings
-from . import files, record, services, source, versions
+from .. import files, paths, settings
+from . import record, services, source, versions
 from .engine import Commands, Log, Screen, SetupError, Step, run_steps
-from .steps import STEPS, BootConfig, Check, Packages, Settings, Soloist, check_free_space
+from .steps import STEPS, BootConfig, Check, Packages, Soloist, check_free_space
 
 TITLE = "Spotify DAC installer"
 
@@ -29,7 +29,7 @@ class Box:
         self.version = source.identify(origin) if origin else None
         self.was_installed = files.is_installed()
         self.changed, self.warnings = [], []
-        self.old_key = settings.parse(files.read(paths.API_KEY) or "").get("SOLOIST_API_KEY", "")
+        self.old_key = settings.api_key()
         self.set_answers(given or {})
         self._uid = None
         self.active_before = set()
@@ -58,9 +58,9 @@ class Box:
 
     def stored(self):
         """The settings on the disk, without values that cannot work (from an editor): the default is used for them."""
-        found = settings.parse(files.read(paths.CONFIG) or "")
-        for key in [key for key in found if key in settings.SETTINGS and found[key] and settings.SETTINGS[key][1](found[key])]:
-            self.warn(f'{key} was "{found.pop(key)}", which cannot be used. It has its default now.')
+        found, wrong = settings.usable(settings.stored())
+        for key, value in wrong.items():
+            self.warn(f'{key} was "{value}", which cannot be used. It has its default now.')
         return found
 
     def check_settings(self):
@@ -70,8 +70,8 @@ class Box:
         turned_on = not self.was_installed or self.given.get("HOTSPOT_ENABLED") == "yes"
         if password or turned_on and self.values["HOTSPOT_ENABLED"] == "yes" and not paths.HOTSPOT.exists():
             settings.check_hotspot_password(password)
-        if settings.UNSAFE.search(self.answers.get("SOLOIST_API_KEY", "")):
-            raise settings.SettingError("The API key has a character that cannot be right")
+        if self.answers.get("SOLOIST_API_KEY", "") not in ("", self.old_key):
+            settings.check_api_key(self.answers["SOLOIST_API_KEY"])
         use = self.answers.get("WEB_USE_PASSWORD", "" if self.was_installed else "yes")
         if not use:
             return  # it stays as it is; a box without web.json has no password
@@ -82,10 +82,6 @@ class Box:
 
     def config_text(self):
         return settings.merge(files.read(paths.CONFIG) or "", self.values)
-
-    def settings_now(self):
-        """The settings on the disk."""
-        return settings.complete(settings.parse(files.read(paths.CONFIG) or ""), self.hostname)
 
     def uid(self):
         """The number of the user that plays the music, or None."""
@@ -119,7 +115,7 @@ class Box:
 
     def must_work(self):
         """The services whose failure means that this version is no good. One that did not run before is only told."""
-        running = [name for name in services.wanted(self.settings_now())[1] if not (name == "soloist" and self.reboot)]
+        running = [name for name in services.wanted(settings.current())[1] if not (name == "soloist" and self.reboot)]
         if not self.was_installed:
             return running
         for name in running:
@@ -261,10 +257,10 @@ def undo_settings(box, undo):
     """Puts back the settings, the API key and the boot settings that this run has changed."""
     if undo.get("settings"):
         with files.settings_lock():
-            files.write(paths.CONFIG, settings.merge(files.read(paths.CONFIG) or "", undo["settings"]))
+            settings.write(undo["settings"])
     box.given = {}
     for name, text in undo.get("secrets", {}).items():
-        Settings.put_secret(paths.CONF / name, text)
+        settings.write_secret(paths.CONF / name, text)
     if undo.get("boot") and files.read(paths.boot_config()) != undo["boot"]:
         BootConfig.write(undo["boot"])
         box.reboot = undo["boot_id"] != record.boot_id()  # after a power cut the box has started with the new ones
@@ -288,7 +284,7 @@ def go_back(box, plan, reason):
     undo_settings(box, undo)
     old_files = versions.saved_system_files(old)
     if old == bad:
-        versions.save_system_files(old, versions.system_files(versions.folder(old), box.uid(), box.settings_now()))
+        versions.save_system_files(old, versions.system_files(versions.folder(old), box.uid(), settings.current()))
     restart = restarts_for(old, changed_settings)
     kept = paths.SOLOIST.with_name("soloist.prev")
     if undo.get("soloist") and kept.exists():
@@ -371,7 +367,7 @@ def finish(box):
     new, old = source.read_version(versions.folder(plan["to"])), source.read_version(versions.folder(plan["from"] or "-"))
     run = Run(box, before.get("from") or (old.commit if old else None), new.commit if new else None, "switch")
     box.switching = True
-    box.active_before = set(services.wanted(box.settings_now())[1])
+    box.active_before = set(services.wanted(settings.current())[1])
     box.log.line(f"==== finishing the switch to {plan['to']}")
     try:
         versions.switch(box, plan)
@@ -425,7 +421,7 @@ def update(box, lock):
 
 def uninstall(box, purge):
     run, say = box.commands.run, box.screen.say
-    units = sorted(path.name for path in paths.UNITS.glob("*.service") if path.stem in services.wanted(box.settings_now())[0])
+    units = sorted(path.name for path in paths.UNITS.glob("*.service") if path.stem in services.wanted(settings.current())[0])
     for name in units:
         # nespi-power holds the pin that keeps the case powered: it goes on until the box is switched off
         run("systemctl", "disable", *([] if name == "nespi-power.service" else ["--now"]), name)

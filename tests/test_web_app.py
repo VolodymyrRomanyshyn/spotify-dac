@@ -17,7 +17,7 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 sys.path.insert(0, str(WEB.parent))
-os.environ.setdefault("SPOTIFY_DAC_CONFIG", "/nonexistent/config-for-tests")
+os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
 from dac import server  # noqa: E402
 from dac.api import config, now  # noqa: E402

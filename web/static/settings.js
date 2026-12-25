@@ -124,9 +124,8 @@ const settingsScreen = (function () {
   });
 
   // ---- Appearance: light or dark (this phone or computer), and the accent colour (the box) ----
-  const ACCENTS = { blue: ["#2f6fed", "#7aa7ff"], green: ["#1f8f4e", "#3ddc84"], amber: ["#b7791f", "#f5b041"], red: ["#c53030", "#ff7b7b"],
-    violet: ["#6b46c1", "#b98cff"], teal: ["#0f8a86", "#4fd1c5"], grey: ["#5b6270", "#9aa1ad"] };
   const look = configPart("Appearance", function (data) {
+    const accents = data.accents;  // name: [light, dark]
     const modes = el("div", "segments in-row");
     modes.setAttribute("role", "group");
     modes.setAttribute("aria-label", "Light or dark");
@@ -142,17 +141,17 @@ const settingsScreen = (function () {
     const swatches = el("div", "swatches");
     swatches.setAttribute("role", "group");
     swatches.setAttribute("aria-label", "Accent colour");
-    Object.keys(ACCENTS).forEach(function (name) {
+    Object.keys(accents).forEach(function (name) {
       const label = name.charAt(0).toUpperCase() + name.slice(1);
       const button = textButton("", async function () {
-        theme.setAccent(ACCENTS[name][0], ACCENTS[name][1]);
+        theme.setAccent(accents[name][0], accents[name][1]);
         try { await saveConfig({ ACCENT_COLOR: name }, true); } catch (err) {
-          theme.setAccent(ACCENTS[chosen][0], ACCENTS[chosen][1]);
+          theme.setAccent(accents[chosen][0], accents[chosen][1]);
           toast(err.message, "bad");
         }
       }, "swatch");
-      button.style.setProperty("--swatch-light", ACCENTS[name][0]);
-      button.style.setProperty("--swatch-dark", ACCENTS[name][1]);
+      button.style.setProperty("--swatch-light", accents[name][0]);
+      button.style.setProperty("--swatch-dark", accents[name][1]);
       button.setAttribute("aria-label", label);
       button.title = label;
       button.setAttribute("aria-pressed", String(name === chosen));

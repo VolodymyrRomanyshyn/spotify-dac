@@ -14,6 +14,12 @@ dac/                        the backend, one Python package
   paths.py                  every path of an installed box
   settings.py               every setting: default and rule; the only code that reads and writes them
   files.py                  writing a file safely
+  player.py                 which source has the DAC, and the one level of all sources
+  sources/                  spotify.py (over websocket.py), radio.py, airplay.py: what each one plays, and how to control it
+  audio.py                  PipeWire: the DAC as the output at 100%, and which streams play
+  volume.py                 the level: kept over a restart, and guarded in the first seconds of Spotify
+  stations.py               my stations and the catalogs
+  system.py                 running programs, and the error that the user sees
   server.py, api/           the web server and its routes; api/apply.py makes the services follow a changed setting
   cli.py                    the command "dac"
   setup/                    installing, updating, going back, uninstalling

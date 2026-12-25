@@ -1,4 +1,4 @@
-"""Tests for what the app asks from the web server: /api/now, /api/device, and the addresses of the old pages."""
+"""Tests for what the app asks from the web server: /api/device, the addresses of the old pages, and its connections."""
 import http.client
 import json
 import os
@@ -20,55 +20,7 @@ sys.path.insert(0, str(WEB.parent))
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
 from dac import server  # noqa: E402
-from dac.api import config, now  # noqa: E402
-from dac.api.common import ApiError  # noqa: E402
-
-
-def _answer(data):
-    return lambda req: (200, data)
-
-
-def _no_answer(req):
-    raise ApiError(502, "Soloist is not reachable")
-
-
-class NowTests(unittest.TestCase):
-    """One answer for the player: a source that is off, or does not answer, must not break the others."""
-
-    def _now(self, features, spotify):
-        patches = (
-            unittest.mock.patch.object(now, "feature_on", lambda name: name in features),
-            unittest.mock.patch.object(now.spotify, "get_now", spotify),
-            unittest.mock.patch.object(now.radio, "get_now", _answer({"playing": "rmf"})),
-            unittest.mock.patch.object(now.airplay, "get_airplay", _answer({"active": False})),
-            unittest.mock.patch.object(now.volume, "effective_level", lambda: 40),
-        )
-        for patch in patches:
-            patch.start()
-            self.addCleanup(patch.stop)
-        status, data = now.get_now(None)
-        self.assertEqual(status, 200)
-        return data
-
-    def test_all_sources_and_the_volume(self):
-        data = self._now({"spotify", "radio", "airplay"}, _answer({"status": "playing"}))
-        self.assertEqual(data["spotify"], {"status": "playing"})
-        self.assertEqual(data["radio"], {"playing": "rmf"})
-        self.assertEqual(data["airplay"], {"active": False})
-        self.assertEqual(data["volume"], 40)
-
-    def test_a_source_that_does_not_answer_is_null(self):
-        data = self._now({"spotify", "radio"}, _no_answer)
-        self.assertIsNone(data["spotify"])
-        self.assertTrue(data["features"]["spotify"])
-        self.assertEqual(data["radio"], {"playing": "rmf"})
-
-    def test_a_source_that_is_off_is_not_asked(self):
-        asked = []
-        data = self._now({"radio"}, lambda req: asked.append(1))
-        self.assertEqual(asked, [])
-        self.assertIsNone(data["spotify"])
-        self.assertEqual(data["features"], {"spotify": False, "radio": True, "airplay": False})
+from dac.api import config  # noqa: E402
 
 
 class DeviceTests(unittest.TestCase):
@@ -133,6 +85,39 @@ class PageTests(unittest.TestCase):
             response, body = self._get("/api/now")
         self.assertEqual(response.status, 401)
         self.assertFalse(json.loads(body)["ok"])
+
+
+    def test_one_connection_for_many_requests(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=5)
+        self.addCleanup(connection.close)
+        connection.connect()
+        first = connection.sock
+        for method, path, body, status in (("GET", "/", None, 200), ("GET", "/api/device", None, 200), ("GET", "/none", None, 404),
+                                           ("GET", "/radio.html", None, 302), ("POST", "/api/login", b"{}", 200), ("GET", "/style.css", None, 200)):
+            connection.request(method, path, body)
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual((response.status, connection.sock is first), (status, True), path)
+
+    def test_a_body_that_was_not_read_is_not_the_next_request(self):
+        inner = b"GET /style.css HTTP/1.1\r\nHost: x\r\n\r\n"
+        length = b"Content-Length: %d\r\n" % len(inner)
+        for start, status in ((b"POST /api/none HTTP/1.1\r\n" + length, b"404"), (b"POST / HTTP/1.1\r\n" + length, b"405"),
+                              (b"GET /none HTTP/1.1\r\n" + length, b"404"),
+                              (b"POST /api/login HTTP/1.1\r\nTransfer-Encoding: chunked\r\n", b"400"),
+                              (b"POST /api/login HTTP/1.1\r\nContent-Length: 99999\r\n", b"413"),
+                              (b"POST /api/login HTTP/1.1\r\nContent-Length: -5\r\n", b"400"),
+                              (b"POST /api/login HTTP/1.1\r\nContent-Length: 1_0\r\n", b"400")):
+            with self.subTest(start), socket.create_connection(self.httpd.server_address, timeout=5) as link:
+                link.sendall(start + b"Host: x\r\n\r\n" + inner)
+                answer = b""
+                try:
+                    for part in iter(lambda: link.recv(65536), b""):
+                        answer += part
+                except ConnectionResetError:  # it closed with our bytes unread
+                    pass
+                self.assertEqual(answer.count(b"HTTP/1.1 "), 1)
+                self.assertEqual(answer.split()[1], status)
 
 
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl for a test certificate")

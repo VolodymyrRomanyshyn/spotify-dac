@@ -11,9 +11,10 @@ Requests are logged to the journal without their bodies.
 import argparse
 import json
 import mimetypes
+import re
+import signal
 import ssl
 import sys
-import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,8 +23,9 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # so that this file can be started by its name
 
-from dac.api import airplay, auth, config, hardware, now, radio, soloist, spotify, status, update, volume, wifi  # noqa: E402
+from dac.api import auth, config, hardware, playing, soloist, status, update, wifi  # noqa: E402
 from dac.api.common import MAX_BODY, ApiError, Request, feature_on  # noqa: E402
+from dac.player import player  # noqa: E402
 
 STATIC = HERE.parent / "web" / "static"
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -33,28 +35,22 @@ ROUTES = {
     ("POST", "/api/login"): auth.login,
     ("POST", "/api/logout"): auth.logout,
     ("GET", "/api/status"): status.get_status,
-    ("GET", "/api/now"): now.get_now,
-    ("GET", "/api/spotify/now"): spotify.get_now,
-    ("GET", "/api/spotify/queue"): spotify.get_queue,
-    ("POST", "/api/spotify/jump"): spotify.post_jump,
-    ("POST", "/api/spotify/control"): spotify.post_control,
-    ("GET", "/api/spotify/update"): spotify.get_update,
-    ("POST", "/api/spotify/update"): spotify.post_update,
-    ("GET", "/api/radio/stations"): radio.get_stations,
-    ("PUT", "/api/radio/stations"): radio.put_stations,
-    ("GET", "/api/radio/catalog"): radio.get_catalog,
-    ("GET", "/api/radio/now"): radio.get_now,
-    ("POST", "/api/radio/play"): radio.post_play,
-    ("POST", "/api/radio/stop"): radio.post_stop,
-    ("GET", "/api/volume"): volume.get_volume,
-    ("POST", "/api/volume"): volume.post_volume,
+    ("GET", "/api/now"): playing.get_now,
+    ("GET", "/api/spotify/queue"): playing.get_queue,
+    ("POST", "/api/spotify/jump"): playing.post_jump,
+    ("POST", "/api/spotify/control"): playing.post_control,
+    ("GET", "/api/radio/stations"): playing.get_stations,
+    ("PUT", "/api/radio/stations"): playing.put_stations,
+    ("GET", "/api/radio/catalog"): playing.get_catalog,
+    ("POST", "/api/radio/play"): playing.post_play,
+    ("POST", "/api/radio/stop"): playing.post_stop,
+    ("POST", "/api/volume"): playing.post_volume,
     ("GET", "/api/device"): config.get_device,
     ("GET", "/api/soloist"): soloist.get_soloist,
     ("POST", "/api/soloist/check"): soloist.post_check,
     ("POST", "/api/soloist/update"): soloist.post_update,
     ("GET", "/api/features"): config.get_features,
-    ("GET", "/api/airplay"): airplay.get_airplay,
-    ("POST", "/api/airplay"): airplay.post_airplay,
+    ("POST", "/api/airplay"): playing.post_airplay,
     ("GET", "/api/hardware"): hardware.get_hardware,
     ("POST", "/api/hardware"): hardware.post_hardware,
     ("GET", "/api/code/update"): update.get_update,
@@ -63,7 +59,6 @@ ROUTES = {
     ("POST", "/api/code/rollback"): update.post_rollback,
     ("GET", "/api/config"): config.get_config,
     ("POST", "/api/config"): config.post_config,
-    ("POST", "/api/config/apply"): config.post_apply,
 }
 PUBLIC = {("POST", "/api/login")}
 # the pages of the interface before it became one app: old bookmarks, and an update that started from the old
@@ -81,6 +76,9 @@ HANDSHAKE_SECONDS = 15
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 60  # a connection that says nothing for this long is closed; it does not limit how long an answer takes
+    protocol_version = "HTTP/1.1"  # a connection stays open for the next request: a new TLS handshake is work for a Pi
+    wbufsize = 65536  # head and body in one packet
+    disable_nagle_algorithm = True
     server_version = "spotify-dac-web"
     sys_version = ""
 
@@ -97,6 +95,7 @@ class Handler(BaseHTTPRequestHandler):
         self._dispatch("PUT")
 
     def _dispatch(self, method):
+        self._unread = bool(self.headers.get("Content-Length", "0") != "0" or self.headers.get("Transfer-Encoding"))
         path = urlsplit(self.path).path
         if not path.startswith("/api/"):
             if method != "GET":
@@ -125,10 +124,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"ok": False, "error": "internal error, see the journal"})
 
     def _body(self):
-        length = int(self.headers.get("Content-Length") or 0)
+        text = self.headers.get("Content-Length") or "0"
+        if not re.fullmatch(r"[0-9]{1,12}", text) or self.headers.get("Transfer-Encoding"):
+            raise ApiError(400, "the length of the body must be given")
+        length = int(text)
         if length > MAX_BODY:
             raise ApiError(413, "request body too large")
-        return self.rfile.read(length) if length else b""
+        body = self.rfile.read(length) if length else b""
+        self._unread = False
+        return body
 
     def _json(self, code, payload, extra_headers=None):
         raw = json.dumps(payload).encode("utf-8")
@@ -168,6 +172,8 @@ class Handler(BaseHTTPRequestHandler):
     def _common_headers(self):
         for name, value in SECURITY_HEADERS.items():
             self.send_header(name, value)
+        if self._unread:  # what is left of this request would be read as the next one
+            self.send_header("Connection", "close")
 
 
 class WebServer(ThreadingHTTPServer):
@@ -198,6 +204,18 @@ class WebServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def serve(httpd):
+    """Until systemd stops the service."""
+    signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))  # so that "finally" runs
+    player.start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        player.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="0.0.0.0")
@@ -210,9 +228,6 @@ def main():
     if args.check:  # every module is loaded by now
         sys.exit(None if (STATIC / "index.html").is_file() else "the pages are missing")
 
-    radio.restore_wanted()
-    threading.Thread(target=radio.watch_sources, daemon=True).start()
-    threading.Thread(target=volume.watch_starts, daemon=True).start()
     context = None
     if not args.http:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -224,10 +239,7 @@ def main():
     httpd = WebServer((args.host, args.port), Handler, context)
     scheme = "http" if args.http else "https"
     print(f"spotify-dac web on {scheme}://{args.host}:{args.port}", flush=True)
-    try:
-        httpd.serve_forever()
-    except KeyboardInterrupt:
-        pass
+    serve(httpd)
 
 
 if __name__ == "__main__":

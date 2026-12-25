@@ -343,7 +343,7 @@ class Switch(Step):
         if box.new_soloist:
             names.add("soloist")
         if box.new_session or box.new_packages:
-            names |= {services.SOUND, services.VOLUME, "soloist"}
+            names |= {services.SOUND, services.VOLUME, "soloist", "spotify-dac-radio"}
         return names
 
     def do(self, box):

@@ -1,0 +1,163 @@
+"""The level: what is kept over a restart, what Soloist starts with, and the first seconds of Spotify on this device."""
+import os
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+
+class SpotifyStartTests(unittest.TestCase):
+    """Spotify sends its own level just after playback has come to this device; the saved one stays."""
+
+    def setUp(self):
+        from dac import volume
+        self.v = volume
+        self.now = 100.0
+        self.guard = volume.StartGuard(clock=lambda: self.now)
+
+    def event(self, kind, **fields):
+        return self.guard.event({"type": kind, **fields}, lambda: 25)
+
+    def test_level_of_spotify_is_answered_with_the_saved_one(self):
+        self.event("auth_state", is_active=False)
+        self.assertIsNone(self.event("volume_changed", volume=30))  # not active: the usual watcher has it
+        self.event("device_changed", is_active=True)
+        self.now += 0.13
+        self.assertEqual(self.event("volume_changed", volume=56), 25)
+        self.assertIsNone(self.event("volume_changed", volume=25))  # our own answer
+
+    def test_the_phone_changes_the_level_after_the_start(self):
+        self.event("device_changed", is_active=True)
+        self.now += self.v.START_SECONDS
+        self.assertFalse(self.guard.starting())
+        self.assertIsNone(self.event("volume_changed", volume=56))
+
+    def test_a_new_song_or_a_second_event_is_not_a_new_start(self):
+        self.event("device_changed", is_active=True)
+        self.now += 60
+        self.event("device_changed", is_active=True)
+        self.event("playback_changed", status="playing")
+        self.assertFalse(self.guard.starting())
+
+    def test_coming_back_is_a_new_start(self):
+        for gone in (lambda: self.event("device_changed", is_active=False), self.guard.lost):
+            self.event("device_changed", is_active=True)
+            self.now += 60
+            gone()
+            self.event("device_changed", is_active=True)
+            self.assertTrue(self.guard.starting())
+
+    def test_answers_are_limited(self):
+        self.event("device_changed", is_active=True)
+        answers = [self.event("volume_changed", volume=56) for _ in range(self.v.START_TRIES + 5)]
+        self.assertEqual(answers.count(25), self.v.START_TRIES)
+
+
+class BootMarkTests(unittest.TestCase):
+    def setUp(self):
+        from dac import volume
+        self.v = volume
+        self.tmp = tempfile.TemporaryDirectory()
+        self.mark = Path(self.tmp.name) / "started"
+        self.patch = unittest.mock.patch.object(volume, "BOOT_MARK", self.mark)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def test_first_start_after_boot_is_true_once(self):
+        self.assertTrue(self.v.first_start_since_boot())
+        self.assertFalse(self.v.first_start_since_boot())  # a restart of the service in the same boot
+
+    def test_marker_missing_again_means_a_new_boot(self):
+        self.v.first_start_since_boot()
+        self.mark.unlink()  # /run is cleared at boot
+        self.assertTrue(self.v.first_start_since_boot())
+
+
+class StartLevelTests(unittest.TestCase):
+    """Soloist starts at the level in use, or at the default after a boot; never at its own 40."""
+
+    def setUp(self):
+        from dac import volume
+        self.v = volume
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        folder = Path(self.tmp.name)
+        for name, path in (("VOLUME_FILE", folder / "volume.json"), ("START_FILE", folder / "level.env")):
+            patch = unittest.mock.patch.object(volume, name, path)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.unit = (Path(__file__).resolve().parents[1] / "files/systemd/soloist.service").read_text()
+
+    def test_every_change_of_the_level_is_ready_for_the_next_start(self):
+        for level in (25, 0, 62):
+            self.v.Level().set(level)
+            self.assertEqual(self.v.START_FILE.read_text(), f"DEFAULT_VOLUME={level}\n")
+            self.assertEqual(self.v.stored(), level)
+
+    def test_level_is_saved_when_the_start_file_cannot_be_written(self):
+        blocked = Path(self.tmp.name) / "file"
+        blocked.write_text("")
+        with unittest.mock.patch.object(self.v, "START_FILE", blocked / "level.env"), unittest.mock.patch("builtins.print"):
+            self.v.Level().set(30)
+        self.assertEqual(self.v.stored(), 30)
+
+    def test_the_level_in_use_wins_over_the_config(self):
+        lines = self.unit.splitlines()
+        # the later file wins in systemd: fallback, config, then the level in use, which may be missing
+        order = [lines.index(line) for line in ("Environment=DEFAULT_VOLUME=25", "EnvironmentFile=/etc/spotify-dac/config",
+                                                "EnvironmentFile=-/run/spotify-dac-level.env")]
+        self.assertEqual(order, sorted(order))
+
+    def start_soloist(self, level):
+        """Runs the start command of the service with a stand-in for Soloist. Returns the arguments it gets."""
+        import re
+        import shlex
+        import subprocess
+        fake = Path(self.tmp.name) / "soloist"
+        fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        fake.chmod(0o755)
+        command = re.search(r"^ExecStart=((?:.*\\\n)*.*)$", self.unit, re.M).group(1)
+        command = command.replace("\\\n", " ").replace("$$", "$").replace("/usr/local/bin/soloist", str(fake))  # as systemd reads it
+        env = {"DEVICE_NAME": "Living room", "SOLOIST_API_KEY": "k $HOME", "SOLOIST_WS_PORT": "9090", "DEFAULT_VOLUME": level}
+        return subprocess.run(shlex.split(command), env=env, capture_output=True, text=True, check=True).stdout.splitlines()
+
+    def test_service_gives_soloist_the_level(self):
+        for level in ("0", "7", "25", "99", "100"):
+            self.assertEqual(self.start_soloist(level), ["--device-name", "Living room", "--api-key", "k $HOME",
+                                                         "--ws", "127.0.0.1:9090", "--initial-volume", level])
+
+    def test_a_level_soloist_refuses_becomes_25(self):
+        for level in ("", "101", "250", "25%", "abc", "-5", "2 5", "1000"):
+            self.assertEqual(self.start_soloist(level)[-1], "25", level)
+
+    def begin(self, first_start):
+        with unittest.mock.patch.object(self.v, "first_start_since_boot", return_value=first_start), \
+                unittest.mock.patch.object(self.v.settings, "current", return_value={"DEFAULT_VOLUME": "25"}):
+            level = self.v.Level()
+            level.begin()
+        return level.percent, self.v.stored(), self.v.START_FILE.read_text()
+
+    def test_saved_level_is_ready_after_a_restart_of_the_web_service(self):
+        self.v.Level().set(15)
+        self.v.START_FILE.unlink()  # as after the install of this version
+        self.assertEqual(self.begin(first_start=False), (15, 15, "DEFAULT_VOLUME=15\n"))
+
+    def test_default_is_ready_after_a_boot(self):
+        self.v.Level().set(60)
+        self.assertEqual(self.begin(first_start=True), (25, 25, "DEFAULT_VOLUME=25\n"))
+
+    def test_a_damaged_file_is_the_default(self):
+        for text in ("", "{}", "[]", '{"percent": "x"}'):
+            self.v.VOLUME_FILE.write_text(text)
+            self.assertEqual(self.begin(first_start=False)[0], 25)
+
+
+if __name__ == "__main__":
+    unittest.main()

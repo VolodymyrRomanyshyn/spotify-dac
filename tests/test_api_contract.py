@@ -18,7 +18,7 @@ import contract  # noqa: E402
 
 class ContractTests(unittest.TestCase):
     def setUp(self):
-        self.box = Path(tempfile.mkdtemp(prefix="fakebox-"))
+        self.box = Path(tempfile.mkdtemp(prefix="fakebox-", dir="/tmp"))
         self.log = tempfile.TemporaryFile("w+")
         self.addCleanup(self.log.close)
         self.server = subprocess.Popen([sys.executable, str(HERE / "fakebox/launch.py"), str(self.box)],
@@ -65,7 +65,7 @@ class ContractTests(unittest.TestCase):
     def test_the_fake_box_fills_the_answers(self):
         """Empty lists and nulls would pass every check above without showing anything."""
         now = self.check("GET", "/api/now", None, 200, contract.GET["/api/now"])
-        self.assertEqual((now["spotify"]["name"], now["spotify"]["artists"], now["volume"]), ("Song 0", ["Artist"], 40))
+        self.assertEqual((now["spotify"]["name"], now["spotify"]["artists"], now["volume"]), ("Song 0", ["Artist", "Guest"], 40))
         status = self.ask("GET", "/api/status")[1]["data"]
         self.assertEqual(status["dac"], {"cards": [{"index": 0, "name": "IQaudIODAC", "driver": "IQaudIODAC"}],
                                          "streams": [{"card": "IQaudIODAC", "state": "RUNNING", "rate": 44100}]})

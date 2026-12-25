@@ -178,11 +178,11 @@ def summary(box):
 def confirm(box, todo):
     """"install", "settings", or Cancelled. todo: what the steps are going to do."""
     head = f"Version {box.version.id}: {box.version.subject}"[:70]
-    work = "\n".join(f"- {step.name}" for step, _ in todo) or "- nothing: everything is as it should be"
+    work = "\n".join(f"- {step.name}" for step, _ in todo) or "- only a check that everything works: nothing has to be changed"
     text = f"{head}\n\n{summary(box)}\n\nTo do:\n{work}"
     height = 7 + sum(len(re.findall(r".{1,72}", line)) or 1 for line in text.splitlines())
     rows = shutil.get_terminal_size().lines
-    code, _ = dialog("--yes-button", "Install", "--no-button", "Change settings", *(["--scrolltext"] if height > rows else []),
+    code, _ = dialog("--yes-button", "Install" if todo else "Check", "--no-button", "Change settings", *(["--scrolltext"] if height > rows else []),
                      "--yesno", text, min(height, rows), 78)
     if code not in (0, 1):
         raise Cancelled

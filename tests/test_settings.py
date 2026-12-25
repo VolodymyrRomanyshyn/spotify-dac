@@ -126,6 +126,15 @@ class QuestionTests(unittest.TestCase):
         self.assertEqual((answers["DEFAULT_VOLUME"], answers["LED_PIN"]), ("30", "15"))
         self.assertEqual(sum("does not work" in text for text in asked), 2)
 
+    def test_with_nothing_to_do_it_offers_a_check(self):
+        box = types.SimpleNamespace(values=settings.complete({}, "pi"), hostname="pi", old_key="", answers={},
+                                    version=types.SimpleNamespace(id="1", subject="first"))
+        for todo, button, text in (([], "Check", "only a check"), ([(types.SimpleNamespace(name="Packages"), ["mpv"])], "Install", "- Packages")):
+            with unittest.mock.patch.object(questions, "dialog", return_value=(0, "")) as dialog:
+                self.assertEqual(questions.confirm(box, todo), "install")
+            self.assertEqual(dialog.call_args[0][1], button)
+            self.assertTrue(any(text in str(arg) for arg in dialog.call_args[0]))
+
     def test_escape_cancels(self):
         with unittest.mock.patch.object(questions, "dialog", lambda *args: (255, "")), self.assertRaises(questions.Cancelled):
             questions.ask_all(types.SimpleNamespace(values=settings.complete({}, "pi"), hostname="pi", old_key="", answers={}))

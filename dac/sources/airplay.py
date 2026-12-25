@@ -25,7 +25,10 @@ REMOTE = BUS_NAME + ".RemoteControl"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 
 STEP = 100 / 16      # one "volume up" of an iPhone
-START_SECONDS = 2    # a device that connects sends its own level at once: nobody chose that one now, so the box keeps its level
+# A device that connects sends its own level at once: nobody chose that one now, so the box keeps its level. The receiver does not
+# tell a device that comes back from one that plays again after a pause: there a choice in the first second is taken back too.
+START_SECONDS = 2
+AGAIN_SECONDS = 1
 ANSWER_SECONDS = 1   # until the device has reported a step; then it gets another one
 ECHO_SECONDS = 3     # until then a step in that direction is a late answer, and not a choice of the user
 MAX_MISSES = 3       # steps without an answer: a device may not obey at all
@@ -50,9 +53,10 @@ class Device:
         self.gone()
 
     def gone(self):
-        """The receiver starts or stops."""
+        """The receiver is another one, or does not run."""
         self.level = None        # in percent; None: not known
-        self._connected = self._remote = False
+        self._connected = False  # since the receiver runs: it does not tell when a device leaves
+        self._playing = self._remote = False
         self._start_until = 0.0
         self._owed = []          # [direction, until]: the steps that are not reported yet
         self._next = 0.0
@@ -66,15 +70,19 @@ class Device:
         """The state when the box begins to listen: nothing in it is a new choice."""
         self.gone()
         self._connected = bool(properties.get("Client") or properties.get("Active"))
-        self._remote = bool(properties.get("Available"))
+        self._playing, self._remote = bool(properties.get("Active")), bool(properties.get("Available"))
         if self._connected and "Volume" in properties:
             self.level = percent_of(properties["Volume"])
 
-    def changed(self, properties, box):
-        """Properties that the receiver reports. box: the level of the box. Returns the level that the user chose on the device, or None."""
+    def changed(self, properties, box, new=True):
+        """Properties that the receiver reports. box: the level of the box. new: another device than before.
+        Returns the level that the user chose on the device, or None."""
         if begins(properties):
-            self._connected, self._start_until = True, self._clock() + START_SECONDS
+            self._connected = True
+            self._start_until = max(self._start_until, self._clock() + (START_SECONDS if new else AGAIN_SECONDS))
             self._try_again()
+        if "Active" in properties:
+            self._playing = bool(properties["Active"])
         if "Available" in properties:
             self._remote = bool(properties["Available"])
             self._try_again()
@@ -86,7 +94,7 @@ class Device:
         self._try_again()
         if before > box + STEP / 2 + 0.1 and self.level > box:
             # the device was louder than the box, and still is: "a bit less" there must not make the box louder
-            return round(min(100, max(0, box + self.level - before)))
+            return round(box * self.level / before if self.level < before else min(100, box + self.level - before))
         return round(self.level)
 
     def _is_answer(self, change):
@@ -110,7 +118,7 @@ class Device:
         if wanted != self._wanted:
             self._wanted = wanted
             self._try_again()
-        if self.level is None or not self._remote:
+        if self.level is None or not self._remote or not self._playing:  # one that has left may play somewhere else now
             return 0, 3600
         self._forget_lost_steps()
         now, count = self._clock(), round((wanted - self.level) / STEP)
@@ -186,6 +194,7 @@ class AirPlay:
         self._remote = Remote()  # only bring_device() uses it
         self._closed = threading.Event()
         self._reader = None  # the program that tells the events
+        self._receiver = None  # its address on the bus: another one is a receiver that has started again
         self._stream, self._stream_tries, self._stream_next = None, 0, 0.0
 
     @property
@@ -203,23 +212,17 @@ class AirPlay:
                 "playing": active and bool(self._sound.plays(STREAM)), "name": settings.current()["DEVICE_NAME"] + " AirPlay"}
 
     def start(self):
-        self._gone()
         ok, detail = systemctl("start", f"{UNIT}.service")
         if not ok:
             raise ApiError(502, f"AirPlay did not start: {detail}")
 
     def stop(self):
         ok, detail = systemctl("stop", f"{UNIT}.service", timeout=30)  # the phone sees it as gone
-        self._gone()
+        self._wake()
         if not ok:
             raise ApiError(502, f"AirPlay did not stop: {detail}")
 
     # ---------- one level ----------
-
-    def _gone(self):
-        with self._lock:
-            self._device.gone()
-        self._wake()
 
     def bring_sound(self):
         """The stream gets the level of the box. Returns the seconds until the next look. The receiver opens its stream when it
@@ -243,6 +246,8 @@ class AirPlay:
         """The Apple device gets the level of the box, step by step. Returns the seconds until the next look."""
         if not self.active:
             self._remote.close()
+            with self._lock:
+                self._device.gone()
             return 3600
         with self._lock:  # a choice on the device changes both sides under this lock, so it is not taken back here
             direction, look = self._device.step(self._level())
@@ -252,12 +257,17 @@ class AirPlay:
                 self._device.sent(done)
         return look
 
-    def heard(self, properties):
+    def heard(self, properties, receiver=None):
+        """The receiver, by its address on the bus, reports these properties."""
+        new = bool(properties.get("Client"))
         if begins(properties):
             # the receiver reports only changes: a device with the level that the receiver has already is not reported
             properties = {**properties, **self._ask()}
         with self._lock:
-            percent = self._device.changed(properties, self._level())
+            if receiver != self._receiver:
+                self._device.gone()  # it reports a level of its own when it starts
+                self._receiver = receiver
+            percent = self._device.changed(properties, self._level(), new)
             if percent is not None:
                 self._chosen(percent)
         self._wake()
@@ -294,9 +304,9 @@ class AirPlay:
             time.sleep(0.5)  # it listens from now on: nothing is lost between the first look and the first event
             self.look()
             for line in reader.stdout:
-                properties = changes(line)
+                properties, receiver = changes(line)
                 if properties:
-                    self.heard(properties)
+                    self.heard(properties, receiver)
         finally:
             kill(reader)
             reader.wait()
@@ -304,10 +314,21 @@ class AirPlay:
 
     def look(self):
         """The state of a receiver that runs already, after a restart of the web interface."""
-        found = self._ask() if self.active else {}
+        receiver, found = self._owner(), self._ask()
         with self._lock:
+            self._receiver = receiver
             self._device.found(found)
         self._wake()
+
+    @staticmethod
+    def _owner():
+        """The address of the receiver on the bus, or None when it does not run."""
+        rc, out, _ = run(in_session("busctl", "--user", "--json=short", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                    "org.freedesktop.DBus", "GetNameOwner", "s", BUS_NAME))
+        try:
+            return json.loads(out)["data"][0] if rc == 0 else None
+        except (ValueError, KeyError, IndexError, TypeError):
+            return None
 
     def _ask(self):
         """The properties now; {} when the receiver does not answer."""
@@ -335,9 +356,10 @@ def values(interface, found):
 
 
 def changes(line):
-    """The properties in one line of "busctl monitor"."""
+    """(properties, the address of the receiver) in one line of "busctl monitor"."""
     try:
-        interface, found = json.loads(line)["payload"]["data"][:2]
-        return values(interface, found)
+        message = json.loads(line)
+        interface, found = message["payload"]["data"][:2]
+        return values(interface, found), message.get("sender")
     except (ValueError, KeyError, TypeError, AttributeError):
-        return {}
+        return {}, None

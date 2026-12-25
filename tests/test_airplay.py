@@ -36,6 +36,7 @@ class IPhone:
     def __init__(self, source, level):
         self.source, self.level = source, float(level)
         self.obeys, self.loses, self.seconds, self.lag, self.step, self.commands = True, 0, 0, 0, STEP, []
+        self.receiver = 1  # its address on the bus
         self.state = {"Client": "", "Active": False, "Available": False, "Volume": -24.0}
         self._reports = queue.Queue()
         source._remote.send, source._ask = self.command, lambda: dict(self.state)
@@ -47,7 +48,13 @@ class IPhone:
     def _report(self):
         for at, properties in iter(self._reports.get, None):
             time.sleep(max(0, at - time.monotonic()))
-            self.source.heard(properties)
+            self.source.heard(properties, self.receiver)
+
+    def new_receiver(self):
+        """It starts again, and reports the level that it begins with."""
+        self.receiver += 1
+        self.state = {"Client": "", "Active": False, "Available": False, "Volume": 0.0}
+        self.set(Volume=-24.0)
 
     def set(self, **properties):
         changed = {name: value for name, value in properties.items() if self.state[name] != value}
@@ -89,7 +96,7 @@ class AirPlayCase(test_player.PlayerCase):
     own = 90  # the level of the iPhone before it connects
 
     def before_start(self):
-        for name, seconds in (("START_SECONDS", 0.2), ("ANSWER_SECONDS", 0.1), ("ECHO_SECONDS", 0.4), ("STREAM_SECONDS", 0.05)):
+        for name, seconds in (("START_SECONDS", 0.2), ("AGAIN_SECONDS", 0.1), ("ANSWER_SECONDS", 0.1), ("ECHO_SECONDS", 0.4), ("STREAM_SECONDS", 0.05)):
             patch = unittest.mock.patch.object(airplay, name, seconds)
             patch.start()
             self.addCleanup(patch.stop)
@@ -205,10 +212,10 @@ class TogetherTests(AirPlayCase):
 
     def test_a_little_less_on_a_loud_device_is_not_louder_here(self):
         self.connect(remote=False)
-        self.iphone.choose(83.75)
-        self.is_soon(lambda: self.level() == 19)
-        self.iphone.choose(90)
-        self.is_soon(lambda: self.level() == 25)
+        self.iphone.choose(80, 65, 45)
+        self.is_soon(lambda: self.level() == 12)  # half of both
+        self.iphone.choose(55)
+        self.is_soon(lambda: self.level() == 22)
         self.iphone.choose(10)
         self.is_soon(lambda: self.level() == 10)
         self.iphone.choose(40)  # together from here on
@@ -223,13 +230,53 @@ class TogetherTests(AirPlayCase):
         self.assertEqual((set(self.levels), self.level()), ({75}, 75))
         self.assertLess(len(self.iphone.commands), 15)
 
+    def test_the_receiver_starts_again(self):
+        """By itself after an error, or because of an update. It begins at 20%, and nobody chose that."""
+        self.connect()
+        self.p.set_volume(75)
+        self.is_soon(lambda: self.near(75))
+        self.iphone.new_receiver()
+        self.stays(lambda: self.level() == 75, 0.4)
+        self.iphone.level = 90.0
+        self.connect()
+        self.is_soon(lambda: self.near(75))
+        self.assertEqual(set(self.levels), {75})
+
     def test_the_receiver_is_turned_off_and_on(self):
         self.connect()
         self.p.turn_airplay(False)
         self.p.turn_airplay(True)
-        self.iphone.state["Client"] = ""
-        self.p.airplay.heard({"Volume": -24.0})  # its own level at the start
+        self.iphone.new_receiver()
         self.stays(lambda: self.level() == 25, 0.3)
+
+    def test_airplay_is_turned_on_twice(self):
+        """In a second browser: the device goes on, and says nothing new."""
+        self.connect()
+        self.p.turn_airplay(True)
+        self.p.set_volume(80)
+        self.is_soon(lambda: self.near(80))
+        self.iphone.choose(60)
+        self.is_soon(lambda: self.level() == 60)
+
+    def test_airplay_does_not_stop(self):
+        self.connect()
+        with unittest.mock.patch.object(airplay, "systemctl", lambda *args, **more: (False, "no")), self.assertRaises(airplay.ApiError):
+            self.p.turn_airplay(False)
+        self.p.set_volume(80)
+        self.is_soon(lambda: self.near(80))
+
+    def test_a_pause(self):
+        self.connect()
+        self.iphone.disconnect()  # looks the same
+        time.sleep(0.05)
+        self.iphone.commands.clear()
+        self.p.set_volume(80)
+        self.stays(lambda: not self.iphone.commands, 0.3)  # it may play somewhere else now
+        self.iphone.set(Active=True)
+        self.is_soon(lambda: self.near(80))
+        time.sleep(0.12)  # AGAIN_SECONDS, less than START_SECONDS
+        self.iphone.choose(50)
+        self.is_soon(lambda: self.level() == 50)
 
     def test_steps_that_get_lost(self):
         self.connect()
@@ -258,6 +305,7 @@ class TogetherTests(AirPlayCase):
     def test_a_device_that_connects_again(self):
         self.connect()
         self.iphone.disconnect()
+        time.sleep(0.05)
         self.p.set_volume(50)
         self.iphone.level = 100.0
         self.connect()
@@ -319,7 +367,7 @@ class DeviceTests(unittest.TestCase):
         """It never goes back and forth, whatever level the device has."""
         for own in (0, 1, 3.1, 20, 33.33, 50, 96.9, 97.9, 100):
             for wanted in range(101):
-                self.device.found({"Client": "x", "Available": True, "Volume": decibel(own)})
+                self.device.found({"Client": "x", "Active": True, "Available": True, "Volume": decibel(own)})
                 level, ways = airplay.percent_of(decibel(own)), set()
                 for _ in range(20):
                     way = self.device.step(wanted)[0]
@@ -333,7 +381,7 @@ class DeviceTests(unittest.TestCase):
                 self.assertLessEqual(abs(level - wanted), STEP / 2 + 0.01, (own, wanted))
 
     def test_an_answer_that_comes_late_is_no_choice(self):
-        self.device.found({"Client": "x", "Available": True, "Volume": -15.0})
+        self.device.found({"Client": "x", "Active": True, "Available": True, "Volume": -15.0})
         self.assertEqual(self.device.step(75)[0], 1)
         self.device.sent(True)
         self.assertEqual(self.device.step(75), (0, 1))  # not before the answer
@@ -345,7 +393,7 @@ class DeviceTests(unittest.TestCase):
         self.assertEqual(self.device.changed({"Volume": decibel(68.75)}, 75), 69)
 
     def test_an_answer_before_the_call_returns(self):
-        self.device.found({"Client": "x", "Available": True, "Volume": -15.0})
+        self.device.found({"Client": "x", "Active": True, "Available": True, "Volume": -15.0})
         self.device.step(75)
         self.now += 10
         self.assertIsNone(self.device.changed({"Volume": decibel(56.25)}, 75))
@@ -354,18 +402,18 @@ class DeviceTests(unittest.TestCase):
 
 
 class EventTests(unittest.TestCase):
-    LINE = {"type": "signal", "member": "PropertiesChanged", "payload": {"type": "sa{sv}as", "data": [
+    LINE = {"type": "signal", "sender": ":1.10", "member": "PropertiesChanged", "payload": {"type": "sa{sv}as", "data": [
         "org.gnome.ShairportSync", {"Volume": {"type": "d", "data": -15.0}, "Loudness": {"type": "b", "data": False}}, []]}}
 
     def test_changes(self):
-        self.assertEqual(airplay.changes(json.dumps(self.LINE)), {"Volume": -15.0})
+        self.assertEqual(airplay.changes(json.dumps(self.LINE)), ({"Volume": -15.0}, ":1.10"))
         remote = {"payload": {"data": ["org.gnome.ShairportSync.RemoteControl", {"Available": {"type": "b", "data": True}}, []]}}
-        self.assertEqual(airplay.changes(json.dumps(remote)), {"Available": True})
+        self.assertEqual(airplay.changes(json.dumps(remote))[0], {"Available": True})
         # its volume is in percent, and wrong
         other = {"payload": {"data": ["org.gnome.ShairportSync.AdvancedRemoteControl", {"Volume": {"type": "i", "data": 3}}, []]}}
-        self.assertEqual(airplay.changes(json.dumps(other)), {})
+        self.assertEqual(airplay.changes(json.dumps(other))[0], {})
         for line in ("", "x", "[]", "{}", '{"payload": null}', '{"payload": {"data": [1]}}', '{"payload": {"data": ["a", 5]}}'):
-            self.assertEqual(airplay.changes(line), {})
+            self.assertEqual(airplay.changes(line), ({}, None))
 
     def test_the_programs(self):
         """With a busctl that answers as the one of rpi-2 does."""
@@ -374,7 +422,7 @@ class EventTests(unittest.TestCase):
             found = {"org.gnome.ShairportSync": {"Active": {"data": True}, "Volume": {"data": -20.0}},
                      "org.gnome.ShairportSync.RemoteControl": {"Available": {"data": True}, "Client": {"data": "x"}}}
             program.write_text("#!/bin/sh\ncase \"$*\" in\n*monitor) sleep 0.8; echo x; echo '" + json.dumps(self.LINE) + "'; exec sleep 60 ;;\n" + "".join(
-                f"*'GetAll s {name}') echo '{json.dumps({'data': [values]})}' ;;\n" for name, values in found.items())
+                "*GetNameOwner*) echo '{\"data\": [\":1.10\"]}' ;;\n" * (name == "org.gnome.ShairportSync") + f"*'GetAll s {name}') echo '{json.dumps({'data': [values]})}' ;;\n" for name, values in found.items())
                 + f"*) echo \"$*\" >> '{log}' ;;\nesac\n")
             program.chmod(0o755)
             chosen = []
@@ -413,6 +461,7 @@ class EventTests(unittest.TestCase):
             for answer in ("", "x", "{}", '{"data": []}', '{"data": [5]}', "null"):
                 with unittest.mock.patch.object(airplay, "run", lambda command: (0, answer, "")):
                     self.assertEqual(source._ask(), {}, answer)
+                    source._owner()
 
     def test_the_level_of_a_stream(self):
         text = ("Sink Input #7\n\tCorked: yes\n\tVolume: front-left: 16384 /  25% / -36.12 dB,   front-right: 16384 /  25% / -36.12 dB\n"

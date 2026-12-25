@@ -291,10 +291,11 @@ So:
 
 | what happens | what follows |
 |---|---|
-| a device connects, or plays again after a pause | the box keeps its level, and moves the device to it. For 2 seconds nothing the device sends counts as a choice |
+| a device connects, or plays again after a pause | the box keeps its level, and moves the device to it. For 2 seconds, or 1 second when it was the last one too, nothing the device sends counts as a choice |
+| the level changes while the device does not play | the device follows when it plays again |
 | the user changes the volume on the device | the box takes that level, for all sources |
 | the level changes in the app or in Spotify | the device is moved to the nearest step, so it may show up to 3% more or less |
-| a device does not obey | three tries for each level. The box still follows the device; while the device is the louder one, only by the difference, so "a bit less" there is never louder here |
+| a device does not obey | three tries for each level. The box still follows the device; while the device is the louder one, only in proportion, so "a bit less" there is never louder here |
 
 Each step waits for the report of the one before. A row of steps sent at once would still be under way when the user already wants
 something else, and its reports would look like choices.

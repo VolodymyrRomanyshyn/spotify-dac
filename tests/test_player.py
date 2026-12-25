@@ -31,21 +31,29 @@ ROCK = {"id": "rock", "url": "http://ok/rock", "fallback": ["http://ok/rock2"]}
 class Sound:
     """PipeWire: the names of the streams that play."""
     def __init__(self, changed):
-        self.names, self.changed, self.levels = set(), changed, []
+        self.names, self.changed, self.given = {}, changed, []
 
     def plays(self, name=""):
         return any(name in other for other in self.names)
 
+    def levels(self, name):
+        return {other: level for other, level in self.names.items() if name in other}
+
     def set_volume(self, name, percent):
-        self.levels.append((name, percent))
+        self.given.append((name, percent))
+        self.names.update(dict.fromkeys(self.levels(name), percent))
+        self.changed()
 
     def follow(self):
         pass
 
     close = follow
 
-    def stream(self, name, plays=True):
-        (self.names.add if plays else self.names.discard)(name)
+    def stream(self, name, plays=True, level=100):
+        if plays:
+            self.names[name] = level
+        else:
+            self.names.pop(name, None)
         self.changed()
 
 
@@ -69,10 +77,11 @@ class PlayerCase(unittest.TestCase):
                 (radio, "session_folder", lambda: self.folder), (radio, "RECONNECT_WAIT", 0.05), (radio, "START_SECONDS", 1),
                 (player, "PAUSE_SECONDS", 0.3), (player, "APPLY_SECONDS", 0.02), (player, "Sound", Sound),
                 (volume, "START_SECONDS", 0.4), (spotify, "SKIP_POLL", 0.002), (spotify, "ANSWER_SECONDS", 1),
+                (airplay.AirPlay, "read_events", lambda source: source._closed.wait()),
                 (airplay, "systemctl", self.systemctl), (airplay, "service_runs", lambda name: self.airplay_on),
                 (settings, "current", lambda: dict(settings.defaults("pi"), DEFAULT_VOLUME=str(self.default),
                                                    SOLOIST_WS_PORT=str(self.phone.port), **self.values)),
-                *((module, "feature_on", lambda name: name in self.features) for module in (player, spotify))):
+                *((module, "feature_on", lambda name: name in self.features) for module in (player, spotify, airplay))):
             patch = unittest.mock.patch.object(target, name, new)
             patch.start()
             self.addCleanup(patch.stop)
@@ -240,10 +249,8 @@ class OneSourceTests(PlayerCase):
 class LevelTests(PlayerCase):
     def test_the_app_changes_all(self):
         self.p.play_station(ROCK)
-        self.airplay_on = True
         self.assertTrue(self.p.set_volume(40))
         self.is_soon(lambda: self.level() == 40 and self.mpv.volume == 40)
-        self.assertEqual(self.p.sound.levels, [("shairport", 40)])
         self.stays(lambda: self.level() == 40, 0.1)
 
     def test_a_station_starts_at_the_level(self):
@@ -270,6 +277,7 @@ class LevelTests(PlayerCase):
         self.p.spotify.ask = lambda *args, **more: {}  # it says yes, and does nothing
         self.assertTrue(self.p.set_volume(70))
         self.phone._send(self.phone.state())
+        self.is_soon(lambda: self.mpv.volume == 70)
         self.stays(lambda: (self.p.level.percent, self.mpv.volume) == (70, 70), 0.2)
 
     def test_a_refused_level_is_sent_again(self):
@@ -297,6 +305,7 @@ class LevelTests(PlayerCase):
         self.phone.refuse["set_volume"] = "not active"
         self.assertFalse(self.p.set_volume(60))
         self.is_soon(lambda: self.p._tries == player.MAX_APPLY_TRIES)
+        time.sleep(0.1)  # the last try is counted before it is sent
         self.phone.refuse.clear()
         self.stays(lambda: self.phone.volume == 25, 0.1)
         self.phone.change(status="playing", active=True)

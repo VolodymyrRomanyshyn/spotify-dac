@@ -8,8 +8,8 @@
 
 The newest choice wins. Every source tells its changes by itself (sources/, audio.py), so nothing here asks again and again.
 
-Threads: one reads the events of each source and only notes what happened. Two act on it, see work(): one stops sources, the other
-one brings the level to Soloist, which may let it wait. The requests of the app come in threads of their own.
+Threads: one reads the events of each source and only notes what happened. Four act on it, see work(): one stops sources, the
+others bring the level to Soloist, to the sound of AirPlay and to an Apple device. Soloist and the device may let them wait. The requests of the app come in threads of their own.
 """
 import contextlib
 import threading
@@ -37,9 +37,9 @@ class Player:
         self.sound = Sound(self._wake)
         self.spotify = Spotify(self._spotify_event, self._spotify_gone)
         self.radio = Radio(self._radio_may_play)
-        self.airplay = AirPlay(self.sound)
+        self.airplay = AirPlay(self.sound, lambda: self.level.percent, self._level_of_airplay, self._wake)
         self._lock = threading.RLock()   # around a decision, never around waiting
-        self._bells = [threading.Event(), threading.Event()]  # one for each work()
+        self._bells = [threading.Event() for _ in range(4)]  # one for each work()
         self._threads, self._closed = [], False
         self._switching = 0              # requests that are just stopping other sources, for a newer choice
         self._choices = 0                # their number: the newest choice wins
@@ -53,8 +53,8 @@ class Player:
     def start(self):
         self.level.begin()  # before Soloist is followed: until now the file has the level from before the boot
         self.radio.restore(self.level.percent)
-        jobs = [(job, ()) for job in (self.spotify.follow, self.radio.follow, self.sound.follow)]
-        jobs += [(self.work, (step, bell)) for step, bell in zip((self.one_source, self.one_level), self._bells)]
+        jobs = [(job, ()) for job in (self.spotify.follow, self.radio.follow, self.airplay.follow, self.sound.follow)]
+        jobs += [(self.work, (step, bell)) for step, bell in zip((self.one_source, self.one_level, *self._airplay_steps()), self._bells)]
         self._threads = [threading.Thread(target=job, args=args, daemon=True) for job, args in jobs]
         for thread in self._threads:
             thread.start()
@@ -62,7 +62,7 @@ class Player:
     def close(self):
         """The end of the web interface. The music goes on."""
         self._closed = True
-        for part in (self.spotify, self.radio, self.sound):
+        for part in (self.spotify, self.radio, self.airplay, self.sound):
             part.close()
         self._wake()
         end = time.monotonic() + 2
@@ -134,9 +134,9 @@ class Player:
             self.level.set(percent)
             self.radio.set_volume(percent)
             self._in_step, self._tries = False, 0
+        for bell in self._bells[2:]:
+            bell.set()  # AirPlay need not wait for Soloist
         done = self._tell_spotify() if feature_on("spotify") else False
-        if feature_on("airplay"):
-            self.airplay.set_volume(percent)
         self._wake()
         return done
 
@@ -279,6 +279,17 @@ class Player:
             self._tries, self._next_try = self._tries + 1, now + APPLY_SECONDS
         self._tell_spotify()
         return min(pause, APPLY_SECONDS)
+
+    def _level_of_airplay(self, percent):
+        """The user changed the volume on the Apple device: that level is kept."""
+        with self._lock:
+            self.level.set(percent)
+            self.radio.set_volume(percent)
+            self._in_step, self._tries = False, 0
+
+    def _airplay_steps(self):
+        """The sound of AirPlay and the Apple device get the level, each in its own time."""
+        return [lambda bring=bring: bring() if feature_on("airplay") else 3600 for bring in (self.airplay.bring_sound, self.airplay.bring_device)]
 
 
 player = Player()

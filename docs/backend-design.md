@@ -273,4 +273,31 @@ Measured on rpi-2 (Pi 3B+), before and after phase 3:
 | the status page | 1.2 s | 0.2 s |
 | `/api/now` | 170 ms | 10 ms on an open connection, 30 ms on a new one |
 | the web server, app open | 17% of one core | 2 to 3% |
-| the web server, nobody asks | 31% (it asked the sources) | below 1% |
+| the web server, nobody asks | 11% and 31% (measured twice) | below 1% |
+
+## 13. One volume for AirPlay too
+
+Asked for after phase 3. Before, the volume of the iPhone and the level of the box worked on top of each other.
+
+Recorded with an iPhone (AirPlay/1005.13) and shairport-sync 4.3.7:
+
+- It reports every change at once.
+- It ignores a command for a certain level, and obeys "volume up" and "volume down". One step is 1/16 (6.25%).
+- When it connects, it sends its own level. It does not ask for ours.
+- The receiver reports only what changed: nothing when a device connects with the level that it has already, and nothing when a
+  device leaves.
+
+So:
+
+| what happens | what follows |
+|---|---|
+| a device connects, or plays again after a pause | the box keeps its level, and moves the device to it. For 2 seconds, or 1 second when it was the last one too, nothing the device sends counts as a choice |
+| the level changes while the device does not play | the device follows when it plays again |
+| the user changes the volume on the device | the box takes that level, for all sources |
+| the level changes in the app or in Spotify | the device is moved to the nearest step, so it may show up to 3% more or less |
+| a device does not obey | three tries for each level. The box still follows the device; while the device is the louder one, only in proportion, so "a bit less" there is never louder here |
+
+Each step waits for the report of the one before. A row of steps sent at once would still be under way when the user already wants
+something else, and its reports would look like choices.
+
+The receiver itself does not turn the sound down any more (`files/airplay/shairport-sync.conf`); only the stream in PipeWire has the level.

@@ -92,7 +92,7 @@ A source that is not installed is not offered.
 
 ### 2.6 One volume
 
-- **Does:** one level for all sources, from the app, the Spotify app or the radio player.
+- **Does:** one level for all sources, from the app, the Spotify app or the volume of an iPhone that plays over AirPlay.
 - **Uses:** `dac/volume.py`, `/var/lib/spotify-dac/volume.json`, `/run/spotify-dac-level.env` (read by `soloist.service`),
   `/run/spotify-dac-volume-started`. Key: `DEFAULT_VOLUME`. **Screens:** Playing, Settings > Name and volume.
 - **Special cases**
@@ -102,6 +102,7 @@ A source that is not installed is not offered.
     level is answered with the saved one, at most 10 times. The app's own slider works all the time.
   - After that a change from the phone wins at once, and is saved.
   - A refused level is sent again up to 5 times, and again after Soloist comes back.
+  - An iPhone that connects over AirPlay is moved to the level of the box, in steps of 6.25%. After that its volume keys change the level.
   - The DAC itself stays at 100%, so nothing is turned down digitally twice.
 
 ### 2.7 Sound card

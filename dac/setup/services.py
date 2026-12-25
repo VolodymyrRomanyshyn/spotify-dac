@@ -22,6 +22,8 @@ USES = {
 NAMES = {"soloist": "Soloist (Spotify)", "nespi-fan": "The fan of the case", "nespi-power": "The power switch of the case",
          "spotify-dac-radio": "The internet radio", "spotify-dac-netwatch": "The network watcher", "spotify-dac-web": "The app"}
 VOLUME = "spotify-dac-volume"
+AIRPLAY = "spotify-dac-airplay"  # runs only when the user turned it on: then it is restarted too
+AIRPLAY_FILES = ("files/airplay",)
 SOUND_FILES = ("/etc/pipewire/", "/etc/wireplumber/")
 SOUND = "sound"  # PipeWire and WirePlumber in the session of the user "soloist"
 CHECK_SECONDS = 60
@@ -112,6 +114,8 @@ def to_restart(old, new, changed_files, changed_settings):
         names |= {SOUND, "soloist", "spotify-dac-radio"}
     if (SOUND in names or f"/etc/systemd/system/{VOLUME}.service" in changed_files or "DAC_SINK_PATTERN" in changed_settings):
         names.add(VOLUME)
+    if f"/etc/systemd/system/{AIRPLAY}.service" in changed_files or old and source.digest(old, AIRPLAY_FILES) != source.digest(new, AIRPLAY_FILES):
+        names.add(AIRPLAY)
     return names
 
 
@@ -133,6 +137,8 @@ def apply(box, restart):
         if name in running and name in restart | start and not (name == "soloist" and box.reboot):
             box.screen.doing(f"starting {name}")
             run("systemctl", "restart", f"{name}.service")
+    if AIRPLAY in restart:
+        run("systemctl", "try-restart", f"{AIRPLAY}.service")
     if VOLUME in restart and not box.reboot:
         # a USB DAC that is switched off lets it wait for a minute: that is no reason to wait here
         run("systemctl", "restart", "--no-block", f"{VOLUME}.service")

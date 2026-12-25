@@ -10,7 +10,7 @@ The same list can be checked on a running box without a password for the web pag
 
     python3 tests/contract.py https://<hostname>.local:8443
 
-`fakes.py` has a Soloist and an mpv that speak the real protocols. `test_player.py` runs the whole player with them:
+`fakes.py` has a Soloist and an mpv that speak the real protocols. `test_airplay.py` has an iPhone that behaves as recorded. `test_player.py` runs the whole player with them:
 sources that take over from each other, the level, streams that drop, restarts.
 
 `test_setup.py` runs the real installer into a temporary folder, with the system programs of `fakeroot/`: first and second

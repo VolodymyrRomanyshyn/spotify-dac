@@ -346,10 +346,12 @@ class Update(FakeBox):
     def test_only_the_services_whose_files_changed_are_restarted(self):
         # these two read their files while they run, and the folder of the version before is removed at the next update
         always = {"spotify-dac-web", "spotify-dac-netwatch"}
-        for name, wanted in (("bin/nespi-power", always | {"nespi-power"}), ("config.example", always)):
+        for name, wanted in (("bin/nespi-power", always | {"nespi-power"}), ("config.example", always),
+                             ("files/airplay/shairport-sync.conf", always)):
             self.publish({name: (self.github / name).read_text() + "\n"})
             self.dac("update")
             self.assertEqual(self.restarted(), wanted, name)
+        self.assertIn("try-restart spotify-dac-airplay", str(self.calls()))
 
     def test_a_service_that_a_new_version_drops_is_removed(self):
         (self.github / "files/systemd/spotify-dac-airplay.service").unlink()

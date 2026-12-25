@@ -369,6 +369,9 @@ class Update(FakeBox):
         self.assertNotIn("spotify-dac-radio", self.services() | self.services("enabled"))
         self.publish({"files/systemd/spotify-dac-radio.service": text}, message="with")
         self.dac("update")
+        # the mpv of the old web interface must be gone before this one opens the same socket
+        order = re.findall(r"^systemctl restart (spotify-dac-(?:web|radio))", self.calls(), re.M)
+        self.assertEqual(order[-2:], ["spotify-dac-web", "spotify-dac-radio"])
         self.assertIn("spotify-dac-radio", self.services() & self.services("enabled"))
         self.dac("rollback", "--yes")
         self.assertNotIn("spotify-dac-radio", self.services() | self.services("enabled"))

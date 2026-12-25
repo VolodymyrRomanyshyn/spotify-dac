@@ -63,8 +63,9 @@ def post_config(req):
     for source, name in FEATURE_KEYS.items():
         if changes.get(name) == "yes" and not installed(source):
             raise ApiError(409, f"{source} is not installed on this device: run sudo dac settings to add it")
+    played = player.radio.active  # when its service stops, the station is over
     done = apply.save(changes, key).done
-    if changes.get("RADIO_ENABLED") == "no" and player.stop_radio():
+    if changes.get("RADIO_ENABLED") == "no" and (player.stop_radio() or played):
         done.insert(0, "radio stopped")
     if key:
         done.insert(0, "API key saved")

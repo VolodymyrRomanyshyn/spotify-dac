@@ -12,9 +12,11 @@ USES = {
     "nespi-fan": (("bin/nespi-fan",), ("GPIO_CHIP", "FAN_PIN", "FAN_TEMP_ON", "FAN_TEMP_OFF", "FAN_STARTUP_SECONDS", "FAN_POLL_SECONDS")),
     "nespi-power": (("bin/nespi-power",), ("GPIO_CHIP", "POWER_PIN", "RESET_PIN", "LED_PIN", "POWER_EN_PIN", "HOLD_SECONDS", "SYNC_SECONDS",
                                           "UPDATE_TIMEOUT_MINUTES", "ENABLE_RESET", "UPDATE_TRIGGER", "SAFE_SHUTDOWN", "SOLOIST_WS_PORT")),
-    "spotify-dac-radio": ((), ()),  # so the station goes on during an update
     "spotify-dac-netwatch": ((ALL,), ("HOTSPOT_FALLBACK_SECONDS",)),
     "spotify-dac-web": ((ALL,), ("WEB_PORT",)),
+    # Nothing of its own version, so a station goes on during an update. After the web interface: one from before this service
+    # existed has its own mpv at the same socket, and would take the level of this one (100%) for a change by the user.
+    "spotify-dac-radio": ((), ()),
 }
 # how the messages call them
 NAMES = {"soloist": "Soloist (Spotify)", "nespi-fan": "The fan of the case", "nespi-power": "The power switch of the case",
@@ -127,7 +129,7 @@ def apply(box, restart):
             run("systemctl", action, f"{name}.service")
     running = wanted(values)[1]
     start = {name for name, action in todo if action == "start"}
-    for name in USES:  # the web interface is the last one
+    for name in USES:  # in this order
         if name in running and name in restart | start and not (name == "soloist" and box.reboot):
             box.screen.doing(f"starting {name}")
             run("systemctl", "restart", f"{name}.service")

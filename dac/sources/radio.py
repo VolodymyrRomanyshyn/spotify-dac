@@ -126,9 +126,12 @@ class Radio:
 
     def _plays(self, choice):
         if choice.played and not STATE_FILE.exists():
-            return self._forget("it was stopped meanwhile", stop=True)  # by nespi-power, in these seconds
+            return self._forget("it was stopped meanwhile")  # by nespi-power, in these seconds
         if choice.played:
             print(f"radio back on {choice.station} at {choice.url}", flush=True)
+        else:  # the drops are counted from here, and the address that works is the first one to try then
+            choice.tries = 0
+            choice.addresses = [choice.url] + [url for url in choice.addresses if url != choice.url]
         choice.phase, choice.played, choice.since = PLAYING, True, self._clock()
         files.write(STATE_FILE, json.dumps({"station": choice.station, "url": choice.url, "addresses": choice.addresses}))
         self._news.notify_all()
@@ -138,12 +141,12 @@ class Radio:
         print(f"radio: {choice.url} did not answer", flush=True)
         if choice.played:
             choice.phase, choice.due = WAITING, self._clock() + RECONNECT_WAIT
-            return
+            return self._send("stop")  # it must not begin to play later, when nobody expects it
         choice.tries += 1
         if choice.tries < len(choice.addresses):
             return self._start(choice, choice.addresses[choice.tries])
         choice.phase = FAILED
-        self._forget("no address answers", stop=True)
+        self._forget("no address answers")
 
     def _dropped(self, choice):
         """A station that played is silent, and the user did not stop it."""
@@ -168,12 +171,11 @@ class Radio:
             print(f"radio dropped: {choice.station} reconnecting to {url} (try {choice.tries})", flush=True)
             self._start(choice, url)
 
-    def _forget(self, reason, stop=False):
+    def _forget(self, reason):
         print(f"radio: {self.choice.station} is over: {reason}", flush=True)
         self.choice = None
         STATE_FILE.unlink(missing_ok=True)
-        if stop:
-            self._send("stop")
+        self._send("stop")
         self._news.notify_all()
 
     def _tick(self):
@@ -186,8 +188,9 @@ class Radio:
 
     # ---------- the connection to mpv ----------
 
-    def restore(self):
+    def restore(self, level):
         """After a restart of the web interface: the station that should be playing. mpv says later whether it does."""
+        self._level = level
         try:
             state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
             station, addresses = state["station"], state["addresses"]
@@ -221,11 +224,12 @@ class Radio:
         self._socket = None
         self._requests.clear()
         choice = self.choice
-        if choice and choice.phase == PLAYING and not self._closed:
+        if choice and choice.phase == PLAYING:
             self._dropped(choice)
 
     def _connected(self):
         self._send("observe_property", 1, "media-title")
+        self._send("set_property", "volume", self._level)
         choice = self.choice
         if choice and choice.phase == STARTING:
             return self._load(choice)

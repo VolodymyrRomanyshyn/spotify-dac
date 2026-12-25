@@ -294,7 +294,8 @@ def put_back_file(stage, manifest, name):
     if os.path.lexists(stage / name):
         put = put_boot_file if name.startswith("boot/") else put_file
         return [name] if put(stage / name, ROOT / name) else []
-    if (name in manifest["absent"] or name in LAST) and there(name):
+    newer = name.endswith(".service") and Path(name).stem not in manifest["units"]  # a service that the box of the backup did not know
+    if (name in manifest["absent"] or name in LAST or newer) and there(name):
         if name.endswith(".service"):
             run("systemctl", "disable", Path(name).stem)
             if name in LAST and os.environ.get("SPOTIFY_DAC_AT_BOOT"):

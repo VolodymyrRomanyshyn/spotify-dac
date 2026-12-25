@@ -6,7 +6,7 @@ import threading
 import time
 
 from . import settings
-from .system import ApiError, in_session, run
+from .system import ApiError, in_session, kill, run
 
 SETTLE_SECONDS = 0.2  # several changes come together
 MOST_SECONDS = 1      # they are not collected for longer
@@ -78,12 +78,12 @@ class Sound:
     def close(self):
         self._closed.set()
         if self._reader:
-            self._reader.kill()
+            kill(self._reader)
 
     def read_events(self):
         """Until PipeWire ends."""
         self._reader = reader = subprocess.Popen(in_session("env", "LC_ALL=C", "pactl", "subscribe"), stdin=subprocess.DEVNULL,
-                                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
         try:
             time.sleep(SETTLE_SECONDS)  # it listens from now on: nothing is lost between the first look and the first event
             self.set_up_dac()
@@ -105,6 +105,6 @@ class Sound:
                     self.look()
         finally:
             self._playing = None
-            reader.kill()
+            kill(reader)
             reader.wait()
             reader.stdout.close()

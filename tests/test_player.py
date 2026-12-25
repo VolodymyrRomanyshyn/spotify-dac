@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import random
 import sys
 import tempfile
 import threading
@@ -129,6 +130,14 @@ class OneSourceTests(PlayerCase):
         self.stays(lambda: self.p.radio.now()["playing"] == "rock", 0.6)  # the pause of Spotify is no new start
         self.assertEqual(self.p.now()["radio"], {"playing": "rock", "title": None, "reconnecting": False})
 
+    def test_a_pause_that_takes_a_moment_is_no_new_start(self):
+        self.phone.pause_seconds = 0.15
+        self.phone.change(status="playing", active=True)
+        self.is_soon(lambda: self.p.spotify.playing)
+        self.p.play_station(ROCK)
+        self.phone.change(position=5000)  # it is still playing, and says so
+        self.stays(lambda: self.mpv.playing == "http://ok/rock", 0.6)
+
     def test_spotify_stops_the_radio_for_good_and_airplay(self):
         self.p.play_station(ROCK)
         time.sleep(0.35)
@@ -149,7 +158,7 @@ class OneSourceTests(PlayerCase):
         self.p.play_station(ROCK)
         self.phone.status = "playing"
         self.p.turn_airplay(True)
-        self.assertEqual((self.airplay_on, self.phone.commands[-1]), (True, "pause"))
+        self.assertEqual((self.airplay_on, [name for name in self.phone.commands if isinstance(name, str)][-1]), (True, "pause"))
         self.is_soon(lambda: self.mpv.playing is None)
         self.p.turn_airplay(False)
         self.assertFalse(self.airplay_on)
@@ -162,6 +171,19 @@ class OneSourceTests(PlayerCase):
         self.stays(lambda: self.mpv.playing is not None, 0.1)
         self.p.sound.stream("shairport-sync")
         self.is_soon(lambda: self.mpv.playing is None)
+
+    def test_a_station_while_airplay_plays_and_soloist_is_slow(self):
+        """The others need longer to stop than PAUSE_SECONDS."""
+        self.airplay_on = True
+        self.p.sound.stream("shairport-sync")
+        ask, stop = self.p.spotify.ask, self.p.airplay.stop
+        self.p.spotify.ask = lambda *args, **more: (time.sleep(0.5), ask(*args, **more))
+        self.p.airplay.stop = lambda: (time.sleep(0.5), stop(), self.p.sound.stream("shairport-sync", False))
+        threading.Thread(target=self.p.play_station, args=(ROCK,)).start()
+        self.is_soon(lambda: self.mpv.playing)
+        self.p.sound.changed()
+        self.stays(lambda: self.mpv.playing, 1.5)
+        self.assertFalse(self.airplay_on)
 
     def test_spotify_that_does_not_pause_wins_after_a_moment(self):
         """Never two at once."""
@@ -216,6 +238,8 @@ class LevelTests(PlayerCase):
 
     def test_a_station_starts_at_the_level(self):
         self.p.set_volume(33)
+        self.is_soon(lambda: self.mpv.volume == 33)
+        self.mpv.levels.clear()
         self.p.play_station(ROCK)
         self.assertEqual(set(self.mpv.levels), {33})  # never at another one, not even for a moment
 
@@ -223,6 +247,33 @@ class LevelTests(PlayerCase):
         self.p.play_station(ROCK)
         self.phone.change(volume=61)
         self.is_soon(lambda: self.p.level.percent == 61 and self.mpv.volume == 61)
+
+    def test_a_level_that_soloist_does_not_carry_out(self):
+        self.p.play_station(ROCK)
+        self.phone.refuse["set_volume"] = "not now"
+        self.assertFalse(self.p.set_volume(60))
+        self.phone._send(self.phone.state())  # for another reason, with its old level
+        self.stays(lambda: (self.p.level.percent, self.mpv.volume) == (60, 60), 0.2)
+        self.phone.refuse.clear()
+        self.p.set_volume(61)
+        self.is_soon(lambda: self.level() == 61)
+        self.p.spotify.ask = lambda *args, **more: {}  # it says yes, and does nothing
+        self.assertTrue(self.p.set_volume(70))
+        self.phone._send(self.phone.state())
+        self.stays(lambda: (self.p.level.percent, self.mpv.volume) == (70, 70), 0.2)
+
+    def test_a_slow_soloist(self):
+        """It carries a level out later than ECHO_SECONDS."""
+        tell = self.p.spotify.tell
+        self.p.spotify.tell = lambda *args, **more: (time.sleep(0.4), tell(*args, **more))
+        with unittest.mock.patch.object(player, "ECHO_SECONDS", 0.2):
+            first = threading.Thread(target=self.p.set_volume, args=(60,))
+            first.start()
+            self.is_soon(lambda: self.p.level.percent == 60)
+            self.p.set_volume(30)
+            first.join(5)
+            self.is_soon(lambda: self.level() == 30)
+            self.stays(lambda: self.level() == 30, 0.2)
 
     def test_a_finger_on_the_slider(self):
         """What Soloist reports is older than what it was told last: it must not go back."""
@@ -235,6 +286,8 @@ class LevelTests(PlayerCase):
         self.assertEqual(self.phone.volume, 59)
 
     def test_changes_at_the_same_time_end_at_one_level(self):
+        ask = self.p.spotify.ask
+        self.p.spotify.ask = lambda *args, **fields: (time.sleep(random.random() / 100), ask(*args, **fields))
         for _ in range(10):
             jobs = [threading.Thread(target=self.p.set_volume, args=(level,)) for level in range(40, 48)]
             for job in jobs:
@@ -276,6 +329,28 @@ class LevelTests(PlayerCase):
             self.phone.drop()
             self.is_soon(lambda: self.level() == 47)
 
+    def test_soloist_that_comes_back_active_is_a_new_start(self):
+        self.phone.change(status="playing", active=True)
+        time.sleep(0.45)
+        self.assertFalse(self.p.guard.starting())
+        self.phone.drop()
+        self.is_soon(lambda: self.p.guard.starting())
+        self.phone.change(volume=56)
+        self.is_soon(lambda: self.level() == 25)
+
+    def test_the_answer_of_the_guard_that_comes_back_late(self):
+        """The app changed the level meanwhile: what Soloist reports then is older."""
+        self.phone.close()
+        self.is_soon(lambda: not self.p.spotify.reachable)
+        tell = lambda **event: self.p.spotify._event(json.dumps(event))  # noqa: E731
+        tell(type="playback_state", volume=25, status="paused", is_active=False)
+        tell(type="device_changed", is_active=True)
+        tell(type="volume_changed", volume=56)
+        self.p.set_volume(45)
+        time.sleep(0.45)
+        tell(type="volume_changed", volume=25)
+        self.assertEqual(self.p.level.percent, 45)
+
     def test_a_refused_level_is_sent_five_times(self):
         self.phone.refuse["set_volume"] = "not now"
         self.phone.volume, self.phone.commands[:] = 40, []
@@ -299,6 +374,9 @@ class LevelTests(PlayerCase):
             self.assertLessEqual(write.call_count, 2)  # one for each of the two files
             self.is_soon(lambda: self.p.level.save_soon() == 3600)
             self.assertEqual(volume.stored(), 99, self.out.getvalue())
+            written = write.call_count
+            self.p.level.save()  # nothing new
+            self.assertEqual(write.call_count, written)
 
 
 class AfterABootTests(PlayerCase):
@@ -318,7 +396,7 @@ class AfterARestartTests(PlayerCase):
 
     def test_the_music_went_on(self):
         self.is_soon(lambda: self.p.radio.now() == {"playing": "rock", "title": None, "reconnecting": False})
-        self.assertEqual((self.mpv.loaded, self.p.level.percent), ([], 45))
+        self.assertEqual((self.mpv.loaded, self.p.level.percent, self.mpv.volume), ([], 45, 45))
         self.mpv.end()
         self.is_soon(lambda: self.mpv.loaded == ["http://ok/rock"])
 
@@ -327,8 +405,14 @@ class AfterARestartWithoutMpvTests(PlayerCase):
     """Also the update from the version before: there the music ends with the web interface."""
     station = AfterARestartTests.station
 
+    saved = 45
+
+    def test_the_level_too(self):
+        self.is_soon(lambda: self.mpv.playing)
+        self.assertEqual(set(self.mpv.levels), {45})
+
     def test_the_station_starts_again(self):
-        self.is_soon(lambda: self.mpv.playing == "http://ok/rock")
+        self.assertTrue(until(lambda: self.mpv.playing == "http://ok/rock", radio.RESTORE_SECONDS / 2))
 
 
 class AfterARestartWithoutAStationTests(PlayerCase):
@@ -401,7 +485,7 @@ class RadioTests(PlayerCase):
             self.features.add("radio")
             self.play("http://ok/1")
             loaded = len(self.mpv.loaded)
-            with unittest.mock.patch.object(self.p, "_one_source", lambda: 1):
+            with self.p._switch():  # so that this rule is alone
                 change()
                 self.phone._send(self.phone.state())
                 self.is_soon(lambda: self.p.spotify.playing == (self.phone.status == "playing"))
@@ -450,6 +534,113 @@ class RadioTests(PlayerCase):
         self.assertEqual(self.p.now()["radio"]["title"], "Queen - One Vision")
         self.mpv.tell(event="property-change", id=1, name="media-title", data="News")
         self.is_soon(lambda: self.p.now()["radio"]["title"] == "News")
+
+
+class RadioStepTests(unittest.TestCase):
+    """One event after the other, with a clock that stands still."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for patch in (unittest.mock.patch.object(radio, "STATE_FILE", Path(folder.name) / "radio.json"), unittest.mock.patch("builtins.print")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.clock = 1000.0
+        self.r = radio.Radio(clock=lambda: self.clock)
+        self.sent = []
+        self.r._send = lambda *command, then=None: self.sent.append((command[0], then))
+        self.r._socket = object()
+        self.r._news.acquire()  # as the thread that follows mpv
+        self.entry = 0
+
+    def event(self, name, **more):
+        self.r._event({"event": name, **more})
+
+    def answer(self, command, data):
+        """What mpv says to the last of these commands."""
+        next(then for name, then in reversed(self.sent) if name == command)({"data": data})
+
+    def plays(self):
+        self.entry += 1
+        self.answer("loadfile", {"playlist_entry_id": self.entry})
+        self.event("start-file", playlist_entry_id=self.entry)
+        self.event("playback-restart")
+
+    def drops(self):
+        self.event("end-file", reason="eof")
+        self.answer("get_property", True)
+
+    def test_what_the_station_before_does_is_not_taken_for_the_new_one(self):
+        self.r.play("a", ["http://a"], 25)
+        self.plays()
+        choice = self.r.play("b", ["http://b"], 25)
+        self.answer("loadfile", {"playlist_entry_id": 2})
+        self.event("playback-restart")  # of "a"
+        self.assertEqual(choice.phase, radio.STARTING)
+        self.event("start-file", playlist_entry_id=2)
+        self.event("playback-restart")
+        self.assertEqual(choice.phase, radio.PLAYING)
+
+    def test_the_first_try_is_at_once_and_the_next_ones_wait(self):
+        choice = self.r.play("a", ["http://a"], 25)
+        self.plays()
+        self.clock += 5
+        self.drops()
+        self.assertEqual(self.r._tick(), radio.START_SECONDS)  # it is starting again already
+        self.plays()
+        self.clock += 1
+        self.drops()
+        self.assertEqual((choice.phase, self.r._tick()), (radio.WAITING, radio.RECONNECT_WAIT - 1))
+
+    def test_a_try_that_takes_too_long_is_stopped(self):
+        """Otherwise the station could begin later, when the app shows it as waiting or as over."""
+        choice = self.r.play("a", ["http://a"], 25)
+        self.plays()
+        for tries in range(1, radio.RECONNECT_TRIES + 1):
+            self.drops() if tries == 1 else None
+            self.clock = choice.due
+            self.r._tick()  # it tries again
+            self.assertEqual((choice.phase, choice.tries), (radio.STARTING, tries))
+            self.clock = choice.due
+            self.r._tick()
+            self.assertEqual((choice.phase, self.sent[-1][0]), (radio.WAITING, "stop"))
+        self.clock = choice.due
+        self.sent.append(("nothing", None))
+        self.r._tick()
+        self.assertEqual((self.r.active, self.sent[-1][0]), (False, "stop"))
+
+    def test_dead_addresses_at_the_start_are_no_drops(self):
+        choice = self.r.play("a", [f"http://{number}" for number in range(7)], 25)
+        for _ in range(6):
+            self.clock = choice.due
+            self.r._tick()
+        self.plays()
+        self.assertEqual((choice.url, choice.addresses[:2], choice.tries), ("http://6", ["http://6", "http://0"], 0))
+        self.drops()
+        self.r._tick()
+        self.assertEqual((choice.phase, choice.url, choice.tries), (radio.STARTING, "http://6", 1))
+
+    def test_the_power_switch_wins_in_every_moment(self):
+        def start():
+            self.r.play("a", ["http://a"], 25)
+            self.plays()
+            self.assertTrue(radio.STATE_FILE.exists())
+
+        start()
+        radio.STATE_FILE.unlink()
+        self.drops()
+        self.assertFalse(self.r.active)
+        start()  # while it waits
+        self.drops()
+        radio.STATE_FILE.unlink()
+        self.assertEqual(self.r._tick(), 30)
+        self.assertFalse(self.r.active)
+        start()  # while it starts again
+        self.drops()
+        self.r._tick()
+        radio.STATE_FILE.unlink()
+        self.plays()
+        self.assertEqual((self.r.active, self.sent[-1][0], radio.STATE_FILE.exists()), (False, "stop", False))
 
 
 class SpotifyTests(PlayerCase):
@@ -502,6 +693,11 @@ class SpotifyTests(PlayerCase):
             self.phone.deaf = False
             self.is_soon(lambda: self.p.spotify.reachable)
         self.assertIn("get_state", self.phone.commands)  # in case that an event was lost
+
+    def test_the_user_signs_out(self):
+        self.phone.logged_in = False
+        self.phone._send(self.phone.auth())
+        self.is_soon(lambda: self.p.now()["spotify"] is None)
 
     def test_nobody_is_signed_in(self):
         self.phone.logged_in = False
@@ -611,6 +807,18 @@ class SoundTests(unittest.TestCase):
         dac = ["list short sinks", "set-default-sink alsa_output.usb-Topping", "set-sink-volume alsa_output.usb-Topping 100%"]
         self.assertEqual(self.calls, [*dac, "list sink-inputs", *dac, "list sink-inputs"])
 
+    def test_the_end_does_not_wait_for_a_program_below(self):
+        with unittest.mock.patch.object(audio, "in_session", lambda *command: ["sh", "-c", "sleep 60 & wait"]), unittest.mock.patch("builtins.print"):
+            sound = audio.Sound()
+            sound.look = sound.set_up_dac = lambda: None
+            thread = threading.Thread(target=sound.follow, daemon=True)
+            thread.start()
+            self.assertTrue(until(lambda: sound._reader))
+            time.sleep(0.3)
+            sound.close()
+            thread.join(1)
+            self.assertFalse(thread.is_alive())
+
     def test_a_box_without_the_dac(self):
         self.sinks = "50\talsa_output.hdmi\tPipeWire\n"
         audio.Sound().set_up_dac()
@@ -618,6 +826,20 @@ class SoundTests(unittest.TestCase):
 
 
 class ServiceTests(unittest.TestCase):
+    def test_a_program_that_does_not_answer_ends_with_what_it_started(self):
+        with tempfile.TemporaryDirectory() as folder:
+            number = Path(folder) / "pid"
+            with self.assertRaises(ApiError) as caught:
+                system.run(["sh", "-c", f"sleep 60 & echo $! > {number}; wait"], timeout=0.5)
+            self.assertEqual(caught.exception.status, 504)
+
+            def gone():
+                try:
+                    os.kill(int(number.read_text()), 0)
+                except ProcessLookupError:
+                    return True
+            self.assertTrue(until(gone))
+
     def test_whether_a_service_runs(self):
         with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(paths, "ROOT", Path(folder)):
             self.assertFalse(system.service_runs("spotify-dac-airplay"))
@@ -668,9 +890,8 @@ class WorkTests(unittest.TestCase):
 
         p, out, err = player.Player(), io.StringIO(), io.StringIO()
         steps = unittest.mock.Mock(side_effect=[RuntimeError("broken")] * 3 + [Stop])
-        with unittest.mock.patch.object(p, "step", steps), unittest.mock.patch.object(p, "_work", types.SimpleNamespace(wait=lambda s: None, clear=lambda: None)), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(Stop):
-            p.work()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(Stop):
+            p.work(steps, types.SimpleNamespace(wait=lambda s: None, clear=lambda: None))
         self.assertEqual((err.getvalue().count("Traceback"), out.getvalue().count("same error again")), (1, 2))
 
 

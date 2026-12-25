@@ -1,5 +1,7 @@
 """Running programs, and the error that the user sees. Used by the sources of music and by the web interface."""
+import os
 import pwd
+import signal
 import subprocess
 
 from . import paths
@@ -17,12 +19,27 @@ class ApiError(Exception):
 def run(args, timeout=10):
     """Run a command with an argument list (never a shell). Returns (returncode, stdout, stderr)."""
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)
+        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     except FileNotFoundError:
         raise ApiError(503, f"{args[0]} is not installed")
-    except subprocess.TimeoutExpired:
-        raise ApiError(504, f"{args[0]} did not answer in {timeout} s")
-    return done.returncode, done.stdout, done.stderr
+    with process:
+        try:
+            out, err = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise ApiError(504, f"{args[0]} did not answer in {timeout} s")
+        finally:
+            if process.returncode is None:
+                kill(process)
+    return process.returncode, out, err
+
+
+def kill(process):
+    """Ends a program that was started with start_new_session, and what it has started: runuser waits for its program, and a signal
+    for runuser alone would leave that one behind."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except OSError:
+        pass  # it has ended
 
 
 def systemctl(*args, timeout=60):

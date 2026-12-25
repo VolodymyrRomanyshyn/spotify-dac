@@ -170,6 +170,10 @@ class ServiceTests(AppTests):
             self.assertEqual(self.post(config.post_config, RADIO_ENABLED="no")["applied"][0], "radio stopped")
         stop.assert_called_once_with()
         self.assertEqual(self.calls, ["disable spotify-dac-radio", "stop spotify-dac-radio"])
+        self.box()
+        # its service ended first, so the station is over already
+        with unittest.mock.patch.object(config.player, "radio", unittest.mock.Mock(active=True, stop=lambda: False)):
+            self.assertEqual(self.post(config.post_config, RADIO_ENABLED="no")["applied"][0], "radio stopped")
         self.post(config.post_config, RADIO_ENABLED="yes")
         self.assertEqual(self.calls, ["enable spotify-dac-radio", "restart spotify-dac-radio"])
 

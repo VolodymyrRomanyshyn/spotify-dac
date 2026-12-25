@@ -26,6 +26,7 @@ class Soloist:
         self.song, self.status, self.active, self.volume, self.position = 0, status, active, volume, 1000
         self.logged_in, self.commands, self.refuse, self.deaf = True, [], {}, False
         self.level_at_start = None   # Spotify sends it when playback comes to this device
+        self.pause_seconds = 0.0     # until it says that it is paused
         self.skip_seconds = 0.0      # until the queue has moved after a skip
         self.links = []
         self._lock = threading.RLock()
@@ -162,7 +163,7 @@ class Soloist:
             self.change(status="buffering")
             self.change(status="playing", active=True)
         elif name == "pause":
-            self.change(status="paused")
+            threading.Timer(self.pause_seconds, self.change, kwargs={"status": "paused"}).start() if self.pause_seconds else self.change(status="paused")
         elif name in ("skip_next", "skip_prev"):
             threading.Timer(self.skip_seconds, self._move, [1 if name == "skip_next" else -1]).start()
         elif name == "seek":

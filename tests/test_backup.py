@@ -85,6 +85,19 @@ class BackupTests(unittest.TestCase):
         left = [p for p in self.root.rglob("*") if "restore" in p.name and not p.name.endswith("-before-restore.tar.gz")]
         self.assertEqual(left, [])
 
+    def test_a_service_that_the_backup_does_not_know_is_removed(self):
+        """A backup from before spotify-dac-radio.service: the version of then has its own mpv."""
+        old = self.root / "old-dac-backup"
+        text = TOOL.read_text()
+        self.assertIn('"spotify-dac-radio", ', text)
+        old.write_text(text.replace('"spotify-dac-radio", ', ""))
+        subprocess.run([sys.executable, str(old)], env=self.env, capture_output=True, check=True)
+        self.write("etc/systemd/system/spotify-dac-radio.service", "new")
+        self.tool("--restore", "latest", "--yes")
+        self.assertFalse((self.root / "etc/systemd/system/spotify-dac-radio.service").exists())
+        self.assertIn("disable spotify-dac-radio", self.log.read_text().splitlines())
+        self.assertTrue((self.root / "etc/systemd/system/spotify-dac-web.service").exists())
+
     def test_the_services_are_as_they_were(self):
         self.tool()
         self.log.write_text("")

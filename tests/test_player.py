@@ -277,6 +277,7 @@ class LevelTests(PlayerCase):
         self.p.spotify.ask = lambda *args, **more: {}  # it says yes, and does nothing
         self.assertTrue(self.p.set_volume(70))
         self.phone._send(self.phone.state())
+        self.is_soon(lambda: self.mpv.volume == 70)
         self.stays(lambda: (self.p.level.percent, self.mpv.volume) == (70, 70), 0.2)
 
     def test_a_refused_level_is_sent_again(self):
@@ -304,6 +305,7 @@ class LevelTests(PlayerCase):
         self.phone.refuse["set_volume"] = "not active"
         self.assertFalse(self.p.set_volume(60))
         self.is_soon(lambda: self.p._tries == player.MAX_APPLY_TRIES)
+        time.sleep(0.1)  # the last try is counted before it is sent
         self.phone.refuse.clear()
         self.stays(lambda: self.phone.volume == 25, 0.1)
         self.phone.change(status="playing", active=True)

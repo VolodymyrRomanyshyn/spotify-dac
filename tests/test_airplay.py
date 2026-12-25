@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import queue
 import sys
 import tempfile
 import threading
@@ -28,51 +29,67 @@ def decibel(percent):
 
 
 class IPhone:
-    """Behaves as recorded on 2026-12-26 with AirPlay/1005.13: it sends its own level twice when it connects, moves by 1/16 for
-    each "volume up" or "volume down", and reports every new level."""
+    """An iPhone and the receiver, as recorded on 2026-12-26 with AirPlay/1005.13 and shairport-sync 4.3.7: it sends its own level
+    twice when it connects, and moves by 1/16 for each "volume up" or "volume down". The receiver reports only what changed, and
+    not that a device has left."""
 
     def __init__(self, source, level):
         self.source, self.level = source, float(level)
-        self.obeys, self.steps, self.loses, self.seconds, self.commands = True, 0, 0, 0, []
-        source._send = self.command
+        self.obeys, self.loses, self.seconds, self.lag, self.step, self.commands = True, 0, 0, 0, STEP, []
+        self.state = {"Client": "", "Active": False, "Available": False, "Volume": -24.0}
+        self._reports = queue.Queue()
+        source._remote.send, source._ask = self.command, lambda: dict(self.state)
+        threading.Thread(target=self._report, daemon=True).start()
+
+    def close(self):
+        self._reports.put(None)
+
+    def _report(self):
+        for at, properties in iter(self._reports.get, None):
+            time.sleep(max(0, at - time.monotonic()))
+            self.source.heard(properties)
+
+    def set(self, **properties):
+        changed = {name: value for name, value in properties.items() if self.state[name] != value}
+        self.state.update(changed)
+        if changed:
+            self._reports.put((time.monotonic() + self.lag, changed))
 
     def connect(self, remote=True):
-        self.source.heard({"Client": "fe80::1"})
-        self.source.heard({"Active": True})
+        self.set(Client="fe80::1")
+        self.set(Active=True)
         for _ in range(2):
             self.tell()
         if remote:
-            self.source.heard({"Available": True})
+            self.set(Available=True)
 
     def disconnect(self):
-        self.source.heard({"Available": False, "Client": ""})
+        self.set(Active=False)
 
     def tell(self):
-        self.source.heard({"Volume": decibel(self.level)})
+        self.set(Volume=decibel(self.level))
 
     def choose(self, *levels):
         for level in levels:
             self.level = float(level)
             self.tell()
 
-    def command(self, count):
-        self.commands.append(count)
-        for _ in range(abs(count) if self.obeys else 0):
-            time.sleep(self.seconds)
-            if self.loses:
-                self.loses -= 1
-                continue
-            before, self.level = self.level, min(100.0, max(0.0, self.level + (STEP if count > 0 else -STEP)))
-            self.steps += 1
-            if self.level != before:
-                self.tell()
+    def command(self, direction):
+        self.commands.append(direction)
+        time.sleep(self.seconds)
+        if self.loses:
+            self.loses -= 1
+        elif self.obeys:
+            self.level = min(100.0, max(0.0, self.level + direction * self.step))
+            self.tell()
+        return True
 
 
 class AirPlayCase(test_player.PlayerCase):
     own = 90  # the level of the iPhone before it connects
 
     def before_start(self):
-        for name, seconds in (("START_SECONDS", 0.3), ("ARRIVE_SECONDS", 0.1), ("ECHO_SECONDS", 0.4), ("STREAM_SECONDS", 0.05)):
+        for name, seconds in (("START_SECONDS", 0.2), ("ANSWER_SECONDS", 0.1), ("ECHO_SECONDS", 0.4), ("STREAM_SECONDS", 0.05)):
             patch = unittest.mock.patch.object(airplay, name, seconds)
             patch.start()
             self.addCleanup(patch.stop)
@@ -81,15 +98,19 @@ class AirPlayCase(test_player.PlayerCase):
     def setUp(self):
         super().setUp()
         self.iphone = IPhone(self.p.airplay, self.own)
+        self.addCleanup(self.iphone.close)
+        self.levels = []  # every level that the box ever had
+        set_level = self.p.level.set
+        self.p.level.set = lambda percent: (self.levels.append(percent), set_level(percent))
 
     def near(self, percent):
-        return abs(self.iphone.level - percent) <= STEP / 2
+        return abs(self.iphone.level - percent) <= STEP / 2 + 0.1
 
     def connect(self, **more):
         """An iPhone that plays, after the first seconds."""
         self.p.sound.stream("shairport-sync")
         self.iphone.connect(**more)
-        time.sleep(0.45)
+        time.sleep(0.4)
 
 
 class TogetherTests(AirPlayCase):
@@ -99,7 +120,8 @@ class TogetherTests(AirPlayCase):
         self.is_soon(lambda: self.near(25))
         self.is_soon(lambda: self.p.sound.levels("shairport") == {"shairport-sync": 25})
         self.stays(lambda: self.level() == 25 and self.near(25), 0.8)
-        self.assertEqual(self.iphone.steps, 10)
+        self.assertEqual(self.iphone.commands, [-1] * 10)
+        self.assertEqual(self.levels, [])
 
     def test_the_device_changes_all(self):
         self.connect()
@@ -134,19 +156,84 @@ class TogetherTests(AirPlayCase):
         self.stays(lambda: self.level() == 30, 0.2)
 
     def test_the_user_goes_the_other_way_while_the_device_is_moved(self):
+        for seconds, lag in ((0.02, 0), (0.05, 0.03)):
+            self.iphone.seconds, self.iphone.lag = seconds, lag
+            self.connect()
+            self.p.set_volume(90)
+            self.is_soon(lambda: self.iphone.level > 50)
+            self.levels.clear()
+            self.iphone.choose(10)
+            time.sleep(0.8)
+            self.assertEqual((self.levels, self.level(), self.near(10)), ([10], 10, True))
+
+    def test_up_and_down_in_the_app(self):
+        """The steps are slow, and their reports come late: none of them may count as a choice."""
+        for seconds, lag in ((0.05, 0.02), (0.1, 0.05), (0.02, 0.15)):  # the last one: later than ANSWER_SECONDS
+            self.iphone.seconds, self.iphone.lag = seconds, lag
+            self.connect()
+            self.p.set_volume(90)
+            time.sleep(0.25)
+            self.p.set_volume(10)
+            time.sleep(2)
+            self.stays(lambda: self.level() == 10 and self.near(10), 0.3)
+            self.assertEqual(set(self.levels), {90, 10})
+
+    def test_the_sound_does_not_wait_for_the_device(self):
         self.connect()
-        self.iphone.seconds = 0.03
+        self.iphone.seconds = 0.5
         self.p.set_volume(90)
-        self.is_soon(lambda: self.iphone.level > 50)
+        time.sleep(0.05)
+        self.p.set_volume(10)
+        started = time.monotonic()
+        self.is_soon(lambda: self.p.sound.levels("shairport") == {"shairport-sync": 10})
+        self.assertLess(time.monotonic() - started, 0.3)
+
+    def test_slow_steps_when_a_device_connects(self):
+        self.iphone.seconds = 0.08  # longer than the first seconds, together
+        self.connect()
+        self.is_soon(lambda: self.near(25))
+        self.assertEqual((self.levels, self.level()), ([], 25))
+
+    def test_a_level_that_the_receiver_has_already(self):
+        """It reports nothing then."""
+        self.iphone.state["Volume"] = -15.0
+        self.iphone.level = 50.0
+        self.connect()
+        self.is_soon(lambda: self.near(25))
+        self.p.set_volume(75)
+        self.is_soon(lambda: self.near(75))
+
+    def test_a_little_less_on_a_loud_device_is_not_louder_here(self):
+        self.connect(remote=False)
+        self.iphone.choose(83.75)
+        self.is_soon(lambda: self.level() == 19)
+        self.iphone.choose(90)
+        self.is_soon(lambda: self.level() == 25)
         self.iphone.choose(10)
-        time.sleep(1)
-        self.assertTrue(self.near(self.p.level.percent), (self.iphone.level, self.p.level.percent))
-        self.assertLess(self.p.level.percent, 75)  # not back at 90
-        self.is_soon(lambda: self.level() == self.p.level.percent)
+        self.is_soon(lambda: self.level() == 10)
+        self.iphone.choose(40)  # together from here on
+        self.is_soon(lambda: self.level() == 40)
+
+    def test_a_device_with_larger_steps(self):
+        self.iphone.step, self.iphone.level = 8.0, 50.0
+        self.connect()
+        self.p.set_volume(75)
+        self.is_soon(lambda: abs(self.iphone.level - 75) <= 8)
+        time.sleep(0.5)
+        self.assertEqual((set(self.levels), self.level()), ({75}, 75))
+        self.assertLess(len(self.iphone.commands), 15)
+
+    def test_the_receiver_is_turned_off_and_on(self):
+        self.connect()
+        self.p.turn_airplay(False)
+        self.p.turn_airplay(True)
+        self.iphone.state["Client"] = ""
+        self.p.airplay.heard({"Volume": -24.0})  # its own level at the start
+        self.stays(lambda: self.level() == 25, 0.3)
 
     def test_steps_that_get_lost(self):
         self.connect()
-        self.iphone.loses = 3
+        self.iphone.loses = airplay.MAX_MISSES - 1
         self.p.set_volume(75)
         self.is_soon(lambda: self.near(75))
         self.stays(lambda: self.level() == 75, 0.5)
@@ -154,19 +241,18 @@ class TogetherTests(AirPlayCase):
     def test_a_device_that_does_not_obey(self):
         self.iphone.obeys = False
         self.connect()
-        time.sleep(0.3)
-        self.assertEqual(len(self.iphone.commands), airplay.MAX_TRIES)
+        self.is_soon(lambda: len(self.iphone.commands) == airplay.MAX_MISSES)
         self.assertEqual(self.level(), 25)
         self.p.set_volume(40)
-        self.is_soon(lambda: len(self.iphone.commands) == 2 * airplay.MAX_TRIES)
-        self.stays(lambda: len(self.iphone.commands) == 2 * airplay.MAX_TRIES, 0.3)
-        self.iphone.choose(55)
-        self.is_soon(lambda: self.level() == 55)
+        self.is_soon(lambda: len(self.iphone.commands) == 2 * airplay.MAX_MISSES)
+        self.stays(lambda: len(self.iphone.commands) == 2 * airplay.MAX_MISSES, 0.5)
+        self.iphone.choose(20)
+        self.is_soon(lambda: self.level() == 20)
 
     def test_a_device_without_remote_control(self):
         self.connect(remote=False)
         self.assertEqual((self.level(), self.iphone.commands), (25, []))
-        self.iphone.choose(70)
+        self.iphone.choose(20, 70)
         self.is_soon(lambda: self.level() == 70)
 
     def test_a_device_that_connects_again(self):
@@ -176,7 +262,15 @@ class TogetherTests(AirPlayCase):
         self.iphone.level = 100.0
         self.connect()
         self.is_soon(lambda: self.near(50))
-        self.assertEqual(self.level(), 50)
+        self.assertEqual((self.level(), self.levels), (50, [50]))
+
+    def test_a_device_that_connects_again_at_its_level(self):
+        self.connect()
+        self.iphone.disconnect()
+        time.sleep(0.1)
+        self.p.set_volume(75)
+        self.connect()
+        self.is_soon(lambda: self.near(75))
 
     def test_spotify_changes_the_device_too(self):
         self.connect()
@@ -190,6 +284,7 @@ class TogetherTests(AirPlayCase):
         self.p.set_volume(80)
         self.stays(lambda: not self.iphone.commands, 0.3)
         self.iphone.choose(10)  # the end of a connection may still bring something
+        self.p.airplay.heard({"Volume": -3.0})
         self.stays(lambda: self.level() == 80, 0.2)
 
     def test_a_volume_without_a_device(self):
@@ -215,8 +310,8 @@ class DeviceTests(unittest.TestCase):
     def test_found(self):
         """After a restart of the web interface the box keeps its level, and moves the device."""
         self.device.found({"Client": "x", "Active": True, "Available": True, "Volume": -15.0})
-        self.assertEqual(self.device.steps(75)[0], 4)
-        self.assertEqual(self.device.changed({"Volume": -15.0}), None)
+        self.assertEqual(self.device.step(75), (1, 0))
+        self.assertEqual(self.device.changed({"Volume": -15.0}, 75), None)
         self.device.found({"Client": "", "Active": False, "Available": False, "Volume": -24.0})
         self.assertIsNone(self.device.level)
 
@@ -225,29 +320,37 @@ class DeviceTests(unittest.TestCase):
         for own in (0, 1, 3.1, 20, 33.33, 50, 96.9, 97.9, 100):
             for wanted in range(101):
                 self.device.found({"Client": "x", "Available": True, "Volume": decibel(own)})
-                level = airplay.percent_of(decibel(own))
-                for _ in range(3):
-                    count = self.device.steps(wanted)[0]
-                    if not count:
+                level, ways = airplay.percent_of(decibel(own)), set()
+                for _ in range(20):
+                    way = self.device.step(wanted)[0]
+                    if not way:
                         break
-                    level = min(100, max(0, level + count * STEP))
-                    self.assertIsNone(self.device.changed({"Volume": decibel(level)}))
-                self.assertEqual(count, 0)
+                    ways.add(way)
+                    self.device.sent(True)
+                    level = min(100, max(0, level + way * STEP))
+                    self.assertIsNone(self.device.changed({"Volume": decibel(level)}, wanted))
+                self.assertLessEqual(len(ways), 1)
                 self.assertLessEqual(abs(level - wanted), STEP / 2 + 0.01, (own, wanted))
-
-    def test_a_choice_on_the_way_is_no_answer(self):
-        self.device.found({"Client": "x", "Available": True, "Volume": 0.0})
-        self.assertEqual(self.device.steps(25)[0], -12)
-        self.assertIsNone(self.device.changed({"Volume": decibel(93.75)}))
-        self.assertEqual(self.device.changed({"Volume": decibel(60)}), 60)
 
     def test_an_answer_that_comes_late_is_no_choice(self):
         self.device.found({"Client": "x", "Available": True, "Volume": -15.0})
-        self.assertEqual(self.device.steps(75)[0], 4)
-        self.now += 2
-        self.assertIsNone(self.device.changed({"Volume": decibel(56.25)}))
-        self.now += 2
-        self.assertEqual(self.device.changed({"Volume": decibel(62.5)}), 62)
+        self.assertEqual(self.device.step(75)[0], 1)
+        self.device.sent(True)
+        self.assertEqual(self.device.step(75), (0, 1))  # not before the answer
+        self.now += 1.5
+        self.assertEqual(self.device.step(75)[0], 1)
+        self.device.sent(True)
+        self.assertIsNone(self.device.changed({"Volume": decibel(56.25)}, 75))
+        self.assertIsNone(self.device.changed({"Volume": decibel(62.5)}, 75))
+        self.assertEqual(self.device.changed({"Volume": decibel(68.75)}, 75), 69)
+
+    def test_an_answer_before_the_call_returns(self):
+        self.device.found({"Client": "x", "Available": True, "Volume": -15.0})
+        self.device.step(75)
+        self.now += 10
+        self.assertIsNone(self.device.changed({"Volume": decibel(56.25)}, 75))
+        self.device.sent(True)
+        self.assertEqual(self.device.step(75)[0], 1)
 
 
 class EventTests(unittest.TestCase):
@@ -270,13 +373,13 @@ class EventTests(unittest.TestCase):
             program, log = Path(folder) / "busctl", Path(folder) / "log"
             found = {"org.gnome.ShairportSync": {"Active": {"data": True}, "Volume": {"data": -20.0}},
                      "org.gnome.ShairportSync.RemoteControl": {"Available": {"data": True}, "Client": {"data": "x"}}}
-            program.write_text("#!/bin/sh\ncase \"$*\" in\n*monitor) sleep 0.8; echo; echo '" + json.dumps(self.LINE) + "'; exec sleep 60 ;;\n" + "".join(
+            program.write_text("#!/bin/sh\ncase \"$*\" in\n*monitor) sleep 0.8; echo x; echo '" + json.dumps(self.LINE) + "'; exec sleep 60 ;;\n" + "".join(
                 f"*'GetAll s {name}') echo '{json.dumps({'data': [values]})}' ;;\n" for name, values in found.items())
                 + f"*) echo \"$*\" >> '{log}' ;;\nesac\n")
             program.chmod(0o755)
             chosen = []
             sound = unittest.mock.Mock(levels=lambda name: {})
-            source = airplay.AirPlay(sound, chosen.append)
+            source = airplay.AirPlay(sound, lambda: 60, chosen.append)
             with unittest.mock.patch.object(airplay, "in_session", lambda *command: list(command)), \
                     unittest.mock.patch.object(airplay, "service_runs", lambda name: True), \
                     unittest.mock.patch.object(airplay, "feature_on", lambda name: True), \
@@ -285,13 +388,31 @@ class EventTests(unittest.TestCase):
                 thread = threading.Thread(target=source.follow)
                 thread.start()
                 self.assertTrue(until(lambda: chosen == [50]), out.getvalue())
-                source.bring(lambda: 75)
+                self.assertEqual([source.bring_device() for _ in range(2)][0], 0)
+                remote = source._remote._process
                 source.close()
                 thread.join(5)
             self.assertFalse(thread.is_alive())
+            self.assertIsNotNone(remote.poll())  # and nothing is left
             self.assertEqual(out.getvalue(), "")
             call = "--user call org.gnome.ShairportSync /org/gnome/ShairportSync org.gnome.ShairportSync.RemoteControl VolumeUp"
-            self.assertEqual(log.read_text().splitlines(), [call] * 4)
+            self.assertEqual(log.read_text().splitlines(), [call])
+
+    def test_a_program_that_sends_nothing(self):
+        for program, seconds in (("exit 1", 5), ("sleep 60", 0.2), ("echo 1", 5)):
+            with unittest.mock.patch.object(airplay, "in_session", lambda *command: ["sh", "-c", program]), \
+                    unittest.mock.patch.object(airplay, "CALL_SECONDS", seconds):
+                remote = airplay.Remote()
+                self.assertFalse(remote.send(1))
+                self.assertFalse(remote.send(-1))
+                remote.close()
+
+    def test_answers_that_are_broken(self):
+        source = airplay.AirPlay(unittest.mock.Mock(), lambda: 25)
+        with unittest.mock.patch.object(airplay, "in_session", lambda *command: list(command)):
+            for answer in ("", "x", "{}", '{"data": []}', '{"data": [5]}', "null"):
+                with unittest.mock.patch.object(airplay, "run", lambda command: (0, answer, "")):
+                    self.assertEqual(source._ask(), {}, answer)
 
     def test_the_level_of_a_stream(self):
         text = ("Sink Input #7\n\tCorked: yes\n\tVolume: front-left: 16384 /  25% / -36.12 dB,   front-right: 16384 /  25% / -36.12 dB\n"

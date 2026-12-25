@@ -380,6 +380,16 @@ class DeviceTests(unittest.TestCase):
                 self.assertLessEqual(len(ways), 1)
                 self.assertLessEqual(abs(level - wanted), STEP / 2 + 0.01, (own, wanted))
 
+    def test_larger_steps_do_not_go_back_and_forth(self):
+        level, sent = 50, 0
+        self.device.found({"Client": "x", "Active": True, "Available": True, "Volume": decibel(level)})
+        while sent < 50 and (way := self.device.step(54)[0]):
+            sent += 1
+            self.device.sent(True)
+            level += way * 8.75
+            self.assertIsNone(self.device.changed({"Volume": decibel(level)}, 54))
+        self.assertEqual(sent, 1 + airplay.MAX_TURNS)
+
     def test_an_answer_that_comes_late_is_no_choice(self):
         self.device.found({"Client": "x", "Active": True, "Available": True, "Volume": -15.0})
         self.assertEqual(self.device.step(75)[0], 1)
@@ -433,8 +443,9 @@ class EventTests(unittest.TestCase):
                     unittest.mock.patch.object(airplay, "feature_on", lambda name: True), \
                     unittest.mock.patch.dict(os.environ, PATH=f"{folder}{os.pathsep}{os.environ['PATH']}"), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
-                thread = threading.Thread(target=source.follow)
+                thread = threading.Thread(target=source.follow, daemon=True)
                 thread.start()
+                self.addCleanup(source.close)
                 self.assertTrue(until(lambda: chosen == [50]), out.getvalue())
                 self.assertEqual([source.bring_device() for _ in range(2)][0], 0)
                 remote = source._remote._process

@@ -10,8 +10,9 @@ from pathlib import Path
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from dac import paths, stations  # noqa: E402
 from dac.api import auth  # noqa: E402
-from dac.api import radio  # noqa: E402
+from dac.api import playing  # noqa: E402
 from dac.api.common import ApiError  # noqa: E402
 from dac.setup.steps import BootConfig  # noqa: E402
 
@@ -28,41 +29,6 @@ class PasswordTests(unittest.TestCase):
         self.assertFalse(auth.check_password("pw", "garbage"))
 
 
-class RadioImportTests(unittest.TestCase):
-    def test_radio_module_imports_without_the_soloist_user(self):
-        self.assertIn("spotify-dac-mpv.sock", str(radio._mpv_socket()))
-
-
-class WatcherLogTests(unittest.TestCase):
-    def test_repeating_error_logs_one_traceback_then_one_line(self):
-        import contextlib
-        import io
-        from dac.api import radio
-
-        class Stop(BaseException):  # not an Exception, so the watcher's own handler cannot catch it
-            pass
-
-        sleeps = []
-
-        def fake_sleep(_):
-            sleeps.append(1)
-            if len(sleeps) > 3:
-                raise Stop()
-
-        def failing_check():
-            raise RuntimeError("soloist did not answer")
-
-        out, err = io.StringIO(), io.StringIO()
-        with unittest.mock.patch.object(radio.time, "sleep", fake_sleep), \
-                unittest.mock.patch.object(radio, "feature_on", lambda name: name == "spotify"), \
-                unittest.mock.patch.object(radio, "_spotify_playing", failing_check), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            with self.assertRaises(Stop):
-                radio.watch_sources(interval=0)
-        self.assertEqual(err.getvalue().count("Traceback"), 1)
-        self.assertEqual(out.getvalue().count("watcher: same error again"), 2)
-
-
 class StationCheckTests(unittest.TestCase):
     def good(self, **changes):
         item = {"id": "rmf-on", "name": "RMF ON", "url": "https://example.com/stream", "logo": "", "fallback": []}
@@ -70,19 +36,16 @@ class StationCheckTests(unittest.TestCase):
         return item
 
     def test_accepts_a_good_station(self):
-        from dac.api import radio
-        cleaned = radio._check_station(self.good(genre="News"))
+        cleaned = stations.check(self.good(genre="News"))
         self.assertEqual(cleaned["id"], "rmf-on")
         self.assertEqual(cleaned["genre"], "News")
 
     def test_accepts_a_local_logo_and_backup_addresses(self):
-        from dac.api import radio
-        cleaned = radio._check_station(self.good(logo="/logos/rmf.png", fallback=["http://a.example/s"]))
+        cleaned = stations.check(self.good(logo="/logos/rmf.png", fallback=["http://a.example/s"]))
         self.assertEqual(cleaned["logo"], "/logos/rmf.png")
         self.assertEqual(cleaned["fallback"], ["http://a.example/s"])
 
     def test_rejects_bad_records(self):
-        from dac.api import radio
         bad = [
             "not an object",
             self.good(id="Bad Id"),
@@ -99,12 +62,11 @@ class StationCheckTests(unittest.TestCase):
         for item in bad:
             with self.subTest(item=item):
                 with self.assertRaises(ApiError):
-                    radio._check_station(item)
+                    stations.check(item)
 
 
 class StationSaveTests(unittest.TestCase):
     def test_duplicate_ids_are_refused_and_nothing_is_written(self):
-        from dac.api import radio
 
         class Req:
             body = (
@@ -114,13 +76,12 @@ class StationSaveTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "radio.json"
-            with unittest.mock.patch.object(radio, "STATIONS_FILE", target):
+            with unittest.mock.patch.object(paths, "STATIONS", target):
                 with self.assertRaises(ApiError):
-                    radio.put_stations(Req())
+                    playing.put_stations(Req())
             self.assertFalse(target.exists())
 
     def test_valid_list_is_saved_and_the_old_file_backed_up(self):
-        from dac.api import radio
 
         class Req:
             body = b'[{"id": "a", "name": "A", "url": "https://x.example/a"}]'
@@ -128,8 +89,8 @@ class StationSaveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "radio.json"
             target.write_text("[]", encoding="utf-8")
-            with unittest.mock.patch.object(radio, "STATIONS_FILE", target):
-                status, _ = radio.put_stations(Req())
+            with unittest.mock.patch.object(paths, "STATIONS", target):
+                status, _ = playing.put_stations(Req())
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(target.read_text(encoding="utf-8"))[0]["id"], "a")
             backups = list(Path(tmp).glob("radio.json.bak-*"))

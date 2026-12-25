@@ -10,9 +10,7 @@ Reset button      -> quick press (released before 5s): LED blinks, then reboot.
 from __future__ import annotations
 
 import fcntl
-import json
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -24,7 +22,7 @@ from gpiod.line import Bias, Direction, Edge, Value
 
 LOG_PREFIX = "[nespi-power]"
 UPDATER = "/usr/local/sbin/dac-update"
-SOLOIST_CTL = ["soloist", "ctl", "-w", "127.0.0.1:9090"]
+SOLOIST_CTL = ["soloist", "ctl", "-w", "127.0.0.1:" + (os.environ.get("SOLOIST_WS_PORT") or "9090")]
 RADIO_STATE = "/run/spotify-dac-radio.json"
 SETUP_LOCK = "/run/spotify-dac-setup.lock"  # held while a version is installed
 
@@ -50,18 +48,14 @@ def stop_playback() -> None:
     if spotify_playing():
         run_cmd(SOLOIST_CTL + ["pause"], timeout=5)
         stopped.append("Spotify")
-    radio_pid = radio_playing_pid()
     # the state file goes first: the web service reads a missing file as "stopped on purpose", not as a drop
     try:
         os.remove(RADIO_STATE)
-    except OSError:
-        pass
-    if radio_pid:
-        try:
-            os.kill(radio_pid, signal.SIGTERM)
-        except OSError:
-            pass
         stopped.append("radio")
+    except OSError:
+        pass  # no station plays
+    if "radio" in stopped:
+        run_cmd(["systemctl", "stop", "spotify-dac-radio.service"], timeout=20)
     if airplay_active():
         run_cmd(["systemctl", "stop", "spotify-dac-airplay.service"], timeout=20)
         stopped.append("AirPlay")
@@ -75,17 +69,6 @@ def spotify_playing() -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
     return done.returncode == 0 and '"status":"playing"' in done.stdout.replace(" ", "")
-
-
-def radio_playing_pid():
-    """The mpv process of the radio, when it is running; None otherwise."""
-    try:
-        with open(RADIO_STATE, encoding="utf-8") as handle:
-            pid = int(json.load(handle)["pid"])
-        os.kill(pid, 0)
-        return pid
-    except (OSError, KeyError, ValueError):
-        return None
 
 
 def airplay_active() -> bool:

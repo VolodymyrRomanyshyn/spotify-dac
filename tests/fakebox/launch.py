@@ -8,10 +8,8 @@ import json
 import os
 import pwd
 import shutil
-import signal
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,8 +28,8 @@ FILES = {
     "etc/web.json": json.dumps({"use_password": False}),
     "etc/radio.json": json.dumps([{"id": "rock", "name": "Rock", "url": "https://example.com/rock.mp3", "genre": "Rock",
                                    "logo": "/logos/rmf.png", "fallback": ["https://example.org/rock"]}]),
-    "state/volume.json": '{"percent": 40}',
-    "state/update.log": "2026-12-23T23:31:21Z [dac-update:poweroff] Soloist build is 0d old -> skip\n",
+    "var/lib/spotify-dac/volume.json": '{"percent": 40}',
+    "var/log/spotify-dac-update.log": "2026-12-23T23:31:21Z [dac-update:poweroff] Soloist build is 0d old -> skip\n",
     "proc/asound/cards": " 0 [IQaudIODAC     ]: IQaudIODAC - IQaudIODAC\n                      IQaudIODAC\n",
     "proc/asound/card0/pcm0p/sub0/status": "state: RUNNING\n",
     "proc/asound/card0/pcm0p/sub0/hw_params": "access: MMAP_INTERLEAVED\nrate: 44100 (44100/1)\n",
@@ -73,21 +71,22 @@ def make_box():
 
 
 make_box()
+session = BOX / "run/user" / str(os.getuid())  # where the user "soloist" has the socket of mpv
+session.mkdir(parents=True)
 os.environ.update(FAKEBOX=str(BOX), SPOTIFY_DAC_ROOT=str(BOX), PATH=f"{HERE / 'bin'}{os.pathsep}{os.environ['PATH']}",
-                  SPOTIFY_DAC_SECONDS="0.01",
-                  SPOTIFY_DAC_RADIO=str(BOX / "etc/radio.json"), SPOTIFY_DAC_RADIO_STATE=str(BOX / "run-radio.json"),
-                  SPOTIFY_DAC_VOLUME=str(BOX / "state/volume.json"), SPOTIFY_DAC_START_LEVEL=str(BOX / "run-level.env"),
-                  SPOTIFY_DAC_BOOT_MARK=str(BOX / "run-started"))
-(BOX / "run-started").touch()  # not the first start after a boot: the stored level is kept
+                  SPOTIFY_DAC_SECONDS="0.01")
+(BOX / "run/spotify-dac-volume-started").touch()  # not the first start after a boot: the stored level is kept
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(PROJECT))
+sys.path[:0] = [str(PROJECT), str(HERE.parent)]
+import fakes  # noqa: E402
 from dac import server  # noqa: E402
-from dac.api import auth, common, radio, soloist, status, update, volume, wifi  # noqa: E402
+from dac import sources  # noqa: E402
+from dac.api import auth, soloist, status, update, wifi  # noqa: E402
 
 me = pwd.getpwuid(os.getuid())
 pwd.getpwnam = lambda name: me  # the user "soloist" of the box
-common.INSTALLED_CHECKS.update(dict.fromkeys(common.INSTALLED_CHECKS, lambda: True))
+sources.INSTALLED_CHECKS.update(dict.fromkeys(sources.INSTALLED_CHECKS, lambda: True))
 auth.AUTH_FILE = BOX / "etc/web.json"
 soloist.UPDATER = str(HERE / "bin/dac-update")
 soloist.CHECK_FILE, soloist.RESULT_FILE = BOX / "state/soloist.check", BOX / "state/soloist.update"
@@ -95,7 +94,7 @@ soloist.installed_version = lambda: "soloist 2.1.1.8 build 1798027372 (20261223)
 update._start = lambda command: update.record.write({"state": "installed", "at": 1, "reason": None, "from": None, "to": None})
 wifi.HOTSPOT_REQUEST_FILE = str(BOX / "run-hotspot")
 wifi.DNS_CAPTIVE_CONF = str(BOX / "etc/dns/captive.conf")
-status.UPDATE_LOG = BOX / "state/update.log"
+status.UPDATE_LOG = BOX / "var/log/spotify-dac-update.log"
 
 
 class ProcPath(type(Path())):
@@ -109,18 +108,19 @@ class ProcGlob:
     glob = staticmethod(lambda pattern: glob.glob(str(BOX) + pattern))
 
 
-class QuickTime:
-    """The time of radio.py, without the seconds it gives mpv to fail."""
-    monotonic, strftime = staticmethod(radio.time.monotonic), staticmethod(radio.time.strftime)
-    sleep = staticmethod(lambda seconds: threading.Event().wait(seconds / 40))
-
-
-status.Path, status.glob, radio.time = ProcPath, ProcGlob, QuickTime
-threading.Thread(target=volume.watch_starts, daemon=True).start()
-signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))  # so that "finally" runs
+status.Path, status.glob = ProcPath, ProcGlob
+(BOX / "state").mkdir()
+phone = fakes.Soloist(status="playing", active=True)
+mpv = fakes.Mpv(session)
+mpv.plays = lambda url: True
+settings = BOX / "etc/config"
+settings.write_text(settings.read_text() + f'SOLOIST_WS_PORT="{phone.port}"\n')
 httpd = server.WebServer(("127.0.0.1", 0), server.Handler)
+server.player.start()  # the first answers come from Soloist, not from a player that is still connecting
+fakes.until(lambda: server.player.spotify.volume == server.player.level.percent and server.player.sound.plays() is not None)
+server.player.start = lambda: None
 print(httpd.server_address[1], flush=True)
 try:
-    httpd.serve_forever()
+    server.serve(httpd)
 finally:
     shutil.rmtree(BOX, ignore_errors=True)

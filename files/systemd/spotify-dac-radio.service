@@ -1,0 +1,23 @@
+[Unit]
+Description=Internet radio for the DAC (mpv, controlled by the web interface)
+Wants=user@@UID@.service
+After=user@@UID@.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=soloist
+SupplementaryGroups=audio
+Environment=XDG_RUNTIME_DIR=/run/user/@UID@
+# WirePlumber restores the volume of a new stream by its role, and Spotify's stream has the same role (Music): the radio
+# would start turned down a second time, by Spotify's last level, and keep that whatever the slider does
+Environment="PIPEWIRE_PROPS={ state.restore-props = false }"
+Environment=MALLOC_ARENA_MAX=2
+# it waits without a station (dac/sources/radio.py tells it what to play), and leaves the sound card alone meanwhile
+ExecStart=/usr/bin/mpv --idle=yes --no-config --no-video --no-terminal --ytdl=no --load-scripts=no --ao=pipewire \
+  --input-ipc-server=/run/user/@UID@/spotify-dac-mpv.sock
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

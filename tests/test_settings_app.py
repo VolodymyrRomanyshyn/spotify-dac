@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
-from dac import paths, settings  # noqa: E402
+from dac import paths, settings, sources  # noqa: E402
 from dac.api import apply, common, config, hardware, wifi  # noqa: E402
 from dac.api.common import ApiError  # noqa: E402
 
@@ -33,12 +33,13 @@ class AppTests(unittest.TestCase):
         for target, name, value in (
                 (paths, "CONF", self.dir), (paths, "CONFIG", self.dir / "config"), (paths, "API_KEY", self.dir / "soloist.env"),
                 (paths, "HOTSPOT", self.dir / "hotspot.env"), (apply, "systemctl", self.systemctl), (apply, "CHECK_SECONDS", 0),
-                (common, "INSTALLED_CHECKS", dict.fromkeys(common.INSTALLED_CHECKS, lambda: True)),
+                (sources, "INSTALLED_CHECKS", dict.fromkeys(sources.INSTALLED_CHECKS, lambda: True)), (paths, "UNITS", self.dir),
                 (wifi, "HOTSPOT_REQUEST_FILE", str(self.dir / "request"))):
             patch = unittest.mock.patch.object(target, name, value)
             patch.start()
             self.addCleanup(patch.stop)
         self.box()
+        (self.dir / "spotify-dac-radio.service").touch()
         settings.write_api_key("test-key-1")
 
     def systemctl(self, *args, **kwargs):
@@ -163,6 +164,18 @@ class ServiceTests(AppTests):
         self.assertEqual(self.calls, [])  # it is off
         self.assertEqual(self.post(config.post_config, SPOTIFY_ENABLED="yes")["applied"], ["Spotify on"])
         self.assertEqual(self.calls, ["enable soloist", "restart soloist"])
+
+    def test_the_radio_off_and_on(self):
+        with unittest.mock.patch.object(config.player, "stop_radio", return_value=True) as stop:
+            self.assertEqual(self.post(config.post_config, RADIO_ENABLED="no")["applied"][0], "radio stopped")
+        stop.assert_called_once_with()
+        self.assertEqual(self.calls, ["disable spotify-dac-radio", "stop spotify-dac-radio"])
+        self.box()
+        # its service ended first, so the station is over already
+        with unittest.mock.patch.object(config.player, "radio", unittest.mock.Mock(active=True, stop=lambda: False)):
+            self.assertEqual(self.post(config.post_config, RADIO_ENABLED="no")["applied"][0], "radio stopped")
+        self.post(config.post_config, RADIO_ENABLED="yes")
+        self.assertEqual(self.calls, ["enable spotify-dac-radio", "restart spotify-dac-radio"])
 
     def test_spotify_without_a_key_starts_when_it_gets_one(self):
         self.box(SPOTIFY_ENABLED="no")

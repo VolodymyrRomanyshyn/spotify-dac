@@ -1,3 +1,5 @@
 #!/bin/sh
-[ "$*" = "list sink-inputs" ] && printf 'Sink Input #7\n\tCorked: no\n\tapplication.name = "soloist"\n'
-exit 0
+case "$*" in
+  "list sink-inputs") printf 'Sink Input #7\n\tCorked: no\n\tapplication.name = "soloist"\n' ;;
+  subscribe) exec sleep 3600 ;;
+esac

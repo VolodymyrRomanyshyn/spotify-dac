@@ -1,7 +1,13 @@
 #!/bin/sh
-# Everything runs, but the Soloist update of the app is not running and AirPlay is off.
+# Everything runs, but the Soloist update of the app is not running. AirPlay runs when it was started: the kernel says so.
+events="$FAKEBOX/sys/fs/cgroup/system.slice/spotify-dac-airplay.service/cgroup.events"
 case "$*" in
+  "start spotify-dac-airplay"*) mkdir -p "${events%/*}"; echo "populated 1" > "$events" ;;
+  "stop spotify-dac-airplay"*) rm -f "$events" ;;
+  *"show -p Id,UnitFileState,ActiveState"*)
+    for unit in "$@"; do case $unit in *.service) printf 'Id=%s\nActiveState=active\nUnitFileState=enabled\n\n' "$unit" ;; esac; done ;;
   *is-enabled*) echo enabled ;;
-  *is-active*soloist-update*|*is-active*airplay*) echo inactive; exit 3 ;;
+  *is-active*soloist-update*) echo inactive; exit 3 ;;
   *is-active*) echo active ;;
 esac
+exit 0

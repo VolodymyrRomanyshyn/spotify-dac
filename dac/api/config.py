@@ -7,11 +7,11 @@ import hashlib
 from pathlib import Path
 
 from .. import settings
+from ..player import player
 from . import apply, auth
-from .common import FEATURE_KEYS, ApiError, feature_on, installed, systemctl
+from .common import FEATURE_KEYS, ApiError, feature_on, installed
 
 STATIC = Path(__file__).resolve().parents[2] / "web" / "static"
-APPLY_SERVICES = {"soloist", "spotify-dac-volume"}
 
 
 def editable():
@@ -63,11 +63,10 @@ def post_config(req):
     for source, name in FEATURE_KEYS.items():
         if changes.get(name) == "yes" and not installed(source):
             raise ApiError(409, f"{source} is not installed on this device: run sudo dac settings to add it")
+    played = player.radio.active  # when its service stops, the station is over
     done = apply.save(changes, key).done
-    if changes.get("RADIO_ENABLED") == "no":
-        from .radio import stop_playback  # local import: radio is not needed for the other settings
-        if stop_playback():
-            done.insert(0, "radio stopped")
+    if changes.get("RADIO_ENABLED") == "no" and (player.stop_radio() or played):
+        done.insert(0, "radio stopped")
     if key:
         done.insert(0, "API key saved")
     if changes.get("AIRPLAY_ENABLED") == "yes":
@@ -75,19 +74,6 @@ def post_config(req):
     if changes.get("SPOTIFY_ENABLED") == "yes" and not settings.api_key():
         done.append("Spotify on: add the API key to start it")
     return 200, {"saved": sorted(list(changes) + (["SOLOIST_API_KEY"] if key else [])), "applied": done}
-
-
-def post_apply(req):
-    services = req.json().get("services", [])
-    if not isinstance(services, list) or not services:
-        raise ApiError(400, "services must be a non-empty list")
-    results = {}
-    for name in services:
-        if name not in APPLY_SERVICES:
-            raise ApiError(400, f"{name} can't be restarted from the web UI")
-        ok, detail = systemctl("restart", name)
-        results[name] = "restarted" if ok else detail
-    return 200, {"results": results}
 
 
 def get_features(req):

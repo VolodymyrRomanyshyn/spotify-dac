@@ -30,7 +30,7 @@ became `dac/setup/`, see [structure.md](structure.md).
 
 - **Does:** the box is a speaker in the Spotify app. The app shows the song, cover, artists, position, queue, and has play,
   pause, next, previous, seek.
-- **Uses:** `soloist.service`, `web/api/spotify.py`, `/etc/spotify-dac/soloist.env` (API key, `root:soloist` 640),
+- **Uses:** `soloist.service`, `dac/sources/spotify.py`, `/etc/spotify-dac/soloist.env` (API key, `root:soloist` 640),
   `/var/lib/soloist` (**the Spotify login**), `/var/cache/soloist`. Keys: `SPOTIFY_ENABLED`, `DEVICE_NAME`, `SOLOIST_WS_PORT`,
   `DEFAULT_VOLUME`.
 - **Screens:** Playing, mini player, Settings > Sources, Settings > Name and volume, Status.
@@ -55,7 +55,7 @@ became `dac/setup/`, see [structure.md](structure.md).
 ### 2.3 Internet radio
 
 - **Does:** plays one station from my list, with backup addresses.
-- **Uses:** `web/api/radio.py`, `mpv`, `/etc/spotify-dac/radio.json` (my stations), `/opt/spotify-dac/radio/`
+- **Uses:** `dac/sources/radio.py`, `spotify-dac-radio.service`, `mpv`, `/etc/spotify-dac/radio.json` (my stations), `/opt/spotify-dac/radio/`
   (catalogs of RMF ON and Eska, starter list), `/run/spotify-dac-radio.json` (what should play). Key: `RADIO_ENABLED`.
 - **Screens:** Stations (my list, find new, add, edit, reorder, delete), Playing.
 - **Special cases**
@@ -73,7 +73,7 @@ became `dac/setup/`, see [structure.md](structure.md).
 ### 2.4 AirPlay
 
 - **Does:** the box is an AirPlay speaker named "(device name) AirPlay".
-- **Uses:** `web/api/airplay.py`, `shairport-sync`, `avahi-daemon`. Key: `AIRPLAY_ENABLED` (off unless chosen).
+- **Uses:** `dac/sources/airplay.py`, `shairport-sync`, `avahi-daemon`. Key: `AIRPLAY_ENABLED` (off unless chosen).
 - **Screens:** Playing (on / off), Settings > Sources, Status.
 - **Special cases:** Settings only allows it; it is turned on in the app and **never at boot**. The service that the package
   installs is disabled. "Playing" means a stream of shairport that is not paused.
@@ -93,7 +93,7 @@ A source that is not installed is not offered.
 ### 2.6 One volume
 
 - **Does:** one level for all sources, from the app, the Spotify app or the radio player.
-- **Uses:** `web/api/volume.py`, `/var/lib/spotify-dac/volume.json`, `/run/spotify-dac-level.env` (read by `soloist.service`),
+- **Uses:** `dac/volume.py`, `/var/lib/spotify-dac/volume.json`, `/run/spotify-dac-level.env` (read by `soloist.service`),
   `/run/spotify-dac-volume-started`. Key: `DEFAULT_VOLUME`. **Screens:** Playing, Settings > Name and volume.
 - **Special cases**
   - Every **boot** starts at the default level. A restart of the web service or of Soloist keeps the level in use.

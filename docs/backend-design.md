@@ -1,6 +1,6 @@
 # The new backend and installer
 
-Status: **approved** (2026-12-24, all recommendations of section 11). Phases 0, 1 and 2 are done. The rest is not
+Status: **approved** (2026-12-24, all recommendations of section 11). Phases 0, 1, 2 and 3 are done. The rest is not
 built yet, and the structure below is the goal: today `files/` and `bin/` are still there. What there was before, and what is weak:
 [backend-features.md](backend-features.md) (the numbers in brackets, like (5), are from its list).
 
@@ -239,11 +239,9 @@ Not in this redesign: Bluetooth. It can follow as one new source, from the branc
 
 ## 12. Not known yet
 
-- Whether Soloist reports **every** change as an event. Phase 3 starts with a recording on rpi-2. If something is missing, that part stays
-  with asking, but less often.
 - Whether `soloist setup-api-key` works without a person typing. If not, the key stays on the command line.
 
-Answered since: the hotspot stays on and the setup page opens by itself (tested with a phone in phase 0). rpi-1 is a Pi 4B with a
+Answered since: Soloist reports every change as an event, within milliseconds (a recording on rpi-2). The hotspot stays on and the setup page opens by itself (tested with a phone in phase 0). rpi-1 is a Pi 4B with a
 Topping E30 on USB, a NESPi case with a fan on GPIO 21, and all three sources on.
 
 What phase 1 does differently from the text above:
@@ -257,3 +255,22 @@ What phase 1 does differently from the text above:
 - The cleanup of services from before Soloist (raspotify, librespot) is gone: neither box has them.
 - The box as it was before it had versions comes back only with `sudo dac rollback` in a terminal, not with the button, because its
   settings and stations go back too.
+
+What phase 3 does differently from the text above:
+
+- The remote control of `mpv` is the only way to change the radio: its level in PipeWire stays at 100%, and nothing reads it back.
+- `spotify-dac-volume.service` stays until phase 5, although the app now also sets the DAC to 100% when it appears. So going back to a
+  version before phase 3 needs nothing special.
+- The stations stay in `/etc/spotify-dac/radio.json` until phase 4, when the state gets its new folder.
+- The routes stay in `dac/api/`; `api/playing.py` has those of the player.
+- For 3 seconds after Spotify starts here, its own level is still answered with the saved one: Soloist reports that level like any other.
+
+Measured on rpi-2 (Pi 3B+), before and after phase 3:
+
+| | before | after |
+|---|---|---|
+| a station starts | 4.2 s (one station) | 1.1 to 1.9 s |
+| the status page | 1.2 s | 0.2 s |
+| `/api/now` | 170 ms | 10 ms on an open connection, 30 ms on a new one |
+| the web server, app open | 17% of one core | 2 to 3% |
+| the web server, nobody asks | 31% (it asked the sources) | below 1% |

@@ -11,13 +11,16 @@ USES = {
     "soloist": ((), ("DEVICE_NAME", "SOLOIST_WS_PORT", "SOLOIST_API_KEY")),
     "nespi-fan": (("bin/nespi-fan",), ("GPIO_CHIP", "FAN_PIN", "FAN_TEMP_ON", "FAN_TEMP_OFF", "FAN_STARTUP_SECONDS", "FAN_POLL_SECONDS")),
     "nespi-power": (("bin/nespi-power",), ("GPIO_CHIP", "POWER_PIN", "RESET_PIN", "LED_PIN", "POWER_EN_PIN", "HOLD_SECONDS", "SYNC_SECONDS",
-                                          "UPDATE_TIMEOUT_MINUTES", "ENABLE_RESET", "UPDATE_TRIGGER", "SAFE_SHUTDOWN")),
+                                          "UPDATE_TIMEOUT_MINUTES", "ENABLE_RESET", "UPDATE_TRIGGER", "SAFE_SHUTDOWN", "SOLOIST_WS_PORT")),
     "spotify-dac-netwatch": ((ALL,), ("HOTSPOT_FALLBACK_SECONDS",)),
     "spotify-dac-web": ((ALL,), ("WEB_PORT",)),
+    # Nothing of its own version, so a station goes on during an update. After the web interface: one from before this service
+    # existed has its own mpv at the same socket, and would take the level of this one (100%) for a change by the user.
+    "spotify-dac-radio": ((), ()),
 }
 # how the messages call them
 NAMES = {"soloist": "Soloist (Spotify)", "nespi-fan": "The fan of the case", "nespi-power": "The power switch of the case",
-         "spotify-dac-netwatch": "The network watcher", "spotify-dac-web": "The app"}
+         "spotify-dac-radio": "The internet radio", "spotify-dac-netwatch": "The network watcher", "spotify-dac-web": "The app"}
 VOLUME = "spotify-dac-volume"
 SOUND_FILES = ("/etc/pipewire/", "/etc/wireplumber/")
 SOUND = "sound"  # PipeWire and WirePlumber in the session of the user "soloist"
@@ -33,6 +36,8 @@ def wanted(values):
     at_boot = values["UPDATE_TRIGGER"] == "boot"
     enabled = {
         "soloist": yes("SPOTIFY_ENABLED"),
+        # a version from before this service may be the one to go back to
+        "spotify-dac-radio": yes("RADIO_ENABLED") and (paths.UNITS / "spotify-dac-radio.service").exists(),
         VOLUME: True,
         "spotify-dac-web": True,
         "spotify-dac-setup": True,
@@ -104,7 +109,7 @@ def to_restart(old, new, changed_files, changed_settings):
                 or parts and (old is None or old != new and (ALL in parts or source.digest(old, parts) != source.digest(new, parts)))):
             names.add(name)
     if any(path.startswith(SOUND_FILES) for path in changed_files):
-        names |= {SOUND, "soloist"}
+        names |= {SOUND, "soloist", "spotify-dac-radio"}
     if (SOUND in names or f"/etc/systemd/system/{VOLUME}.service" in changed_files or "DAC_SINK_PATTERN" in changed_settings):
         names.add(VOLUME)
     return names
@@ -124,7 +129,7 @@ def apply(box, restart):
             run("systemctl", action, f"{name}.service")
     running = wanted(values)[1]
     start = {name for name, action in todo if action == "start"}
-    for name in USES:  # the web interface is the last one
+    for name in USES:  # in this order
         if name in running and name in restart | start and not (name == "soloist" and box.reboot):
             box.screen.doing(f"starting {name}")
             run("systemctl", "restart", f"{name}.service")

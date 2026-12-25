@@ -5,8 +5,9 @@ receiver. The receiver is never started at boot: the user turns it on in the app
 """
 import pwd
 
+from .. import settings
 from . import spotify
-from .common import systemctl, SOLOIST_CTL, SOLOIST_USER, ApiError, installed, read_config, run
+from .common import systemctl, SOLOIST_CTL, SOLOIST_USER, ApiError, installed, run
 
 UNIT = "spotify-dac-airplay.service"
 
@@ -51,23 +52,14 @@ def set_volume(percent):
     return changed
 
 
-def set_enabled(on):
-    """Settings: AirPlay allowed or not. Not allowed also stops the receiver."""
-    if on:
-        return "AirPlay allowed: turn it on from Home"
-    ok, detail = systemctl("stop", UNIT)
-    return "AirPlay off" if ok else f"AirPlay did not stop: {detail}"
-
-
 def get_airplay(req):
-    cfg = read_config()
     active = is_active()
     return 200, {
         "installed": installed("airplay"),
-        "enabled": cfg.get("AIRPLAY_ENABLED") == "yes",
+        "enabled": settings.is_on("AIRPLAY_ENABLED"),
         "active": active,
         "playing": playing() if active else False,
-        "name": (cfg.get("DEVICE_NAME") or "DAC") + " AirPlay",
+        "name": settings.current()["DEVICE_NAME"] + " AirPlay",
     }
 
 
@@ -77,7 +69,7 @@ def post_airplay(req):
     if not isinstance(on, bool):
         raise ApiError(400, "on must be true or false")
     if on:
-        if read_config().get("AIRPLAY_ENABLED") != "yes":
+        if not settings.is_on("AIRPLAY_ENABLED"):
             raise ApiError(409, "AirPlay is not allowed: turn it on in Settings first")
         from .radio import stop_playback  # local import: radio imports this module
         stop_playback()

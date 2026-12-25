@@ -7,7 +7,7 @@ import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-os.environ.setdefault("SPOTIFY_DAC_CONFIG", "/nonexistent/config-for-tests")
+os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
 from dac.api import airplay, radio, spotify  # noqa: E402
 from dac.api.common import ApiError  # noqa: E402
@@ -187,7 +187,7 @@ class QueueTests(unittest.TestCase):
                     unittest.mock.patch.object(radio, "_soloist_user"), \
                     unittest.mock.patch.object(radio, "_stop_current"), \
                     unittest.mock.patch.object(radio, "stop_playback"), \
-                    unittest.mock.patch.object(airplay, "read_config", return_value={"AIRPLAY_ENABLED": "yes"}), \
+                    unittest.mock.patch.object(airplay.settings, "is_on", return_value=True), \
                     unittest.mock.patch.object(module, "run", pause), self.assertRaises(ApiError):
                 handler(unittest.mock.Mock(json=lambda body=body: body))
         self.assertEqual(ended, [True, True])

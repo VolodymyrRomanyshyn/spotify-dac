@@ -7,7 +7,7 @@ The updater records each install run in RESULT_FILE, so the page can show the pr
 import re
 from pathlib import Path
 
-from .common import ApiError, installed, read_config, run
+from .common import ApiError, feature_on, run
 
 UPDATER = "/usr/local/sbin/dac-update"
 STATE_DIR = Path("/var/lib/spotify-dac")
@@ -90,7 +90,7 @@ def update_running():
 
 def available():
     """The Soloist section shows only when Spotify is turned on and Soloist is installed."""
-    return read_config().get("SPOTIFY_ENABLED") == "yes" and installed("spotify")
+    return feature_on("spotify")
 
 
 def get_soloist(req):

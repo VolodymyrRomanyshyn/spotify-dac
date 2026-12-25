@@ -1,82 +1,19 @@
-"""Unit tests for the web API checks and the config file writer. No Pi needed: python3 -m unittest discover -s tests"""
+"""Unit tests for the web API checks. No Pi needed: python3 -m unittest discover -s tests"""
 import json
 import os
-import shutil
-import stat
-import subprocess
 import sys
 import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
 
-# the config and secret files live in a temporary folder during the tests
-_TMP = tempfile.mkdtemp(prefix="dac-tests-")
-os.environ["SPOTIFY_DAC_CONFIG"] = str(Path(_TMP) / "config")
-os.environ["SPOTIFY_DAC_SECRET"] = str(Path(_TMP) / "soloist.env")
+os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dac.api import auth, common, config  # noqa: E402
+from dac.api import auth  # noqa: E402
 from dac.api import radio  # noqa: E402
 from dac.api.common import ApiError  # noqa: E402
 from dac.setup.steps import BootConfig  # noqa: E402
-
-
-class DeviceNameTests(unittest.TestCase):
-    def test_accepts_plain_names(self):
-        self.assertEqual(config._name("Living Room"), "Living Room")
-        self.assertEqual(config._name("RPI-PI-DAC+"), "RPI-PI-DAC+")
-
-    def test_rejects_names_that_break_the_config_file(self):
-        for bad in ["Kitchen\n", 'a"b', "a$b", "", "x" * 40, "tab\there"]:
-            with self.subTest(bad=bad):
-                with self.assertRaises(ValueError):
-                    config._name(bad)
-
-
-class ApiKeyTests(unittest.TestCase):
-    def test_key_must_match_the_whole_value(self):
-        self.assertIsNotNone(config.KEY.fullmatch("abcdefgh12345"))
-        self.assertIsNone(config.KEY.fullmatch("abcdefgh\n"))
-        self.assertIsNone(config.KEY.fullmatch('abc"defgh'))
-
-    def test_key_file_is_private(self):
-        config._save_api_key("abcdefgh12345")
-        mode = stat.S_IMODE(os.stat(config.SECRET_FILE).st_mode)
-        self.assertEqual(mode, 0o640)
-        self.assertIn('SOLOIST_API_KEY="abcdefgh12345"', config.SECRET_FILE.read_text())
-        self.assertTrue(config.api_key_set())
-
-
-class ConfigWriteTests(unittest.TestCase):
-    def setUp(self):
-        # set here too: another test file may have imported the module first, with its own path
-        patch = unittest.mock.patch.object(common, "CONFIG_FILE", Path(_TMP) / "config")
-        patch.start()
-        self.addCleanup(patch.stop)
-        common.CONFIG_FILE.write_text('DEVICE_NAME="Old"\nCASE="nespi"\n', encoding="utf-8")
-
-    def test_changes_one_key_and_keeps_the_rest(self):
-        common.write_config({"DEVICE_NAME": "Kitchen"})
-        lines = common.CONFIG_FILE.read_text().splitlines()
-        self.assertIn('DEVICE_NAME="Kitchen"', lines)
-        self.assertIn('CASE="nespi"', lines)
-        self.assertEqual(len(lines), 2)
-
-    def test_adds_a_new_key(self):
-        common.write_config({"DEFAULT_VOLUME": "30"})
-        self.assertIn('DEFAULT_VOLUME="30"', common.CONFIG_FILE.read_text().splitlines())
-
-    def test_refuses_values_bash_would_misread(self):
-        for bad in ['a"b', "a$b", "a`b", "a\nb", "a\\b"]:
-            with self.subTest(bad=bad):
-                with self.assertRaises(ApiError):
-                    common.write_config({"DEVICE_NAME": bad})
-        self.assertEqual(common.CONFIG_FILE.read_text(), 'DEVICE_NAME="Old"\nCASE="nespi"\n')
-
-    def test_round_trip_reads_back_the_same_value(self):
-        common.write_config({"DEVICE_NAME": "Living Room 2"})
-        self.assertEqual(common.read_config()["DEVICE_NAME"], "Living Room 2")
 
 
 class PasswordTests(unittest.TestCase):
@@ -197,28 +134,6 @@ class StationSaveTests(unittest.TestCase):
             self.assertEqual(json.loads(target.read_text(encoding="utf-8"))[0]["id"], "a")
             backups = list(Path(tmp).glob("radio.json.bak-*"))
             self.assertEqual(len(backups), 1)
-
-
-class ConfigValueTests(unittest.TestCase):
-    def check(self, key, value):
-        validator, _ = config.EDITABLE[key]
-        return validator(value)
-
-    def test_whole_number_ranges(self):
-        self.assertEqual(self.check("DEFAULT_VOLUME", 30), "30")
-        self.assertEqual(self.check("DEFAULT_VOLUME", "0"), "0")
-        for bad in [101, -1, "abc", True, 2.5]:
-            with self.subTest(bad=bad):
-                with self.assertRaises(ValueError):
-                    self.check("DEFAULT_VOLUME", bad)
-
-    def test_yes_no_and_accent(self):
-        self.assertEqual(self.check("AIRPLAY_ENABLED", "yes"), "yes")
-        with self.assertRaises(ValueError):
-            self.check("AIRPLAY_ENABLED", "true")
-        self.assertEqual(self.check("ACCENT_COLOR", "teal"), "teal")
-        with self.assertRaises(ValueError):
-            self.check("ACCENT_COLOR", "pink")
 
 
 class BootConfigTests(unittest.TestCase):

@@ -1,16 +1,17 @@
 # Answers file for unattended installs:  sudo ./install.sh --config my.conf
 # Copy to my.conf (gitignored), fill in, keep it private - it holds your API key.
 
+# 1-32 characters: letters, digits, space, - _ +
 DEVICE_NAME="Living Room"
 
 # What this box plays: Spotify (Soloist, needs the API key below) and/or internet radio
 # (the station list lives in the app).
 SPOTIFY_ENABLED="yes"
 RADIO_ENABLED="yes"
-# AirPlay receiver (shairport-sync). Off by default; the Home page starts and stops it, never at boot.
+# AirPlay receiver (shairport-sync). Off by default; the Playing screen starts and stops it, never at boot.
 AIRPLAY_ENABLED="no"
 
-# Wi-Fi hotspot "volodymyr-pi-dac-2" (the device name): starts when there is no network, or by holding reset 5 s.
+# Wi-Fi hotspot with the name of the box: starts when there is no network, or by holding reset 5 s.
 # Off by default. The password is set in the installer or on the Wi-Fi page (never stored here).
 HOTSPOT_ENABLED="no"
 HOTSPOT_FALLBACK_SECONDS="60"        # 60-300: seconds without any network before the hotspot starts
@@ -19,8 +20,8 @@ HOTSPOT_FALLBACK_SECONDS="60"        # 60-300: seconds without any network befor
 AUDIO_OUTPUT="usb"
 AUDIO_HAT_OVERLAY=""                # iqaudio-dacplus | hifiberry-dacplus (also PiFi DAC+) | hifiberry-dac | hifiberry-digi (PiFi Digi+)
 
-# Case: nespi = RetroFlag NESPi Case+, none. Only with a USB card - a HAT takes
-# the GPIO pins, so CASE and FAN_ENABLED are forced off for any HAT.
+# Case: nespi = RetroFlag NESPi Case+, none. With a sound card on the GPIO pins the case uses other pins:
+# POWER_PIN="17", RESET_PIN="27" and FAN_PIN="22" are the defaults then.
 CASE="nespi"
 FAN_ENABLED="yes"
 # yes: the power switch and buttons work (safe shutdown) | no: the case stays powered, switch ignored
@@ -36,7 +37,7 @@ APT_UPGRADE_AFTER_DAYS="7"          # 0 = every time the update runs
 # Shared volume used until a level is first set (0-100)
 DEFAULT_VOLUME="25"
 
-# Web interface: HTTPS on WEB_PORT, for the Home, Radio, Status and Settings pages
+# The app: HTTPS on WEB_PORT
 WEB_PORT="8443"
 WEB_USE_PASSWORD="yes"              # no: anyone on your network can change the settings
 WEB_PASSWORD=""                     # read from this file only; the web UI stores a hash

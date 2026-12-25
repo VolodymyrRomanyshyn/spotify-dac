@@ -1,20 +1,14 @@
-"""Shared helpers for the web API: errors, requests, commands and the config file."""
-import contextlib
-import fcntl
+"""Shared helpers for the web API: errors, requests and commands."""
 import json
-import os
-import re
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
-CONFIG_FILE = Path(os.environ.get("SPOTIFY_DAC_CONFIG", "/etc/spotify-dac/config"))
+from .. import settings
+
 SOLOIST_CTL = ["soloist", "ctl", "-w", "127.0.0.1:9090"]
 SOLOIST_USER = "soloist"
 MAX_BODY = 16 * 1024
-
-_CONFIG_LINE = re.compile(r'^([A-Z_][A-Z0-9_]*)="(.*)"$')
 
 
 class ApiError(Exception):
@@ -66,64 +60,6 @@ def run(args, timeout=10):
     return done.returncode, done.stdout, done.stderr
 
 
-def read_config():
-    """All KEY="value" lines of the config file as a dict. Other lines are ignored."""
-    values = {}
-    try:
-        lines = CONFIG_FILE.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return values
-    for line in lines:
-        match = _CONFIG_LINE.match(line.strip())
-        if match:
-            values[match.group(1)] = match.group(2)
-    return values
-
-
-_UNSAFE_VALUE = re.compile(r'["\\$`\r\n]')  # the config file is read by bash: no quotes, $, backticks or newlines
-
-
-@contextlib.contextmanager
-def _config_lock():
-    """Two saves at once must not overwrite each other: one lock around each read-change-write."""
-    lock_path = CONFIG_FILE.with_name(CONFIG_FILE.name + ".lock")
-    with open(lock_path, "a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-
-
-def write_config(updates):
-    """Set the given keys in the config file, keeping every other line. Written atomically, under a lock."""
-    for key, value in updates.items():
-        if _UNSAFE_VALUE.search(str(value)):
-            raise ApiError(400, f"{key} has characters the config file cannot hold")
-    with _config_lock():
-        try:
-            lines = CONFIG_FILE.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            lines = []
-        seen = set()
-        out = []
-        for line in lines:
-            match = _CONFIG_LINE.match(line.strip())
-            if match and match.group(1) in updates:
-                out.append(f'{match.group(1)}="{updates[match.group(1)]}"')
-                seen.add(match.group(1))
-            else:
-                out.append(line)
-        for key, value in updates.items():
-            if key not in seen:
-                out.append(f'{key}="{value}"')
-        fd, tmp = tempfile.mkstemp(dir=str(CONFIG_FILE.parent), prefix=".config-")
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(out) + "\n")
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, CONFIG_FILE)
-
-
 def systemctl(*args, timeout=60):
     """Runs systemctl. Returns (True, "") on success, or (False, what systemctl said)."""
     rc, out, err = run(["systemctl", *args], timeout=timeout)
@@ -131,7 +67,6 @@ def systemctl(*args, timeout=60):
 
 
 FEATURE_KEYS = {"spotify": "SPOTIFY_ENABLED", "radio": "RADIO_ENABLED", "airplay": "AIRPLAY_ENABLED"}
-FEATURE_DEFAULTS = {"spotify": "yes", "radio": "yes", "airplay": "no"}  # AirPlay is only on when chosen
 
 
 # A source is only offered when the installer put its parts on this device.
@@ -148,5 +83,5 @@ def installed(name):
 
 
 def feature_on(name):
-    """Whether a source is installed and turned on (the default applies when the setting is missing)."""
-    return installed(name) and read_config().get(FEATURE_KEYS[name], FEATURE_DEFAULTS[name]) == "yes"
+    """Whether a source is installed and turned on."""
+    return installed(name) and settings.is_on(FEATURE_KEYS[name])

@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """RetroFlag NESPi Case+ power/reset/LED controller (libgpiod v2 API).
 
-Power switch OFF  -> LED blinks, run dac-update (when UPDATE_TRIGGER=poweroff), then:
-  POWEROFF_MODE=hardcut  (the mode the installer uses): stop soloist, sync, remount all
-                          filesystems read-only, then drive POWER_EN low -> case cuts power.
-  POWEROFF_MODE=graceful (no longer offered by the installer): systemctl poweroff; the kernel
-                          gpio-poweroff overlay drives POWER_EN low at the very end of shutdown.
+Power switch OFF  -> LED blinks, run dac-update (when UPDATE_TRIGGER=poweroff), stop soloist, sync, remount all
+                     filesystems read-only, then drive POWER_EN low -> case cuts power.
 Reset button      -> quick press (released before 5s): LED blinks, then reboot.
                      Hold for 5s: LED goes solid and the device hotspot is requested
                      (dac-netwatch starts it when it sees HOTSPOT_REQUEST_FILE).
@@ -195,7 +192,6 @@ class Controller:
         self.update_timeout = env_int("UPDATE_TIMEOUT_MINUTES", 30) * 60
         self.enable_reset = env_str("ENABLE_RESET", "yes") == "yes"
         self.update_on_poweroff = env_str("UPDATE_TRIGGER", "poweroff") == "poweroff"
-        self.mode = env_str("POWEROFF_MODE", "hardcut")
 
         self.buttons = gpiod.request_lines(
             self.chip,
@@ -209,13 +205,10 @@ class Controller:
                 )
             },
         )
-        outputs = {self.led_pin: gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)}
-        if self.mode == "hardcut":
-            # in graceful mode the gpio-poweroff overlay owns this pin
-            outputs[self.enable_pin] = gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)
+        outputs = {(self.led_pin, self.enable_pin): gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)}
         self.outputs = gpiod.request_lines(self.chip, consumer="nespi-outputs", config=outputs)
         self.led = Led(self.outputs, self.led_pin)
-        log(f"Ready (mode={self.mode}, update_on_poweroff={self.update_on_poweroff}, reset={self.enable_reset})")
+        log(f"Ready (update_on_poweroff={self.update_on_poweroff}, reset={self.enable_reset})")
 
     def pressed(self, pin: int) -> bool:
         return self.buttons.get_value(pin) == Value.INACTIVE  # active low
@@ -231,13 +224,6 @@ class Controller:
             run_cmd([UPDATER, "--trigger", "poweroff"], timeout=self.update_timeout)
         else:
             log("Updates on power off disabled")
-
-        if self.mode == "graceful":
-            log("Graceful poweroff (gpio-poweroff overlay cuts power at the end)")
-            self.led.blink(0.15)
-            run_cmd(["systemctl", "poweroff"])
-            time.sleep(120)
-            return
 
         log("Stopping soloist and syncing")
         self.led.blink(0.15)

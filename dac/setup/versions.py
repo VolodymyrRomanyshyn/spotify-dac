@@ -11,8 +11,8 @@ import json
 import os
 import shutil
 
-from .. import paths
-from . import files, services, source
+from .. import files, paths
+from . import services, source
 from .engine import SetupError
 
 PROGRAMS = ("dac", "dac-update", "dac-status", "dac-sink-volume", "dac-netwatch", "dac-backup", "nespi-power", "nespi-fan")

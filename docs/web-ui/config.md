@@ -57,16 +57,29 @@ Soloist:
 - An update counts as done only when Soloist runs again. The updater records it in `/var/lib/spotify-dac/soloist.update`.
 
 **Automatic updates:** Soloist after 1-89 days (`SOLOIST_UPDATE_AFTER_DAYS`), system packages after 0-365 days
-(`APT_UPGRADE_AFTER_DAYS`). When they run (at power off, at boot, never) is chosen in the installer.
+(`APT_UPGRADE_AFTER_DAYS`). When they run (at power off, at boot, never) is chosen in the installer. Without a case
+they run at boot, because there is no switch that could start them; a case that is turned on brings them back to power off.
 
 ## Case and pins
 
 - **Case:** RetroFlag NESPi Case+, or none. With the case: the pins of the power switch, the reset button and the LED.
   Power enable is shown only; the installer sets it.
 - **Fan** on a GPIO pin: on or off, and its pin.
+- Both can be turned on at any time: their programs are on every box.
 - Pins are 0-27, each used once, and not one of the pins of the sound card. They are saved together with **Save**, because
-  they are checked against each other. The services that use them restart.
+  they are checked against each other. The services that use them restart. When one does not start, for example because
+  something else uses the pin, the settings from before come back and the screen says so.
+- **No case:** the program of the case goes on until the box is switched off, because it holds the pin that keeps the case powered.
 - The sound card is changed with the installer.
+
+## Where a setting is defined
+
+`dac/settings.py` has the one list: default, what is allowed, and the part of the app that changes it. It is the only code that
+reads and writes `/etc/spotify-dac/config`. `dac/setup/services.py` says which service follows which setting; the app
+(`dac/api/apply.py`) and the installer both use it.
+
+A new setting is added in the list, and in `USES` when a running service has to be restarted for it. `tests/test_settings_app.py`
+fails when a program uses a key that is not in the list, or another default.
 
 ## Requests
 

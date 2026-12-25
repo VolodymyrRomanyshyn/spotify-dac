@@ -9,8 +9,7 @@ import json
 import os
 import time
 
-from .. import paths
-from . import files
+from .. import files, paths
 
 START_SECONDS = 20    # from the button until the setup has its lock
 FINISH_SECONDS = 600  # after a power cut in the middle of the switch, the next start of the box finishes it

@@ -9,27 +9,13 @@ import time
 import traceback
 from pathlib import Path
 
-CONFIG = os.environ.get("SPOTIFY_DAC_CONFIG", "/etc/spotify-dac/config")
 TICK_SECONDS = 5
 HOTSPOT_REQUEST_FILE = "/run/spotify-dac-hotspot-request"  # written by nespi-power on a 5-second reset hold
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the version this program belongs to
+from dac import settings  # noqa: E402
 from dac.api import captive, wifi  # noqa: E402
 from dac.api.wifi import FileStore  # noqa: E402
-
-
-def fallback_seconds():
-    """HOTSPOT_FALLBACK_SECONDS from the config, 60 to 300; the default when missing or out of range."""
-    try:
-        with open(CONFIG, encoding="utf-8") as handle:
-            for line in handle:
-                if line.startswith("HOTSPOT_FALLBACK_SECONDS="):
-                    value = int(line.split("=", 1)[1].strip().strip('"'))
-                    if wifi.valid_fallback(value):
-                        return value
-    except (OSError, ValueError):
-        pass
-    return wifi.FALLBACK_DEFAULT
 
 
 def hotspot_requested():
@@ -41,13 +27,13 @@ def hotspot_requested():
 
 
 def make_watcher(service):
-    watcher = wifi.Watcher(service, fallback_seconds=fallback_seconds())
+    watcher = wifi.Watcher(service, fallback_seconds=service.fallback_seconds)
     watcher.setup_page_used = lambda: captive.last_used
     return watcher
 
 
 def main():
-    service = wifi.WifiService(wifi.NmcliWifi(), fallback_seconds(), store=FileStore())
+    service = wifi.WifiService(wifi.NmcliWifi(), int(settings.current()["HOTSPOT_FALLBACK_SECONDS"]), store=FileStore())
     watcher = make_watcher(service)
     setup_page = captive.CaptiveServer()
     last_error = None

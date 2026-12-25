@@ -3,8 +3,7 @@ import re
 import shutil
 import subprocess
 
-from .. import paths, settings
-from . import files
+from .. import files, paths, settings
 
 TITLE = "Spotify DAC installer"
 HATS = [("iqaudio-dacplus", "IQaudIO DAC+ / Raspberry Pi DAC+ (on the GPIO pins)"),
@@ -52,11 +51,11 @@ def ask_setting(values, key, text):
     """Asks until the answer is allowed."""
     while True:
         answer = ask(text, values[key])
-        wrong = settings.SETTINGS[key][1](answer) or ("has a character that cannot be stored" if settings.UNSAFE.search(answer) else None)
-        if not wrong:
+        hint = settings.not_allowed(key, answer)
+        if not hint:
             values[key] = answer
             return
-        message(f"That does not work: it {wrong}.")
+        message(f"That does not work. It must be {hint}.")
 
 
 def ask_pin(values, key, text):
@@ -90,6 +89,7 @@ def ask_all(box):
             if values[key].isdigit() and int(values[key]) in settings.HAT_PINS:
                 values[key] = free[key]
 
+    before = values["CASE"]
     values["CASE"] = menu("Case:", values["CASE"], [("nespi", "RetroFlag NESPi Case+ (power switch, reset button, LED, fan)"), ("none", "Another case, or none")])
     if values["CASE"] == "nespi":
         values["SAFE_SHUTDOWN"] = yes_no("Use the power switch and the buttons of the case?\n(no: the case stays powered, and updates run when the box starts)", values["SAFE_SHUTDOWN"])
@@ -103,7 +103,7 @@ def ask_all(box):
         ask_pin(values, "FAN_PIN", "Fan")
 
     if values["CASE"] == "nespi" and values["SAFE_SHUTDOWN"] == "yes":
-        values["UPDATE_TRIGGER"] = menu("When do the updates of Soloist and of the system packages run?", values["UPDATE_TRIGGER"] or "poweroff", [
+        values["UPDATE_TRIGGER"] = menu("When do the updates of Soloist and of the system packages run?", values["UPDATE_TRIGGER"] if before == "nespi" else "poweroff", [
             ("poweroff", "When the box is switched off"), ("boot", "When the box is switched on"), ("none", "Only when Soloist is too old to run")])
     else:
         values["UPDATE_TRIGGER"] = "boot"

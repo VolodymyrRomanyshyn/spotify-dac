@@ -1,4 +1,4 @@
-"""Every path of an installed box, once. The setup code uses this list; the web interface follows."""
+"""Every path of an installed box, once. The setup and the settings use this list; the rest of the web interface follows."""
 import os
 from pathlib import Path
 

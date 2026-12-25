@@ -2,7 +2,7 @@
 import time
 
 from .. import paths, settings
-from . import files, source
+from . import source
 from .engine import SetupError
 
 ALL = "."  # reads files of its version while it runs: it must never stay with a version that is removed later
@@ -25,10 +25,6 @@ CHECK_SECONDS = 60
 STABLE_ROUNDS = 3  # a program that stops right after its start is running for a moment too
 
 
-def has_key():
-    return settings.parse(files.read(paths.API_KEY) or "").get("SOLOIST_API_KEY", "") != ""
-
-
 def wanted(values):
     """({service: starts with the box}, the services that run now)"""
     def yes(key):
@@ -48,7 +44,7 @@ def wanted(values):
         "spotify-dac-airplay": False,   # started in the app, never with the box
         "shairport-sync": False,        # the receiver of the package; ours is spotify-dac-airplay
     }
-    running = [name for name in USES if enabled[name] and (name != "soloist" or has_key())]
+    running = [name for name in USES if enabled[name] and (name != "soloist" or settings.api_key())]
     return enabled, running
 
 
@@ -79,6 +75,26 @@ def problems(box, values):
     return found
 
 
+def follow(old, new, changed):
+    """What the services do after the app has changed settings: [(service, "enable", "disable", "start", "stop" or "restart")].
+    old, new: every setting before and after; changed: the names of those that changed, with SOLOIST_API_KEY."""
+    before, enabled, running = wanted(old)[0], *wanted(new)
+    todo = [(name, "enable" if on else "disable") for name, on in enabled.items() if on != before[name]]
+    # nespi-power holds the pin that keeps the case powered: it goes on until the box is switched off
+    todo += [(name, "stop") for name in USES if before[name] and not enabled[name] and name != "nespi-power"]
+    if old["AIRPLAY_ENABLED"] == "yes" and new["AIRPLAY_ENABLED"] == "no":
+        todo.append(("spotify-dac-airplay", "stop"))
+    again = [name for name in USES if name in running and before[name] and changed & set(USES[name][1])]
+    if {"nespi-fan", "nespi-power"} <= set(again):  # they may exchange a pin: it has to be free first
+        todo.append(("nespi-fan", "stop"))
+    for name in ("nespi-power", *(name for name in USES if name != "nespi-power")):
+        if name in again:
+            todo.append((name, "restart"))
+        elif name in running and not before[name]:
+            todo.append((name, "start"))
+    return todo
+
+
 def to_restart(old, new, changed_files, changed_settings):
     """The services that a change touches. old, new: folders of versions; old is None on a box without versions."""
     names = set()
@@ -95,7 +111,7 @@ def to_restart(old, new, changed_files, changed_settings):
 
 def apply(box, restart):
     """Turns on, off and restarts what is needed, with the settings on the disk."""
-    values = box.settings_now()
+    values = settings.current()
     run = box.commands.run
     run("systemctl", "daemon-reload")
     if SOUND in restart:
@@ -135,7 +151,7 @@ def not_working(box, names):
         if state(box, name, "is-active") != "active":
             return name, f"{NAMES[name]} does not start."
     if "spotify-dac-web" in names:
-        port = box.settings_now()["WEB_PORT"]
+        port = settings.current()["WEB_PORT"]
         for path, right in (("/", ("200",)), ("/api/device", ("200", "401"))):  # 401: it wants the password
             code = box.commands.run("curl", "-sk", "--max-time", "10", "-o", "/dev/null", "-w", "%{http_code}",
                                     f"https://127.0.0.1:{port}{path}", timeout=20)[1]

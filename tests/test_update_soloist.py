@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.environ.setdefault("SPOTIFY_DAC_CONFIG", "/nonexistent/config-for-tests")
+os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
 from dac.api import soloist  # noqa: E402
 from dac.api.common import ApiError  # noqa: E402

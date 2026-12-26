@@ -5,7 +5,7 @@
 const live = (function () {
   const FAST_MS = 5000, SLOW_MS = 10000, STATUS_MS = 300000, ANSWER_MS = 20000;
   const BACK_MS = 8000;         // a question to a box that restarts: one that got lost must not hold up the next for long
-  const APP_MS = 30000, RESTART_MS = 180000;  // a restart of the app, and of the box, takes less than this
+  const APP_MS = 30000, RESTART_MS = 180000, OFF_MS = 3600000;  // a restart of the app, of the box, and switching off take less than this
   const GONE_MS = 2000;         // a box that does not answer has no work with it
   const SILENCE_MS = 40000;     // the box says something every 15 seconds; after this the connection is dead
   const RETRY_MS = 60000;       // until the next try, when the box has refused the connection
@@ -21,7 +21,7 @@ const live = (function () {
     source: null,       // what the Playing screen shows; the user changes it, and it is what plays when the screen opens
     lastActive: null,   // the source that played last while the app was open
     status: null,       // the last answer of /api/status
-    leaving: null,      // {what: "off", "restart" or "app", at}: the box has said that it goes, and is not back yet
+    leaving: null,      // {what, at}: the box has said that it goes (dac/api/leaving.py), and is not back yet
   };
   const listeners = [];
   let spotifyAt = 0;            // when the track position was read; it moves on by itself between answers
@@ -103,8 +103,8 @@ const live = (function () {
     mine.onerror = lost;
     hear("ping");
     hear("leaving", function (what) {
-      state.leaving = { what, at: Date.now() };
-      leavingBy = mine;
+      state.leaving = what && { what, at: Date.now() };  // null: it stays after all
+      leavingBy = what && mine;
     });
     hear("now", function (now, late) {
       // the user has just changed something: the page shows that already, and asks when it is done
@@ -284,9 +284,12 @@ const live = (function () {
   // What the user is told while the box is not there: null, or {title, text} for the whole screen, or {line, bad} above the page.
   function absence() {
     const { online, leaving } = state, since = leaving ? Date.now() - leaving.at : 0;
-    if (leaving && leaving.what === "off") {
-      return online ? { title: "Switching off", text: "Updates that are due are installed first. That can take a few minutes.", busy: true }
-        : { title: "Switched off", text: "This page comes back when the box is on again." };
+    // the connection may be lost for a while: only the box knows when it is off
+    if (leaving && leaving.what === "switching-off" && (online || since < OFF_MS)) {
+      return { title: "Switching off", text: "Updates that are due are installed first. That can take a few minutes.", busy: true };
+    }
+    if (leaving && (leaving.what === "off" || leaving.what === "switching-off")) {
+      return { title: "Switched off", text: "Wait 10 seconds before you unplug it. This page comes back when the box is on again." };
     }
     if (leaving && leaving.what === "restart") {
       return since < RESTART_MS ? { title: "Restarting", text: "This takes about a minute. The page comes back by itself.", busy: true }
@@ -398,6 +401,6 @@ const live = (function () {
     onDevice(listener) { deviceListeners.push(listener); },
     listening() { return !!stream; },
     setFast(on) { const was = fast; fast = on; if (on && !was && !stream) refresh(); },
-    stop() { stopped = true; hide(); },
+    stop() { stopped = true; state.leaving = leavingBy = null; hide(); },  // the box answers: it wants a password
   };
 })();

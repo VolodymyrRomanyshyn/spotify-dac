@@ -23,6 +23,8 @@ EnvironmentFile=/etc/spotify-dac/config
 ExecStart=/usr/bin/python3 -B /opt/spotify-dac/current/dac/server.py --host 0.0.0.0 --port ${WEB_PORT} \
   --cert /etc/spotify-dac/web/cert.pem --key /etc/spotify-dac/web/key.pem
 Restart=on-failure
+# it needs a second. A program that it still waits for must not hold up the end of the box: Soloist is stopped after it
+TimeoutStopSec=8
 RestartSec=5
 
 [Install]

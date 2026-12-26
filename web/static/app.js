@@ -101,6 +101,7 @@
   away.addEventListener("close", function () { drawAbsence(); });
   document.body.append(away);
   function drawAbsence() {
+    if (signingIn) return;  // it would lie over the sign-in form
     const absence = live.absence(), covers = !!(absence && absence.title);
     $("offline").hidden = !absence || covers;
     if (absence && !covers) {

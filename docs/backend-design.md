@@ -414,11 +414,17 @@ reach the Pi". Now the box says that it goes, and why, as the last message over 
 
 | | how the web server knows it | what the page shows |
 |---|---|---|
-| the switch of the case | `nespi-power` stops nothing until the power is cut, so it leaves a note (`/run/spotify-dac-leaving`) and sends SIGUSR1. It stops the web server just before the end | the whole screen: "Switching off", and "Switched off" when the web server has ended |
-| a restart (the reset button, `reboot`), `poweroff` in a terminal | it is being stopped, and systemd tells what for (`systemctl list-jobs`) | the whole screen: "Restarting", and after 3 minutes that the box is not back yet |
+| the switch of the case | `nespi-power` stops nothing until the power is cut, so it leaves a note (`/run/spotify-dac-leaving`) and sends SIGUSR1. Just before the end it writes "off" and stops the web server | the whole screen: "Switching off", and at the end "Switched off" |
+| a restart (the reset button, `reboot`), `poweroff` in a terminal | it is being stopped, and systemd tells what for (`systemctl list-jobs`) | the whole screen: "Restarting", and after 3 minutes that the box is not back yet; or "Switched off" |
 | only the app restarts (an update, a setting) | it is being stopped, and nothing else is | one calm line above the page, for 30 seconds |
 | the plug is pulled, the Wi-Fi is gone | nobody can tell it | "Cannot reach the Pi" as before |
 
 - systemd stops the web server before the message bus and the network, because it starts after them. So the message still gets out.
 - The page goes back to where it was as soon as the box answers. A form that was open is still there, with what was typed.
+- A connection that is lost while the box is being switched off does not mean "off": the updates may still run, and nobody should pull the
+  plug then.
+- When `nespi-power` is restarted meanwhile (an installation does that) and the switch is on again, the box stays on. So it takes the note
+  back when it starts, and the page is free again.
+- The web server gets 8 seconds to end (`TimeoutStopSec`), because Soloist is stopped only after it.
+- SIGUSR1 ends a web server that has not set up its handler yet, in its first second. systemd starts it again, and it reads the note.
 - A page that was hidden meanwhile has no connection, so it is not told.

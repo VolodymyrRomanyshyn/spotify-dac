@@ -177,16 +177,30 @@
   await say("now", now({}));
 
   // the switch of the case: the box is still there for a while
-  await say("leaving", "off");
+  await say("leaving", "switching-off");
   await say("now", now({ volume: 20 }));
   live.refresh();
   await settle();
   is("it is being switched off", [live.state.online, live.absence().title], [true, "Switching off"]);
   browser.hide(true);
   browser.hide(false);
-  await say("leaving", "off");
+  await say("leaving", "switching-off");
   await say("now", now({}));
   is("also for a page that comes back", live.absence().title, "Switching off");
+  await say("leaving", null);
+  is("it stays after all", [live.absence(), live.state.leaving], [null, null]);
+  await say("leaving", "switching-off");
+  box.gone = true;
+  open()[0].onerror();
+  await pass(60000);
+  is("a connection that is lost is not the end", live.absence().title, "Switching off");
+  await pass(3600000);
+  is("but not for ever", live.absence().title, "Switched off");
+  box.gone = false;
+  await pass(3000);
+  await say("leaving", "switching-off");
+  await say("now", now({}));
+  await say("leaving", "off");
   box.gone = true;
   open()[0].onerror();
   is("off", live.absence().title, "Switched off");
@@ -231,10 +245,12 @@
   await say("now", now({}));
 
   // the sign-in ends: the stream is closed, the question says 401, and the page stops
+  await say("leaving", "restart");
   box.locked = true;
   open()[0].onerror();
-  await settle();
+  await pass(3000);
   live.stop();
+  is("the sign-in form is not covered", [live.state.leaving, !!live.absence().title], [null, false]);
   nothing();
   await pass(100000);
   is("nothing without a sign-in", [browser.asked, open().length], [[], 0]);

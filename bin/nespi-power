@@ -44,15 +44,29 @@ def log(message: str) -> None:
     print(f"{LOG_PREFIX} {message}", flush=True)
 
 
-def tell_the_app(leaving_file: str = LEAVING_FILE) -> None:
-    """The open pages say that the box is being switched off. Nothing here may keep it from doing that."""
+def note_for_the_app(text: str) -> bool:
+    """What the open pages say while the box is being switched off (dac/api/leaving.py). Nothing here may keep it from doing that."""
     try:
-        with open(leaving_file, "w", encoding="utf-8") as handle:
-            handle.write("off\n")
+        with open(LEAVING_FILE, "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+        return True
     except OSError as exc:
         log(f"Cannot tell the app: {exc}")
-        return
+        return False
+
+
+def tell_the_app() -> None:
+    """There is a note, or no note any more."""
     run_cmd(["systemctl", "kill", "--signal=SIGUSR1", "--kill-whom=main", WEB], timeout=5)
+
+
+def take_the_note_back() -> None:
+    """This program was restarted while it was switching the box off. If the switch is still off, it begins again."""
+    try:
+        os.remove(LEAVING_FILE)
+    except OSError:
+        return  # there is none, as nearly always
+    tell_the_app()
 
 
 def stop_playback() -> None:
@@ -211,7 +225,8 @@ class Controller:
 
     def power_off(self) -> None:
         self.led.blink(0.5)
-        tell_the_app()
+        if note_for_the_app("switching-off"):
+            tell_the_app()
         stop_playback()  # only once the switch has been held long enough to mean a real power off
         log("Waiting for an installation, if one is running")
         if not wait_for_setup(self.update_timeout):
@@ -225,7 +240,9 @@ class Controller:
         log("Stopping the services and syncing")
         self.led.blink(0.15)
         # the end of the web server is what the open pages see as "switched off"
-        run_cmd(["systemctl", "stop", WEB, "soloist.service"], timeout=20)
+        note_for_the_app("off")
+        run_cmd(["systemctl", "stop", WEB], timeout=12)  # its unit gives it 8 seconds
+        run_cmd(["systemctl", "stop", "soloist.service"], timeout=20)
         run_cmd(["sync"], timeout=60)
         log("Remounting filesystems read-only, then cutting power")
         sysrq("s")
@@ -300,6 +317,7 @@ def hold_power_only() -> None:
 
 
 def main() -> None:
+    take_the_note_back()
     try:
         if env_str("SAFE_SHUTDOWN", "yes") == "no":
             hold_power_only()

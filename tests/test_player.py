@@ -978,26 +978,35 @@ class PowerSwitchTests(unittest.TestCase):
     def test_the_app_is_told_first_and_stopped_before_the_power_is_cut(self):
         program, calls = self.load(), []
         self.assertEqual(program.LEAVING_FILE, f"/{paths.LEAVING.relative_to(paths.ROOT)}")
+        box = types.SimpleNamespace(led=unittest.mock.Mock(), outputs=unittest.mock.Mock(), update_on_poweroff=True,
+                                    update_timeout=60, sync_seconds=3, enable_pin=4)
+        program.log, program.sysrq = lambda text: None, lambda key: calls.append("sysrq " + key)
+        program.stop_playback, program.wait_for_setup = lambda: calls.append("silence"), lambda seconds: True
+        program.time, program.Value = types.SimpleNamespace(sleep=lambda seconds: None), types.SimpleNamespace(INACTIVE=0)
+        tell = "systemctl kill --signal=SIGUSR1 --kill-whom=main spotify-dac-web.service"
+        rest = ["silence", "/usr/local/sbin/dac-update --trigger poweroff", "systemctl stop spotify-dac-web.service",
+                "systemctl stop soloist.service", "sync", "sysrq s", "sysrq u", "sysrq b"]
         with tempfile.TemporaryDirectory() as folder:
-            note = Path(folder) / "leaving"
-            program.run_cmd = lambda command, timeout=None: calls.append(" ".join(command))
-            program.log, program.sysrq = lambda text: None, lambda key: calls.append("sysrq " + key)
-            program.stop_playback, program.wait_for_setup = lambda: calls.append("silence"), lambda seconds: True
-            program.time = types.SimpleNamespace(sleep=lambda seconds: None)
-            program.Value = types.SimpleNamespace(INACTIVE=0)
-            told = program.tell_the_app
-            told(str(note))
-            self.assertEqual(note.read_text(), "off\n")
-            calls.clear()
-            told(folder)  # it cannot write: the box is switched off all the same
-            self.assertEqual(calls, [])
-            program.tell_the_app = lambda: told(str(note))
-            box = types.SimpleNamespace(led=unittest.mock.Mock(), outputs=unittest.mock.Mock(), update_on_poweroff=True,
-                                        update_timeout=60, sync_seconds=3, enable_pin=4)
+            note, notes = Path(folder) / "leaving", {}
+            program.LEAVING_FILE = str(note)
+
+            def run_cmd(command, timeout=None):
+                calls.append(" ".join(command))
+                notes[calls[-1]] = note.read_text() if note.exists() else None
+            program.run_cmd = run_cmd
             program.Controller.power_off(box)
-        self.assertEqual(calls, ["systemctl kill --signal=SIGUSR1 --kill-whom=main spotify-dac-web.service", "silence",
-                                 "/usr/local/sbin/dac-update --trigger poweroff", "systemctl stop spotify-dac-web.service soloist.service",
-                                 "sync", "sysrq s", "sysrq u", "sysrq b"])
+            self.assertEqual(calls, [tell, *rest])
+            self.assertEqual((notes[tell], notes[rest[2]]), ("switching-off\n", "off\n"))
+
+            calls.clear()
+            program.take_the_note_back()
+            program.take_the_note_back()  # none is there now
+            self.assertEqual((calls, notes[tell]), ([tell], None))
+
+            calls.clear()
+            program.LEAVING_FILE = folder  # it cannot be written: the box is switched off all the same
+            program.Controller.power_off(box)
+            self.assertEqual(calls, rest)
 
     def test_the_station_is_forgotten_before_it_is_stopped(self):
         program = self.load()

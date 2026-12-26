@@ -511,6 +511,10 @@ class LeavingTests(StreamCase):
         self.box.feed.close(lambda: "restart")
         self.assertEqual((page.of("leaving"), self.listeners()), (["restart"], 0))
         self.assertEqual(self.page().status, 503)
+        link = http.client.HTTPConnection(*self.httpd.server_address, timeout=5)
+        self.addCleanup(link.close)
+        link.request("GET", "/api/now")  # it must not look as if the box was back
+        self.assertEqual(link.getresponse().status, 503)
 
     def test_nobody_asks_why_without_a_page(self):
         self.box.feed.close(lambda: self.fail("asked"))
@@ -536,6 +540,14 @@ class LeavingTests(StreamCase):
         late = self.page()
         self.soon(lambda: late.of("now"))
         self.assertEqual((page.of("leaving"), late.of("leaving"), late.messages[0][0]), (["off"], ["off"], "leaving"))
+        self.box.feed.tell("leaving", None)
+        self.soon(lambda: page.of("leaving") == ["off", None])
+
+    def test_no_word_about_it_on_a_normal_day(self):
+        self.box.feed.tell("leaving", None)
+        page = self.page()
+        self.soon(lambda: page.of("now"))
+        self.assertEqual(page.of("leaving"), [])
 
     def test_no_file_stays_open(self):
         folder = "/proc/self/fd" if os.path.exists("/proc/self/fd") else "/dev/fd"
@@ -637,6 +649,7 @@ class WhyTests(unittest.TestCase):
 
     def test_the_switch_of_the_case(self):
         self.assertEqual(self.why("790 spotify-dac-web.service stop running\n", "off\n"), "off")
+        self.assertEqual(self.why("790 spotify-dac-web.service restart running\n", "switching-off\n"), "switching-off")
         self.assertEqual(self.why("812 reboot.target start waiting\n", "off\n"), "restart")
         self.assertEqual(self.why("", "?"), "app")
 
@@ -645,10 +658,16 @@ class WholeBoxTests(unittest.TestCase):
     """The real player behind it, on the fake box."""
 
     def setUp(self):
+        self.addCleanup(self.stop)
+        self.start()
+
+    def start(self, note=None):
         self.folder = Path(tempfile.mkdtemp(prefix="fakebox-", dir="/tmp"))
+        if note:
+            (self.folder / "run").mkdir()
+            (self.folder / "run/spotify-dac-leaving").write_text(note)
         self.server = subprocess.Popen([sys.executable, str(HERE / "fakebox/launch.py"), str(self.folder)],
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
-        self.addCleanup(self.stop)
         self.port = int(self.server.stdout.readline())
         self.page = Page(("127.0.0.1", self.port))
         self.addCleanup(self.page.leave)
@@ -705,13 +724,23 @@ class WholeBoxTests(unittest.TestCase):
         self.server.send_signal(signal.SIGUSR1)  # without its note it means nothing
         time.sleep(0.3)
         self.assertEqual(self.page.of("leaving"), [])
-        (self.folder / "run/spotify-dac-leaving").write_text("off\n")
+        note = self.folder / "run/spotify-dac-leaving"
+        note.write_text("switching-off\n")
         self.server.send_signal(signal.SIGUSR1)
-        self.soon(lambda: self.page.of("leaving") == ["off"], 1)
+        self.soon(lambda: self.page.of("leaving") == ["switching-off"], 1)
         self.post("/api/volume", {"percent": 31})  # it still works
+        note.unlink()
+        self.server.send_signal(signal.SIGUSR1)
+        self.soon(lambda: self.page.of("leaving") == ["switching-off", None], 1)
+        note.write_text("off\n")
         self.server.send_signal(signal.SIGTERM)
         self.soon(lambda: self.page.ended)
-        self.assertEqual(self.page.of("leaving"), ["off"])
+        self.assertEqual(self.page.of("leaving"), ["switching-off", None, "off"])
+
+    def test_a_server_that_starts_while_the_box_is_switched_off(self):
+        self.stop()
+        self.start(note="switching-off\n")
+        self.soon(lambda: self.page.of("leaving") == ["switching-off"])
 
 
 if __name__ == "__main__":

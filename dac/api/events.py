@@ -5,7 +5,7 @@ The first message has the whole state. After it come only the parts that have re
     now       the answer of /api/now       status   the answer of /api/status, every 5 minutes
     device    the answer of /api/device    card     its part about the sound card
     soloist   its part about Soloist's connection
-    leaving   the box is about to be gone, and why: see leaving.py. The last message, except when the case switches it off
+    leaving   the box is about to be gone, and why: see leaving.py. null: it stays after all
     ping      nothing new for 15 seconds: the page knows by it that the box is still there
 
 The id of a message is the time of the box in milliseconds when this was read: a page sees by it that a message comes late.
@@ -151,9 +151,9 @@ class Feed:
                 listener.ring()
 
     def tell(self, name, value):
-        """Something that is not read, but known. A page that opens later gets it too."""
+        """Something that is not read, but known. A page that opens later gets it too. None: it is over."""
         with self._lock:
-            if name in self._values and self._values[name][0] == value:
+            if self._values.get(name, (None,))[0] == value:
                 return
             self._values[name] = (value, time.monotonic())
             self._number(name)

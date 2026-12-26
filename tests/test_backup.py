@@ -101,6 +101,7 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(names, {"var/lib/soloist/link", "var/lib/soloist/settings", "var/lib/soloist/settings/login"})
 
     def test_everything_comes_back(self):
+        self.write("var/lib/spotify-dac/soloist.trial", "of the Soloist of that time")
         self.tool()
         for name, text in {"etc/spotify-dac/config": "broken", "var/lib/soloist/settings/login": "", "opt/spotify-dac/web/server.py": "new",
                            "opt/spotify-dac/web/new_file.py": "new", "usr/local/bin/soloist": "new", "usr/local/sbin/dac-status": "new",
@@ -115,7 +116,7 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.read("opt/spotify-dac/web/server.py"), "old code")
         self.assertEqual(self.read("usr/local/bin/soloist"), "old soloist")
         self.assertEqual(self.read("etc/systemd/system/soloist.service"), "old unit")
-        for later in ("opt/spotify-dac/web/new_file.py", "usr/local/sbin/dac-status"):
+        for later in ("var/lib/spotify-dac/soloist.trial", "opt/spotify-dac/web/new_file.py", "usr/local/sbin/dac-status"):
             self.assertFalse((self.root / later).exists(), later)
         left = [p for p in self.root.rglob("*") if "restore" in p.name and not p.name.endswith("-before-restore.tar.gz")]
         self.assertEqual(left, [])

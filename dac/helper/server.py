@@ -9,12 +9,14 @@ import shutil
 import signal
 import socketserver
 import sys
+import threading
 import traceback
 
-from .. import network, paths, settings
+from .. import network, paths, settings, updater
 from ..system import ApiError
 from . import MOST_BYTES, actions
 
+LOOK_SECONDS = 60
 QUESTION_SECONDS = 10  # the question is there at once
 
 
@@ -64,6 +66,11 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         path.chmod(0o660)
 
 
+def look_after_soloist(closed):
+    while not closed.wait(LOOK_SECONDS):
+        updater.end_trial()
+
+
 def main():
     if sys.argv[1:] == ["--check"]:  # every module is loaded by now: this version can start (the installer asks)
         return
@@ -77,7 +84,10 @@ def main():
     watch = network.Watch(actions.wifi, watcher, actions.changing)
     with Server(str(paths.HELPER_SOCKET), Handler) as server:
         watch.start()
+        closed = threading.Event()
+        threading.Thread(target=look_after_soloist, args=(closed,), daemon=True).start()
         try:
             server.serve_forever()
         finally:
+            closed.set()
             watch.close()

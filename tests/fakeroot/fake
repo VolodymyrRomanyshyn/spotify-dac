@@ -19,7 +19,7 @@ if starts "$FAKE/fail"; then echo "$me: this went wrong"; exit 1; fi
 
 unit() { basename "$1" .service; }
 known() { [ -f "$SPOTIFY_DAC_ROOT/etc/systemd/system/$1.service" ] || [ "$1" = shairport-sync ]; }
-# as ExecStopPost in soloist.service: the process that ends has run since the start of the box
+# as ExecStopPost in soloist.service
 ended() {
   if [ "$1" = soloist ] && [ -f "$FAKE/active/soloist" ] && [ -f "$SPOTIFY_DAC_ROOT/var/lib/spotify-dac/soloist.trial" ]; then
     EXIT_STATUS=0 SERVICE_RESULT=success "$SPOTIFY_DAC_ROOT/usr/local/sbin/dac-update" --expired-hook
@@ -27,6 +27,7 @@ ended() {
 }
 start() {
   broken="$SPOTIFY_DAC_ROOT/opt/spotify-dac/current/bin/BROKEN"
+  [ "$1" != soloist ] || python3 -c 'import time; print(int(time.clock_gettime(time.CLOCK_MONOTONIC) * 1e6))' > "$FAKE/soloist-start"
   if [ -f "$broken" ] && grep -qx "$1" "$broken"; then rm -f "$FAKE/active/$1"; touch "$FAKE/failing/$1"
   elif known "$1" || [ "${1#user@}" != "$1" ]; then touch "$FAKE/active/$1"; rm -f "$FAKE/failing/$1"
   else return 1; fi
@@ -34,7 +35,7 @@ start() {
 case "$me" in
   systemctl)
     what="$1"; shift
-    [ "$what" = show ] && { echo "ExecMainStartTimestampMonotonic=1000"; echo "ExecMainExitTimestampMonotonic=9000000000"; exit 0; }
+    [ "$what" = show ] && { echo "ExecMainStartTimestampMonotonic=$(cat "$FAKE/soloist-start" 2>/dev/null || echo 0)"; echo "ExecMainExitTimestampMonotonic=0"; exit 0; }
     for name in "$@"; do
       name="$(unit "$name")"
       case "$what $name" in

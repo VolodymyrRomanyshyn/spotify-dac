@@ -355,7 +355,7 @@ def put_back(refuse=True):
     trial = read_trial()
     if trial is None or not can_go_back():
         return False
-    if refuse:
+    if refuse and seconds_run(trial) is not None:  # one that was not started has no fault
         files.write(REFUSED, trial["new"] + "\n")
     for path in (SHA, MARK, INSTALLED):
         if trial.get(path.name):
@@ -414,6 +414,12 @@ def soloist_ended():
             update.record("failed", reason="The new version did not start on this device. The version before is back.")
 
 
+def end_trial():
+    """For the helper, once a minute: the build runs long enough. Its end may never be seen, because somebody pulls the plug."""
+    if TRIAL.exists():
+        attempt(with_lock, lambda lock: TRIAL.unlink(missing_ok=True) if (seconds_run(read_trial()) or 0) >= TRIAL_SECONDS else None)
+
+
 def uptime():
     """On the clock of systemd's timestamps."""
     return time.clock_gettime(time.CLOCK_MONOTONIC)
@@ -424,7 +430,7 @@ def seconds_run(trial):
     done = run("systemctl", "show", "-p", "ExecMainStartTimestampMonotonic", "-p", "ExecMainExitTimestampMonotonic", "soloist.service",
                stdout=subprocess.PIPE)
     start, end = (int((re.search(rb"%sTimestampMonotonic=(\d+)" % part, done.stdout) or [0, 0])[1]) for part in (b"Start", b"Exit"))
-    if not start or trial["boot"] == read(BOOT_ID) and start <= trial["since"] * 1e6:
+    if not trial or not start or trial["boot"] == read(BOOT_ID) and start <= trial["since"] * 1e6:
         return None
     return ((end if end > start else uptime() * 1e6) - start) / 1e6
 

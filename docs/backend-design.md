@@ -387,7 +387,8 @@ The iPhone does not save a password without a username. The sign-in page has one
   known yet. A build that is new is downloaded too, but once: only the program itself can tell its version.
 - **A new build is on trial until it has run for a minute** (`soloist.trial`). When it does not run after "Update" in the app, or stops three
   times in its first minute after a start of the box, the build before comes back. The new one is remembered in `soloist.refused`: it is
-  not installed by itself again, but the next build is, and "Update" in the app may try it again. Without the internet nothing is judged,
+  not installed by itself again, but the next build is, and "Update" in the app may try it again. The helper looks once a minute whether
+  a trial has ended well: on a box without the case the plug is pulled, and nobody sees the end of Soloist. Without the internet nothing is judged,
   and a build that is too old to work (90 days) does not come back.
 - **The age of a build is counted from the day it was built**, which its version tells, and no longer from the day it was installed: the
   90 days count from there.

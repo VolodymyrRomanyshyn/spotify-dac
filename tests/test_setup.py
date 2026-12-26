@@ -521,6 +521,19 @@ class FailedUpdate(FakeBox):
         self.assertIn("1.0", (self.root / "usr/local/bin/soloist").read_text())
         self.assertFalse((state / "soloist.refused").exists())
 
+    def test_a_new_soloist_that_was_not_started_is_not_blamed(self):
+        """Without the API key it never is."""
+        state = self.root / "var/lib/spotify-dac"
+        for name in ("last-check", "installed"):
+            (state / f"soloist.{name}").write_text("1")
+        (self.fake / "soloist-version").write_text("2.0")
+        (self.root / "etc/spotify-dac/soloist.env").unlink()
+        (self.fake / "active/soloist").unlink()
+        self.publish({"bin/BROKEN": "spotify-dac-web\n"})
+        self.dac("update", ok=False)
+        self.assertIn("1.0", (self.root / "usr/local/bin/soloist").read_text())
+        self.assertFalse((state / "soloist.refused").exists())
+
     def test_a_service_that_did_not_run_before_does_not_count_against_the_new_version(self):
         (self.fake / "active/soloist").unlink()
         commit = self.publish({"bin/BROKEN": "soloist\n"})

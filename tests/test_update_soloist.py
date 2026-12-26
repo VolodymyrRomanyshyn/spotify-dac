@@ -429,6 +429,16 @@ class BuildThatDoesNotStart(Sandbox):
             self.systemd.call("start")
         self.assertEqual(self.number(), "2.0.0.41")
 
+    def test_the_helper_ends_a_trial_when_the_plug_is_pulled_each_time(self):
+        self.at_power_off()
+        look = START.format(root=str(ROOT), port=1).replace("updater.main()", "updater.end_trial()")
+        self.systemd.switch_off_and_on()
+        for seconds, still in ((None, True), (30, True), (61, False)):
+            if seconds:
+                self.systemd.runs_since(seconds)
+            subprocess.run([sys.executable, "-B", "-c", look], env=self.env(), check=True)
+            self.assertEqual(self.trial.exists(), still)
+
     def test_two_new_ones_that_nobody_has_seen_running(self):
         """The box comes back to the last one that did."""
         self.at_power_off()  # the old process goes on: it is no proof for this one

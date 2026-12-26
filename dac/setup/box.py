@@ -288,7 +288,7 @@ def go_back(box, plan, reason):
         versions.save_system_files(old, versions.system_files(versions.folder(old), box.uid(), settings.current()))
     restart = restarts_for(old, changed_settings)
     if undo.get("soloist"):
-        fault = services.state(box, "soloist", "is-active") != "active"  # or is it something else that does not work?
+        fault = services.state(box, "soloist", "is-active") != "active"  # not when something else does not work
         updater.attempt(updater.with_lock, lambda lock: updater.put_back(refuse=fault))
         restart.add("soloist")
     # whatever does not run now gets a new try

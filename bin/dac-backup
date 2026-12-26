@@ -44,10 +44,10 @@ FOLDERS = ["etc/spotify-dac", "var/lib/spotify-dac", "var/lib/soloist", "opt/spo
 # Raspberry Pi OS keeps most networks in netplan, not in NetworkManager's own folder.
 WIFI = ["etc/netplan", "etc/NetworkManager/system-connections"]
 UNITS = ["soloist", "spotify-dac-radio", "spotify-dac-web", "spotify-dac-volume", "spotify-dac-boot-update", "spotify-dac-boot-apt",
-         "spotify-dac-airplay", "spotify-dac-netwatch", "spotify-dac-setup", "nespi-power", "nespi-fan"]
+         "spotify-dac-airplay", "spotify-dac-helper", "spotify-dac-netwatch", "spotify-dac-setup", "nespi-power", "nespi-fan"]
 # put back one by one: a file that was not there is removed again
 FILES = ["usr/local/bin/soloist", "boot/firmware/config.txt",
-         *(f"usr/local/sbin/{name}" for name in ("dac", "dac-update", "dac-status", "dac-sink-volume", "dac-netwatch", "dac-backup",
+         *(f"usr/local/sbin/{name}" for name in ("dac", "dac-update", "dac-status", "dac-sink-volume", "dac-helper", "dac-netwatch", "dac-backup",
                                                  "nespi-power", "nespi-fan")),
          *(f"etc/systemd/system/{unit}.service" for unit in UNITS),
          "etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "etc/wireplumber/wireplumber.conf.d/50-spotify-dac.conf",

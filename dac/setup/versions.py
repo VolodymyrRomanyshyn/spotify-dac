@@ -11,11 +11,11 @@ import json
 import os
 import shutil
 
-from .. import files, paths
+from .. import files, paths, takeover
 from . import services, source
 from .engine import SetupError
 
-PROGRAMS = ("dac", "dac-update", "dac-status", "dac-sink-volume", "dac-netwatch", "dac-backup", "nespi-power", "nespi-fan")
+PROGRAMS = ("dac", "dac-update", "dac-status", "dac-sink-volume", "dac-helper", "dac-backup", "nespi-power", "nespi-fan")
 SYSTEM_FILE = "system.json"
 FINISHER = "spotify-dac-setup"
 
@@ -61,6 +61,7 @@ def clean_up():
             shutil.rmtree(path, ignore_errors=True)
     for name in ("web", "radio", "radio.new", "radio.old"):
         shutil.rmtree(paths.OPT / name, ignore_errors=True)
+    takeover.forget()
 
 
 # ---------- its system files ----------

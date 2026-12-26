@@ -1,17 +1,13 @@
 [Unit]
-Description=Spotify DAC: network watcher (device hotspot when there is no network)
-After=NetworkManager.service
-Wants=NetworkManager.service
+Description=Spotify DAC: does nothing, its work is done by spotify-dac-helper
+# A version from before the helper starts and checks this service when it switches to this one ("sudo dac rollback",
+# twice). Without it that switch would fail. It can go when no box has such a version any more.
+Wants=spotify-dac-helper.service
 
 [Service]
-Type=simple
-User=root
-EnvironmentFile=-/etc/spotify-dac/config
-ExecStart=/usr/local/sbin/dac-netwatch
-# a hotspot that is not allowed any more must not stay when this ends, also one that was just starting
-ExecStopPost=-/bin/sh -c 'grep -q "^HOTSPOT_ENABLED=.yes" /etc/spotify-dac/config || nmcli connection down device-hotspot'
-Restart=always
-RestartSec=10
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
 
 [Install]
 WantedBy=multi-user.target

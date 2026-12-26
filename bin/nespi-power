@@ -5,7 +5,7 @@ Power switch OFF  -> LED blinks, run dac-update (when UPDATE_TRIGGER=poweroff), 
                      filesystems read-only, then drive POWER_EN low -> case cuts power.
 Reset button      -> quick press (released before 5s): LED blinks, then reboot.
                      Hold for 5s: LED goes solid and the device hotspot is requested
-                     (dac-netwatch starts it when it sees HOTSPOT_REQUEST_FILE).
+                     (spotify-dac-helper starts it when it sees HOTSPOT_REQUEST_FILE).
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from gpiod.line import Bias, Direction, Edge, Value
 LOG_PREFIX = "[nespi-power]"
 UPDATER = "/usr/local/sbin/dac-update"
 SOLOIST_CTL = ["soloist", "ctl", "-w", "127.0.0.1:" + (os.environ.get("SOLOIST_WS_PORT") or "9090")]
-RADIO_STATE = "/run/spotify-dac-radio.json"
+RADIO_STATE = "/run/spotify-dac/radio.json"
 SETUP_LOCK = "/run/spotify-dac-setup.lock"  # held while a version is installed
 
 
@@ -112,7 +112,7 @@ HOTSPOT_REQUEST_FILE = "/run/spotify-dac-hotspot-request"
 
 
 def request_hotspot() -> None:
-    """Asks dac-netwatch to start the device hotspot. The file is removed when the request is taken."""
+    """Asks spotify-dac-helper to start the device hotspot. The file is removed when the request is taken."""
     with open(HOTSPOT_REQUEST_FILE, "w", encoding="utf-8") as handle:
         handle.write("1\n")
 

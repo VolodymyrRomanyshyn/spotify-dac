@@ -303,11 +303,14 @@ def write_hotspot_password(password):
     write_secret(paths.HOTSPOT, f'HOTSPOT_PASSWORD="{password}"\n')
 
 
+FOR_THE_APP = 0o640  # root writes, and the user that runs Soloist and the web interface can read
+
+
 def write_secret(path, text):
-    """None removes the file. Only root can read it; the key also the user that runs Soloist."""
+    """None removes the file. Only root can read it; the key and the password of the app also the user that needs them."""
     if text is None:
         files.remove(path)
-    elif path == paths.API_KEY:
-        files.write(path, text, 0o640, group=paths.SOLOIST_USER)
+    elif path in (paths.API_KEY, paths.PASSWORD):
+        files.write(path, text, FOR_THE_APP, group=paths.SOLOIST_USER)
     else:
         files.write(path, text, 0o600)

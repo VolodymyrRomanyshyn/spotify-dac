@@ -1,4 +1,4 @@
-"""Settings API: read the settings and change them. The services follow, see apply.py.
+"""Settings API: read the settings and change them. The services follow, see dac/apply.py.
 
 The settings with the screen "config" can be changed here, plus the Spotify API key, which is never sent back. The case and
 its pins are changed through /api/hardware, the hotspot through /api/network; the rest is for the installer.
@@ -6,10 +6,10 @@ its pins are changed through /api/hardware, the hotspot through /api/network; th
 import hashlib
 from pathlib import Path
 
-from .. import settings
+from .. import helper, settings
 from ..player import player
-from . import apply, auth
-from .common import FEATURE_KEYS, ApiError, feature_on, installed
+from . import auth
+from .common import FEATURE_KEYS, ApiError, as_text, feature_on, installed
 
 STATIC = Path(__file__).resolve().parents[2] / "web" / "static"
 
@@ -59,12 +59,12 @@ def post_config(req):
     for name in body:
         if name not in editable():
             raise ApiError(400, f"{name} can't be changed here")
-    changes = {name: apply.as_text(value) for name, value in body.items()}
+    changes = {name: as_text(value) for name, value in body.items()}
     for source, name in FEATURE_KEYS.items():
         if changes.get(name) == "yes" and not installed(source):
             raise ApiError(409, f"{source} is not installed on this device: run sudo dac settings to add it")
     played = player.radio.active  # when its service stops, the station is over
-    done = apply.save(changes, key).done
+    done = helper.call("save_settings", changes=changes, api_key=key)["done"]
     if changes.get("RADIO_ENABLED") == "no" and (player.stop_radio() or played):
         done.insert(0, "radio stopped")
     if key:

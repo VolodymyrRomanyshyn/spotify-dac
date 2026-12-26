@@ -76,7 +76,7 @@ they run at boot, because there is no switch that could start them; a case that 
 
 `dac/settings.py` has the one list: default, what is allowed, and the part of the app that changes it. It is the only code that
 reads and writes `/etc/spotify-dac/config`. `dac/setup/services.py` says which service follows which setting; the app
-(`dac/api/apply.py`) and the installer both use it.
+(`dac/apply.py`, run by the helper) and the installer both use it.
 
 A new setting is added in the list, and in `USES` when a running service has to be restarted for it. `tests/test_settings_app.py`
 fails when a program uses a key that is not in the list, or another default.

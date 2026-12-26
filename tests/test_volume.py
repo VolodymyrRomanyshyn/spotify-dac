@@ -1,5 +1,8 @@
 """The level: what is kept over a restart, what Soloist starts with, and the first seconds of Spotify on this device."""
 import os
+import re
+import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -8,6 +11,8 @@ from pathlib import Path
 
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from dac import paths  # noqa: E402
 
 
 class SpotifyStartTests(unittest.TestCase):
@@ -88,8 +93,8 @@ class StartLevelTests(unittest.TestCase):
         self.v = volume
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        folder = Path(self.tmp.name)
-        for name, path in (("VOLUME_FILE", folder / "volume.json"), ("START_FILE", folder / "level.env")):
+        folder, self.start_file = Path(self.tmp.name), volume.START_FILE
+        for name, path in (("VOLUME_FILE", folder / "volume.json"), ("START_FILE", folder / "level")):
             patch = unittest.mock.patch.object(volume, name, path)
             patch.start()
             self.addCleanup(patch.stop)
@@ -98,44 +103,46 @@ class StartLevelTests(unittest.TestCase):
     def test_every_change_of_the_level_is_ready_for_the_next_start(self):
         for level in (25, 0, 62):
             self.v.Level().set(level)
-            self.assertEqual(self.v.START_FILE.read_text(), f"DEFAULT_VOLUME={level}\n")
+            self.assertEqual(self.v.START_FILE.read_text(), f"{level}\n")
             self.assertEqual(self.v.stored(), level)
 
     def test_level_is_saved_when_the_start_file_cannot_be_written(self):
         blocked = Path(self.tmp.name) / "file"
         blocked.write_text("")
-        with unittest.mock.patch.object(self.v, "START_FILE", blocked / "level.env"), unittest.mock.patch("builtins.print"):
+        with unittest.mock.patch.object(self.v, "START_FILE", blocked / "level"), unittest.mock.patch("builtins.print"):
             self.v.Level().set(30)
         self.assertEqual(self.v.stored(), 30)
 
-    def test_the_level_in_use_wins_over_the_config(self):
-        lines = self.unit.splitlines()
-        # the later file wins in systemd: fallback, config, then the level in use, which may be missing
-        order = [lines.index(line) for line in ("Environment=DEFAULT_VOLUME=25", "EnvironmentFile=/etc/spotify-dac/config",
-                                                "EnvironmentFile=-/run/spotify-dac-level.env")]
-        self.assertEqual(order, sorted(order))
-
-    def start_soloist(self, level):
+    def start_soloist(self, default, level=None):
         """Runs the start command of the service with a stand-in for Soloist. Returns the arguments it gets."""
-        import re
-        import shlex
-        import subprocess
-        fake = Path(self.tmp.name) / "soloist"
-        fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        fake, given, state = (Path(self.tmp.name) / name for name in ("soloist", "given", "level-in-use"))
+        fake.write_text(f'#!/bin/sh\nif [ "$1" = setup-api-key ]; then echo "$@" > {given}; cat >> {given}; else printf "%s\\n" "$@"; env; fi\n')
         fake.chmod(0o755)
+        state.unlink(missing_ok=True)
+        if level is not None:
+            state.write_text(level)
         command = re.search(r"^ExecStart=((?:.*\\\n)*.*)$", self.unit, re.M).group(1)
+        self.assertNotIn("%", command)  # systemd would put something in its place
         command = command.replace("\\\n", " ").replace("$$", "$").replace("/usr/local/bin/soloist", str(fake))  # as systemd reads it
-        env = {"DEVICE_NAME": "Living room", "SOLOIST_API_KEY": "k $HOME", "SOLOIST_WS_PORT": "9090", "DEFAULT_VOLUME": level}
-        return subprocess.run(shlex.split(command), env=env, capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertIn(f"/{self.start_file.relative_to(paths.ROOT)}", command)
+        command = command.replace(f"/{self.start_file.relative_to(paths.ROOT)}", str(state))
+        env = {"DEVICE_NAME": "Living room", "SOLOIST_API_KEY": "secret-key-1", "SOLOIST_WS_PORT": "9090", "DEFAULT_VOLUME": default}
+        done = subprocess.run(shlex.split(command), env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(given.read_text(), "setup-api-key\nsecret-key-1\n")
+        self.assertNotIn("secret-key-1", done.stdout + done.stderr)  # neither in its command line nor in its environment
+        return done.stdout.splitlines()[:6]
 
-    def test_service_gives_soloist_the_level(self):
+    def test_service_gives_soloist_the_default_level(self):
         for level in ("0", "7", "25", "99", "100"):
-            self.assertEqual(self.start_soloist(level), ["--device-name", "Living room", "--api-key", "k $HOME",
-                                                         "--ws", "127.0.0.1:9090", "--initial-volume", level])
+            self.assertEqual(self.start_soloist(level), ["--device-name", "Living room", "--ws", "127.0.0.1:9090", "--initial-volume", level])
+
+    def test_the_level_in_use_wins_over_the_config(self):
+        self.assertEqual(self.start_soloist("30", level="62\n")[-1], "62")
 
     def test_a_level_soloist_refuses_becomes_25(self):
         for level in ("", "101", "250", "25%", "abc", "-5", "2 5", "1000"):
             self.assertEqual(self.start_soloist(level)[-1], "25", level)
+            self.assertEqual(self.start_soloist("30", level=level + "\n")[-1], "25", level)
 
     def begin(self, first_start):
         with unittest.mock.patch.object(self.v, "first_start_since_boot", return_value=first_start), \
@@ -147,11 +154,11 @@ class StartLevelTests(unittest.TestCase):
     def test_saved_level_is_ready_after_a_restart_of_the_web_service(self):
         self.v.Level().set(15)
         self.v.START_FILE.unlink()  # as after the install of this version
-        self.assertEqual(self.begin(first_start=False), (15, 15, "DEFAULT_VOLUME=15\n"))
+        self.assertEqual(self.begin(first_start=False), (15, 15, "15\n"))
 
     def test_default_is_ready_after_a_boot(self):
         self.v.Level().set(60)
-        self.assertEqual(self.begin(first_start=True), (25, 25, "DEFAULT_VOLUME=25\n"))
+        self.assertEqual(self.begin(first_start=True), (25, 25, "25\n"))
 
     def test_a_damaged_file_is_the_default(self):
         for text in ("", "{}", "[]", '{"percent": "x"}'):

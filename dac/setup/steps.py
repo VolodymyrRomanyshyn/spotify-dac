@@ -140,9 +140,17 @@ class Settings(Step):
             todo.append("write the setting of the web password")
         if not (paths.CERTIFICATE.exists() and paths.CERTIFICATE_KEY.exists()):
             todo.append("make a certificate")
+        if self.closed():
+            todo.append("let the app read its password and certificate")
         if not paths.STATIONS.exists():
             todo.append("write the first list of stations")
         return todo
+
+    @staticmethod
+    def closed():
+        """The files that only root could read, when the web interface was root."""
+        return [path for path in (paths.PASSWORD, paths.CERTIFICATE_KEY)
+                if path.exists() and path.stat().st_mode & 0o777 != settings.FOR_THE_APP]
 
     @staticmethod
     def hotspot_text(box):
@@ -182,6 +190,8 @@ class Settings(Step):
             self.write_secret(box, paths.PASSWORD, password)
         if not (paths.CERTIFICATE.exists() and paths.CERTIFICATE_KEY.exists()):
             self.make_certificate(box)
+        for path in self.closed():
+            files.write(path, path.read_bytes(), settings.FOR_THE_APP, group=paths.SOLOIST_USER)
         if not paths.STATIONS.exists():
             files.write(paths.STATIONS, (box.origin / "radio/stations.default.json").read_bytes())
         if box.was_installed and box.changed_settings - {"SOURCE_DIR"}:
@@ -217,7 +227,7 @@ class NewVersion(Step):
         paths.VERSIONS.mkdir(parents=True, exist_ok=True)
         new = versions.copy(box.origin, box.version)
         box.screen.doing("testing that it starts")
-        for command in (("dac/server.py", "--check"), ("bin/dac", "--help")):
+        for command in (("dac/server.py", "--check"), ("bin/dac-helper", "--check"), ("bin/dac", "--help")):
             box.commands.must("The new version does not start on this device.", sys.executable, "-B", new / command[0], command[1],
                               hint="The version in use stays. Wait for a newer one.")
         versions.complete(new, box.version)

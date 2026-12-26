@@ -16,7 +16,7 @@ import time
 from .. import files, paths
 from ..system import ApiError, session_folder
 
-STATE_FILE = paths.RUN / "spotify-dac-radio.json"
+STATE_FILE = paths.APP_RUN / "radio.json"
 SOCKET = "spotify-dac-mpv.sock"  # in the session of the user "soloist"; also in spotify-dac-radio.service
 START_SECONDS = 8       # for one address of a station
 RECONNECT_TRIES = 6     # after the stream drops, before the radio gives up

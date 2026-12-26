@@ -1,10 +1,8 @@
 """Tests for the Wi-Fi settings backend, with a fake Wi-Fi (no Pi needed): python3 -m unittest discover -s tests"""
 import contextlib
 import http.client
-import importlib.machinery
-import importlib.util
 import io
-import json
+import ipaddress
 import os
 import sys
 import tempfile
@@ -17,8 +15,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
-from dac.api import wifi  # noqa: E402
-from dac.api.common import ApiError  # noqa: E402
+from dac import network as wifi  # noqa: E402
+from dac import helper, paths  # noqa: E402
+from dac.helper import actions  # noqa: E402
+from dac.system import ApiError  # noqa: E402
+import fakes  # noqa: E402
 
 NEARBY = [
     {"name": "Home-WiFi", "signal": 82, "secure": True},
@@ -159,6 +160,7 @@ class FakeStore:
         self.allowed = allowed
         self.password = password
         self.requests = 0
+        self.changed = lambda: None
 
     def get_allowed(self):
         return self.allowed
@@ -309,16 +311,11 @@ class OneRadio(wifi.NmcliWifi):
 
     def _run(self, args, timeout=60):
         line = " ".join(args)
-        if line == "-t -f DEVICE,TYPE,STATE device":
-            return 0, "wlan0:wifi:connected\neth0:ethernet:unavailable"
-        if line == "-t -f NAME,TYPE,DEVICE connection show --active":
-            return 0, f"{self.active}:802-11-wireless:wlan0" if self.active else ""
-        if line == "-t -f NAME connection show --active":
-            return 0, self.active or ""
-        if line.startswith("-t -f NAME,TYPE,AUTOCONNECT-PRIORITY"):
-            return 0, "home-profile:802-11-wireless:100\n" + wifi.HOTSPOT_CON + ":802-11-wireless:0"
+        if line == f"-t -f {wifi.CONNECTION_FIELDS} connection show":
+            return 0, "".join(f"{name}:{name}:{kind}:{priority}:{'activated' if name == self.active else ''}\n" for name, kind, priority in (
+                ("home-profile", "802-11-wireless", 100), (wifi.HOTSPOT_CON, "802-11-wireless", 0), ("cable", "802-3-ethernet", 0)))
         if line.startswith("-s -g"):
-            return 0, ("my-box" if args[-1] == wifi.HOTSPOT_CON else "Home") + "\nsecret-pass\nwpa-psk"
+            return 0, "\n".join(("my-box" if name == wifi.HOTSPOT_CON else "Home") + "\nsecret-pass\nwpa-psk\n" for name in args[-1:])
         if line.startswith("device wifi hotspot"):
             self.active = wifi.HOTSPOT_CON
             self.log.append("hotspot on")
@@ -344,7 +341,7 @@ class HotspotOnThePiTests(unittest.TestCase):
         self.dns = Path(self.dir.name) / "dnsmasq-shared.d" / "dac-captive.conf"
         for name, value in (("hotspot_name", lambda: "my-box"), ("settings.hotspot_password", lambda: "hot-spot-pass"),
                             ("DNS_CAPTIVE_CONF", str(self.dns))):
-            patch = unittest.mock.patch(f"dac.api.wifi.{name}", value)
+            patch = unittest.mock.patch(f"dac.network.{name}", value)
             patch.start()
             self.addCleanup(patch.stop)
         self.clock = 1000.0
@@ -383,7 +380,7 @@ class HotspotOnThePiTests(unittest.TestCase):
         self.assertTrue(backend.hotspot)
 
     def test_turned_off_in_the_middle_of_a_tick(self):
-        for moment in range(1, 8):
+        for moment in range(1, 4):
             backend, _, watcher = self.make()
             self.run_for(watcher, 200)
             real, asked = backend._run, []
@@ -391,7 +388,7 @@ class HotspotOnThePiTests(unittest.TestCase):
             def run(args, timeout=60):
                 asked.append(args)
                 if len(asked) == moment:
-                    backend.active = None  # by the web server, which is another process
+                    backend.active = None  # by somebody at a terminal
                 return real(args, timeout)
             backend._run = run
             self.run_for(watcher, 50)
@@ -467,21 +464,56 @@ class HotspotOnThePiTests(unittest.TestCase):
 
 
 class NmcliOutputTests(unittest.TestCase):
+    LIST = ("Home\\: up:u1:802-11-wireless:-5:activated\nOffice:u2:802-11-wireless:90:\nWired connection 1:u3:802-3-ethernet:0:{}\n"
+            "device-hotspot:u4:802-11-wireless:0:{}\nlo:u5:loopback:0:activated\n")
+
+    def look(self, ethernet="", hotspot="", profiles=lambda wanted: [("", "", "")] * len(wanted)):
+        return wifi.Look(wifi.parse_connections(self.LIST.format(ethernet, hotspot)), profiles)
+
     def test_ethernet_is_connected_only_when_up(self):
-        up = "eth0:ethernet:connected:netplan-eth0\nwlan0:wifi:connected:Home\n"
-        down = "eth0:ethernet:unavailable:--\nwlan0:wifi:connected:Home\n"
-        self.assertTrue(wifi.ethernet_connected(up))
-        self.assertFalse(wifi.ethernet_connected(down))
+        self.assertEqual([self.look(ethernet=state).ethernet for state in ("activated", "activating", "")], [True, False, False])
 
-    def test_active_wifi_name(self):
-        text = "netplan-wlan0-home:802-11-wireless:wlan0\nlo:loopback:lo\n"
-        self.assertEqual(wifi.active_wifi_name(text), "netplan-wlan0-home")
-        self.assertIsNone(wifi.active_wifi_name("eth0:802-3-ethernet:eth0\n"))
-        self.assertIsNone(wifi.active_wifi_name(wifi.HOTSPOT_CON + ":802-11-wireless:wlan0\n"))
+    def test_the_hotspot_is_no_joined_network(self):
+        look = wifi.Look(wifi.parse_connections("device-hotspot:u4:802-11-wireless:0:activated"), None)
+        self.assertEqual((look.hotspot, look.wifi, look.current), (True, False, None))  # and nobody asked for names
 
-    def test_saved_wifi_names_skip_the_hotspot_and_other_types(self):
-        text = "Home-WiFi:802-11-wireless\ndevice-hotspot:802-11-wireless\nwired:802-3-ethernet\n"
-        self.assertEqual(wifi.saved_wifi_names(text), ["Home-WiFi"])
+    def test_names_and_order(self):
+        asked = []
+
+        def profiles(wanted):
+            asked.append([c["uuid"] for c in wanted])
+            return [("Home: 5", "pw", "wpa-psk"), ("", "", "")]
+        look = self.look(profiles=profiles)
+        self.assertEqual((look.current, look.saved), ("Home: 5", {"Office": None, "Home: 5": "pw"}))
+        self.assertEqual(asked, [["u1", "u2"]])  # once, and not for the hotspot
+
+    def test_several_profiles_in_one_answer(self):
+        """As nmcli 1.52 on rpi-2 answers: the second network is open, so two of its lines are empty."""
+        text = "Home\\: 5\npw\\\\1\nwpa-psk\n\nCafe\n\n\n\nLast\npw3\nsae\n"
+        self.assertEqual(wifi.parse_profiles(text, 3), [("Home: 5", "pw\\1", "wpa-psk"), ("Cafe", "", ""), ("Last", "pw3", "sae")])
+        self.assertEqual(wifi.parse_profiles("", 1), [("", "", "")])
+
+    def test_a_profile_that_has_just_gone_does_not_hide_the_others(self):
+        backend = wifi.NmcliWifi()
+
+        def run(args, timeout=60):
+            return (10, "no such connection") if "u1" in args else (0, "Office\npw\nwpa-psk\n")
+        with unittest.mock.patch.object(backend, "_run", run):
+            self.assertEqual(backend._profiles([{"uuid": "u1"}, {"uuid": "u2"}]), [("", "", ""), ("Office", "pw", "wpa-psk")])
+
+    def test_the_first_look_of_the_page_takes_three_questions(self):
+        """It took fifteen, and a scan of 4 seconds."""
+        backend = OneRadio()
+        backend.active, asked, real = "home-profile", [], backend._run
+
+        def run(args, timeout=60):
+            asked.append(" ".join(args))
+            return real(args, timeout)
+        backend._run = run
+        with unittest.mock.patch.object(wifi, "hotspot_name", lambda: "my-box"):
+            answer = wifi.WifiService(backend, store=FakeStore()).everything()
+        self.assertEqual((answer["mode"], answer["current"], len(asked)), ("wifi", "Home", 3), asked)
+        self.assertTrue(asked[-1].endswith("--rescan no"))
 
     def test_hotspot_command_uses_the_given_name_and_no_shell(self):
         argv = wifi.hotspot_command("right-password", "volodymyr-pi-dac-2")
@@ -533,32 +565,40 @@ class CaptiveRoutingTests(unittest.TestCase):
         from dac.api import wifi
         self.assertIs(self.captive.API_ROUTES, wifi.ROUTES)
 
-    def ask(self, address, path):
+    def ask(self, address, path, method="GET", **headers):
         connection = http.client.HTTPConnection(*address, timeout=5)
         self.addCleanup(connection.close)
-        connection.request("GET", path)
+        connection.request(method, path, headers=headers)
         return connection.getresponse().status
 
+    def page(self, guests):
+        page = self.captive.CaptiveServer(port=0, host="127.0.0.1", guests=ipaddress.ip_network(guests))
+        self.addCleanup(page.server_close)
+        self.addCleanup(page.shutdown)
+        return page.server_address
+
     def test_only_a_page_in_use_holds_up_the_search_for_a_network(self):
-        loader = importlib.machinery.SourceFileLoader("dac_netwatch", str(Path(wifi.__file__).parents[2] / "bin/dac-netwatch"))
-        netwatch = importlib.util.module_from_spec(importlib.util.spec_from_loader("dac_netwatch", loader))
-        sys.dont_write_bytecode, before = True, sys.dont_write_bytecode
-        try:
-            loader.exec_module(netwatch)
-        finally:
-            sys.dont_write_bytecode = before
-        watcher = netwatch.make_watcher(wifi.WifiService(wifi.FakeWifi()))
-        page = self.captive.CaptiveServer(port=0, host="127.0.0.1")
-        self.addCleanup(page.stop)
-        routes = {("GET", "/api/network"): lambda req: (200, {})}
-        with unittest.mock.patch.object(self.captive, "last_used", None), unittest.mock.patch.object(self.captive, "API_ROUTES", routes):
-            page.start()
-            address = page.httpd.server_address
+        watcher = wifi.Watcher(wifi.WifiService(wifi.FakeWifi()))
+        watcher.setup_page_used = actions.setup_page_used
+        address = self.page("127.0.0.0/8")
+        with unittest.mock.patch.object(actions, "_setup_page_used", None), unittest.mock.patch.object(helper, "call", fakes.ask_directly), \
+                unittest.mock.patch.object(actions.wifi, "backend", wifi.FakeWifi()):
             self.assertEqual([self.ask(address, path) for path in ("/", "/hotspot-detect.html", "/network.html")], [200, 302, 200])
+            helper.call("network")  # the app, not the setup page
             self.assertFalse(watcher.setup_page_in_use(time.monotonic()))
             self.assertEqual(self.ask(address, "/api/network"), 200)
             self.assertTrue(watcher.setup_page_in_use(time.monotonic()))
             self.assertFalse(watcher.setup_page_in_use(time.monotonic() + wifi.QUIET_SECONDS + 1))
+
+    def test_only_guests_of_the_hotspot_are_answered(self):
+        """The setup page has no login. The rest of the home network can send something to the address of the hotspot too."""
+        with unittest.mock.patch.object(helper, "call") as call:
+            address = self.page("10.42.0.0/24")
+            self.assertEqual([self.ask(address, path) for path in ("/", "/api/network", "/anything")], [403] * 3)
+            self.assertEqual(self.ask(address, "/api/network/forget", "POST"), 403)
+            address = self.page("127.0.0.0/8")
+            self.assertEqual(self.ask(address, "/api/network/scan", "POST", Origin="https://bad.example"), 403)
+        call.assert_not_called()
 
     def test_anything_else_redirects_to_the_setup_page(self):
         self.assertEqual(self.captive.decide("GET", "/settings.html"), ("redirect", "http://10.42.0.1/network.html"))
@@ -615,18 +655,6 @@ class PriorityAndSwitchTests(unittest.TestCase):
             svc.switch("Cafe Free")
 
 
-class ConnectionListTests(unittest.TestCase):
-    def test_keeps_only_wifi_connections_with_their_priority(self):
-        text = "Home:802-11-wireless:10\nwired:802-3-ethernet:0\nOffice:802-11-wireless:-5\n"
-        names = wifi.parse_wifi_names(text)
-        self.assertEqual([n["name"] for n in names], ["Home", "Office"])
-        self.assertEqual(names[0]["priority"], 10)
-        self.assertEqual(names[1]["priority"], -5)
-
-    def test_name_with_a_colon_is_kept(self):
-        self.assertEqual(wifi.parse_wifi_names("Cafe\\:Net:802-11-wireless:0\n")[0]["name"], "Cafe:Net")
-
-
 class ScanModeTests(unittest.TestCase):
     def test_first_load_uses_the_cached_scan_and_scan_again_rescans(self):
         backend = wifi.FakeWifi(nearby=NEARBY)
@@ -639,7 +667,7 @@ class ScanModeTests(unittest.TestCase):
 
 class SoloistCheckTests(unittest.TestCase):
     def test_check_result(self):
-        from dac.api import soloist
+        from dac import soloist
         self.assertEqual(soloist.parse_check("newer\n"), "newer")
         self.assertEqual(soloist.parse_check("up-to-date"), "up-to-date")
         self.assertIsNone(soloist.parse_check(""))
@@ -651,7 +679,7 @@ class SoloistSectionTests(unittest.TestCase):
 
     def check(self, spotify, installed_ok):
         from dac import sources
-        from dac.api import soloist
+        from dac import soloist
         with unittest.mock.patch.object(sources.settings, "is_on", lambda key: {"SPOTIFY_ENABLED": spotify}[key] == "yes"), \
                 unittest.mock.patch.object(sources, "installed", return_value=installed_ok):
             return soloist.available()
@@ -677,37 +705,43 @@ class NmcliSwitchAndPriorityTests(unittest.TestCase):
         ]
         self.calls = []
 
+    @staticmethod
+    def look(profiles):
+        """The names stand for the ids of NetworkManager here."""
+        connections = [{"name": p["name"], "uuid": p["name"], "type": "802-11-wireless", "priority": p["priority"], "state": ""} for p in profiles]
+        return wifi.Look(connections, lambda wanted: [(p["ssid"], p["psk"], p.get("key_mgmt", "")) for p in profiles])
+
     def fake_run(self, args, timeout=60):
         self.calls.append(args)
         return 0, ""
 
     def test_saved_network_is_activated_by_its_profile(self):
-        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+        with unittest.mock.patch.object(self.backend, "look", return_value=self.look(self.profiles)), \
                 unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
             self.assertTrue(self.backend.connect("home", "pw1"))
-        self.assertEqual(self.calls, [["connection", "up", "netplan-home"]])
+        self.assertEqual(self.calls, [["connection", "up", "uuid", "netplan-home"]])
 
     def test_new_network_is_joined_with_its_password(self):
-        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+        with unittest.mock.patch.object(self.backend, "look", return_value=self.look(self.profiles)), \
                 unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
             self.assertTrue(self.backend.connect("cafe", "secret"))
         self.assertEqual(self.calls, [["device", "wifi", "connect", "cafe", "password", "secret"]])
 
     def test_priority_change_sets_key_management_and_priorities(self):
-        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+        with unittest.mock.patch.object(self.backend, "look", return_value=self.look(self.profiles)), \
                 unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
             self.backend.move("iPhone (Volodymyr )", -1)
         self.assertEqual(self.calls, [
-            ["connection", "modify", "iPhone (Volodymyr )", "802-11-wireless-security.key-mgmt", "wpa-psk",
+            ["connection", "modify", "uuid", "iPhone (Volodymyr )", "802-11-wireless-security.key-mgmt", "wpa-psk",
              "connection.autoconnect-priority", "100"],
-            ["connection", "modify", "netplan-home", "802-11-wireless-security.key-mgmt", "wpa-psk",
+            ["connection", "modify", "uuid", "netplan-home", "802-11-wireless-security.key-mgmt", "wpa-psk",
              "connection.autoconnect-priority", "90"],
         ])
 
     def test_refused_priority_change_is_reported(self):
         def refuse(args, timeout=60):
             return 8, "802-11-wireless-security.key-mgmt: property is missing"
-        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+        with unittest.mock.patch.object(self.backend, "look", return_value=self.look(self.profiles)), \
                 unittest.mock.patch.object(self.backend, "_run", side_effect=refuse):
             with self.assertRaises(ApiError):
                 self.backend.move("iPhone (Volodymyr )", -1)
@@ -718,19 +752,19 @@ class NmcliSwitchAndPriorityTests(unittest.TestCase):
 
         def refuse_home(args, timeout=60):
             calls.append(args)
-            if args[:3] == ["connection", "modify", "netplan-home"] and "connection.autoconnect-priority" in args:
+            if args[:4] == ["connection", "modify", "uuid", "netplan-home"] and "connection.autoconnect-priority" in args:
                 return 8, "refused"
             return 0, ""
-        with unittest.mock.patch.object(self.backend, "_connections", return_value=self.profiles), \
+        with unittest.mock.patch.object(self.backend, "look", return_value=self.look(self.profiles)), \
                 unittest.mock.patch.object(self.backend, "_run", side_effect=refuse_home):
             with self.assertRaises(ApiError):
                 self.backend.move("iPhone (Volodymyr )", -1)
         # iPhone moves up first (written as 100), then home is refused; iPhone is put back to its old 90
-        self.assertIn(["connection", "modify", "iPhone (Volodymyr )", "connection.autoconnect-priority", "90"], calls)
+        self.assertIn(["connection", "modify", "uuid", "iPhone (Volodymyr )", "connection.autoconnect-priority", "90"], calls)
 
     def test_profile_with_its_own_key_management_is_not_changed(self):
         profiles = [dict(p, key_mgmt="sae") for p in self.profiles]
-        with unittest.mock.patch.object(self.backend, "_connections", return_value=profiles), \
+        with unittest.mock.patch.object(self.backend, "look", return_value=self.look(profiles)), \
                 unittest.mock.patch.object(self.backend, "_run", side_effect=self.fake_run):
             self.backend.move("iPhone (Volodymyr )", -1)
         for call in self.calls:
@@ -739,11 +773,108 @@ class NmcliSwitchAndPriorityTests(unittest.TestCase):
 
 class SavedOrderTests(unittest.TestCase):
     def test_state_lists_saved_networks_in_priority_order(self):
-        service = wifi.WifiService.__new__(wifi.WifiService)
-        service.backend = unittest.mock.Mock(current=None, ethernet=False, hotspot=False,
-                                             saved={"toya": "pw", "iPhone (Volodymyr )": "pw2"})
-        service.hotspot_status = lambda: {}
-        self.assertEqual(service.state()["saved"], ["toya", "iPhone (Volodymyr )"])
+        with unittest.mock.patch.object(wifi, "hotspot_name", lambda: "my-box"):
+            state = wifi.WifiService(wifi.FakeWifi(saved={"toya": "pw", "iPhone (Volodymyr )": "pw2"})).state()
+        self.assertEqual(state["saved"], ["toya", "iPhone (Volodymyr )"])
+
+
+class WatchTests(unittest.TestCase):
+    """The thread of the helper around the Watcher: when it looks, and when it leaves NetworkManager alone."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        monitor = self.dir / "nmcli"
+        monitor.write_text(f"#!/bin/sh\necho $$ >> {self.dir}/monitors\nexec tail -n 0 -f {self.dir}/news\n")
+        monitor.chmod(0o755)
+        (self.dir / "news").touch()
+        for target, name, value in ((paths, "HOTSPOT_REQUEST", self.dir / "request"), (wifi, "SETTLE_SECONDS", 0.05), (wifi, "TICK_SECONDS", 0.05),
+                                    (wifi, "AGAIN_SECONDS", 0.05), (wifi, "hotspot_name", lambda: "my-box")):
+            patch = unittest.mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        path = unittest.mock.patch.dict(os.environ, {"PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}"})
+        path.start()
+        self.addCleanup(path.stop)
+        self.backend, self.store = wifi.FakeWifi(current="Home", saved={"Home": "pw"}), FakeStore()
+        service = wifi.WifiService(self.backend, store=self.store)
+        self.watcher = wifi.Watcher(service, fallback_seconds=0)
+        self.ticks, tick = 0, self.watcher.tick
+
+        def counted():
+            self.ticks += 1
+            return tick()
+        self.watcher.tick = counted
+        self.busy = threading.RLock()
+        self.watch = wifi.Watch(service, self.watcher, self.busy)
+
+    def start(self):
+        self.watch.start()
+        self.addCleanup(self.watch.close)
+        self.assertTrue(fakes.until(lambda: self.ticks))
+
+    def monitors(self):
+        return len((self.dir / "monitors").read_text().split()) if (self.dir / "monitors").exists() else 0
+
+    def test_with_a_network_it_sleeps_until_something_changes(self):
+        self.start()
+        self.assertTrue(fakes.until(self.monitors))
+        time.sleep(0.4)
+        before = self.ticks
+        time.sleep(0.4)
+        self.assertEqual(self.ticks, before)
+        self.backend.current = None
+        while not self.backend.hotspot and self.ticks < before + 50:  # tail may not have opened the file yet
+            with open(self.dir / "news", "a", encoding="utf-8") as handle:
+                handle.write("wlan0: disconnected\n")
+            time.sleep(0.1)
+        self.assertTrue(self.backend.hotspot)
+
+    def test_the_app_and_the_reset_button_ask_for_the_hotspot(self):
+        self.start()
+        for ask in (self.store.request_start, (self.dir / "request").touch):
+            ask()
+            self.assertTrue(fakes.until(lambda: self.backend.hotspot))
+            self.assertTrue(self.watcher.forced)
+            time.sleep(0.3)
+            self.assertTrue(self.backend.hotspot)  # although there is a network
+            self.assertFalse((self.dir / "request").exists())
+            self.backend.stop_hotspot()
+            self.assertTrue(fakes.until(lambda: not self.watcher.forced))
+
+    def test_a_hotspot_that_is_not_allowed(self):
+        self.store.allowed, self.backend.hotspot = False, True
+        self.start()
+        self.assertTrue(fakes.until(lambda: not self.backend.hotspot))
+        (self.dir / "request").touch()
+        time.sleep(0.3)
+        self.assertEqual((self.backend.hotspot, self.monitors()), (False, 0))
+        self.store.allowed, self.backend.current = True, None
+        self.store.changed()  # it was allowed in the app
+        self.assertTrue(fakes.until(lambda: self.backend.hotspot))
+
+    def test_it_waits_for_a_change_by_the_user(self):
+        with self.busy:
+            self.watch.start()
+            self.addCleanup(self.watch.close)
+            time.sleep(0.2)
+            self.assertEqual(self.ticks, 0)
+        self.assertTrue(fakes.until(lambda: self.ticks))
+
+    def test_a_monitor_that_ends_is_started_again(self):
+        (self.dir / "nmcli").write_text(f"#!/bin/sh\necho $$ >> {self.dir}/monitors\n")
+        with unittest.mock.patch.object(wifi, "IDLE_SECONDS", 0.05):
+            self.start()
+            self.assertTrue(fakes.until(lambda: self.monitors() > 2))
+
+    def test_an_error_does_not_end_it(self):
+        with unittest.mock.patch.object(self.backend, "look", side_effect=[OSError("broken"), OSError("broken"), self.backend] + [self.backend] * 999), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.watch.start()
+            self.addCleanup(self.watch.close)
+            self.assertTrue(fakes.until(lambda: self.ticks > 2))
+            self.assertEqual(errors.getvalue().count("Traceback"), 1)
 
 
 if __name__ == "__main__":

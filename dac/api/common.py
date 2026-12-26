@@ -1,14 +1,51 @@
 """What the routes of the web interface share: the request, and what they use from other modules."""
+import ipaddress
 import json
+import re
+import socket
+from urllib.parse import urlsplit
 
 from ..sources import FEATURE_KEYS, feature_on, installed  # noqa: F401  for the routes
-from ..system import ApiError, run, systemctl  # noqa: F401
+from ..system import ApiError, run  # noqa: F401
 
 MAX_BODY = 16 * 1024
 
 
+def as_text(value):
+    """A value from the app as it is stored. "" is for what can be no setting; every rule refuses it."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or isinstance(value, float) and not value.is_integer():
+        return ""
+    return str(int(value))
+
+
+def check_origin(req):
+    """A browser sends requests of every page it has open, also of a bad one, to any address. It says in "Origin" which page
+    it was, for everything that can change something. ApiError(403) when that is not the app itself."""
+    origin = req.headers.get("Origin")
+    if origin is not None and urlsplit(origin).netloc.lower() != (req.headers.get("Host") or "").lower():
+        raise ApiError(403, "This request came from another website")
+
+
+def check_host(req):
+    """A bad website can give its own name the address of this box, and is then "the app itself" for the browser. So the box
+    answers only to its own name, with any ending (kitchen, kitchen.local, kitchen.fritz.box), and to its number."""
+    host = urlsplit("//" + (req.headers.get("Host") or "")).hostname or ""
+    try:
+        ipaddress.ip_address(host)
+        return
+    except ValueError:
+        pass
+    own = re.escape(socket.gethostname().partition(".")[0].lower())
+    if not re.fullmatch(rf"localhost|{own}(-[0-9]+)?", host.partition(".")[0]):  # kitchen-2.local: another box is kitchen too
+        raise ApiError(403, "Open the app with the name of the box, or with its number (its IP address)")
+
+
 class Request:
     """The parts of a request the handlers need."""
+
+    setup_page = False  # True for the setup page of the hotspot
 
     def __init__(self, method, path, headers, body):
         self.method = method

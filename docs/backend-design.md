@@ -239,7 +239,7 @@ Not in this redesign: Bluetooth. It can follow as one new source, from the branc
 
 ## 12. Not known yet
 
-- Whether `soloist setup-api-key` works without a person typing. If not, the key stays on the command line.
+- ~~Whether `soloist setup-api-key` works without a person typing.~~ It does: it reads the key from its input, also without internet.
 
 Answered since: Soloist reports every change as an event, within milliseconds (a recording on rpi-2). The hotspot stays on and the setup page opens by itself (tested with a phone in phase 0). rpi-1 is a Pi 4B with a
 Topping E30 on USB, a NESPi case with a fan on GPIO 21, and all three sources on.
@@ -261,7 +261,7 @@ What phase 3 does differently from the text above:
 - The remote control of `mpv` is the only way to change the radio: its level in PipeWire stays at 100%, and nothing reads it back.
 - `spotify-dac-volume.service` stays until phase 5, although the app now also sets the DAC to 100% when it appears. So going back to a
   version before phase 3 needs nothing special.
-- The stations stay in `/etc/spotify-dac/radio.json` until phase 4, when the state gets its new folder.
+- The stations stay in `/etc/spotify-dac/radio.json`, see section 15.
 - The routes stay in `dac/api/`; `api/playing.py` has those of the player.
 - For 3 seconds after Spotify starts here, its own level is still answered with the saved one: Soloist reports that level like any other.
 
@@ -334,3 +334,29 @@ than half of it. CPU of the web server in % of one core, nothing playing (a stat
 
 The values before are calculated from the cost of each request, except the one with four pages. The change was made with the app and over
 Soloist's connection, and the time was taken on the box itself.
+
+## 15. Phase 4: the web server is not root any more
+
+Built as in section 3. What it can ask root for is the list in `dac/helper/actions.py`, and nothing else. An action checks its values
+again, and takes no command, path or name of a service. For example, the app cannot change `SOURCE_DIR` (the folder that root installs
+updates from) or the pin that keeps the case powered.
+
+Different from the plan:
+
+- **My stations stay in `/etc/spotify-dac/radio.json`**, saved by the helper. So nothing has to be moved, and going back keeps them.
+- **The setup page of the hotspot is in the web server**, not in the helper: a page that strangers can reach should not be root.
+- **`web.json` and the key of the certificate** can be read by the group `soloist`. When `web.json` is damaged or cannot be read, the app
+  refuses everybody; before, that meant "no password".
+- **`spotify-dac-netwatch.service` stays as a file that does nothing**, and `dac/takeover.py` moves the files of the web server between their
+  old and new places. Both are for updates from, and going back to, a version before the helper. They go when no box has one.
+
+What nobody notices, but should not be undone:
+
+- `soloist.service` has steps that run as root, so it must not take an `EnvironmentFile` that the web server can write: `LD_PRELOAD` in it
+  would make the web server root again. The level is a plain number, and the shell that starts Soloist, which is not root, reads it.
+- Soloist gets its key through its input (`setup-api-key`), and it is not in its environment either. Before, every program on the box could
+  see it in the command line.
+- Requests are refused when they come from another website (`Origin`), or when the box was called by a name that is not its own (`Host`).
+  Its own are the name of the box with any ending, `localhost`, and addresses in numbers.
+- The network is asked for with one `nmcli` for the list and one for the names, instead of up to 15. The first look of the Wi-Fi page does not
+  wait for a new scan; the page starts one after that.

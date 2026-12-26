@@ -9,11 +9,11 @@ import json
 import secrets
 import threading
 import time
-from pathlib import Path
 
+from .. import paths
 from .common import ApiError
 
-AUTH_FILE = Path("/etc/spotify-dac/web.json")
+AUTH_FILE = paths.PASSWORD
 COOKIE = "spotify_dac_session"
 SESSION_SECONDS = 12 * 3600
 _lock = threading.Lock()
@@ -21,10 +21,18 @@ _sessions = {}  # token -> expiry (monotonic seconds)
 
 
 def settings():
+    """No file means no password. One that cannot be read or is damaged must not mean that: nobody gets in then."""
     try:
-        return json.loads(AUTH_FILE.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        found = json.loads(AUTH_FILE.read_text(encoding="utf-8"))
+        if isinstance(found, dict):
+            return found
+        problem = "not an object"
+    except FileNotFoundError:
         return {"use_password": False}
+    except (OSError, ValueError) as err:
+        problem = err
+    print(f"the password of the app cannot be read: {problem}", flush=True)
+    return {"use_password": True, "broken": True}
 
 
 def hash_password(password):
@@ -77,6 +85,8 @@ def login(req):
     current = settings()
     if not current.get("use_password"):
         return 200, {"password": False}
+    if current.get("broken"):
+        raise ApiError(503, "The password of the box cannot be read. Set a new one: sudo dac settings")
     password = req.json().get("password", "")
     if not isinstance(password, str) or not check_password(password, current.get("password", "")):
         time.sleep(1)  # slows down guessing

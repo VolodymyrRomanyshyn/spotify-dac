@@ -7,7 +7,7 @@ CONFIG=/etc/spotify-dac/config
 section() { printf '\n\033[1m== %s ==\033[0m\n' "$1"; }
 
 section "Services"
-for u in soloist spotify-dac-radio spotify-dac-web spotify-dac-boot-update spotify-dac-boot-apt nespi-power nespi-fan; do
+for u in soloist spotify-dac-radio spotify-dac-web spotify-dac-helper spotify-dac-boot-update spotify-dac-boot-apt nespi-power nespi-fan; do
   systemctl list-unit-files "$u.service" >/dev/null 2>&1 || continue
   printf '  %-26s %-10s %s\n' "$u" "$(systemctl is-enabled "$u" 2>/dev/null)" "$(systemctl is-active "$u" 2>/dev/null)"
 done

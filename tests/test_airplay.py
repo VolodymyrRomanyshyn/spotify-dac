@@ -18,8 +18,9 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import test_player  # noqa: E402
 from fakes import until  # noqa: E402
 
-from dac import audio  # noqa: E402
+from dac import audio, helper  # noqa: E402
 from dac.sources import airplay  # noqa: E402
+from dac.system import ApiError  # noqa: E402
 
 STEP = 100 / 16
 
@@ -260,7 +261,7 @@ class TogetherTests(AirPlayCase):
 
     def test_airplay_does_not_stop(self):
         self.connect()
-        with unittest.mock.patch.object(airplay, "systemctl", lambda *args, **more: (False, "no")), self.assertRaises(airplay.ApiError):
+        with unittest.mock.patch.object(helper, "call", side_effect=ApiError(502, "no")), self.assertRaises(ApiError):
             self.p.turn_airplay(False)
         self.p.set_volume(80)
         self.is_soon(lambda: self.near(80))

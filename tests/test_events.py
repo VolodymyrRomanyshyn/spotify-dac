@@ -472,7 +472,7 @@ class LeavingTests(StreamCase):
         self.box.now["text"] = "x" * 1000000
         with socket.create_connection(self.httpd.server_address, timeout=5) as link:
             link.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-            link.sendall(b"GET /api/events HTTP/1.1\r\nHost: x\r\n\r\n")
+            link.sendall(b"GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\n")
             self.soon(lambda: self.listeners() == 1)
             for number in range(10):
                 self.box.change(text=str(number) * 1000000)

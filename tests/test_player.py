@@ -20,7 +20,7 @@ os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 import fakes  # noqa: E402
 from fakes import until  # noqa: E402
 
-from dac import audio, paths, player, settings, stations, system, volume  # noqa: E402
+from dac import audio, helper, paths, player, settings, system, volume  # noqa: E402
 from dac import sources  # noqa: E402
 from dac.sources import airplay, radio, spotify, websocket  # noqa: E402
 from dac.system import ApiError  # noqa: E402
@@ -72,13 +72,13 @@ class PlayerCase(unittest.TestCase):
         self.features, self.values = {"spotify", "radio", "airplay"}, {}
         self.airplay_on, self.calls = False, []
         for target, name, new in (
-                (volume, "VOLUME_FILE", self.folder / "volume.json"), (volume, "START_FILE", self.folder / "level.env"),
+                (volume, "VOLUME_FILE", self.folder / "volume.json"), (volume, "START_FILE", self.folder / "level"),
                 (volume, "BOOT_MARK", self.folder / "started"), (radio, "STATE_FILE", self.folder / "radio.json"),
                 (radio, "session_folder", lambda: self.folder), (radio, "RECONNECT_WAIT", 0.05), (radio, "START_SECONDS", 1),
                 (player, "PAUSE_SECONDS", 0.3), (player, "APPLY_SECONDS", 0.02), (player, "Sound", Sound),
                 (volume, "START_SECONDS", 0.4), (spotify, "SKIP_POLL", 0.002), (spotify, "ANSWER_SECONDS", 1),
                 (airplay.AirPlay, "read_events", lambda source: source._closed.wait()),
-                (airplay, "systemctl", self.systemctl), (airplay, "service_runs", lambda name: self.airplay_on),
+                (helper, "call", self.ask_helper), (airplay, "service_runs", lambda name: self.airplay_on),
                 (settings, "current", lambda: dict(settings.defaults("pi"), DEFAULT_VOLUME=str(self.default),
                                                    SOLOIST_WS_PORT=str(self.phone.port), **self.values)),
                 *((module, "feature_on", lambda name: name in self.features) for module in (player, spotify, airplay))):
@@ -107,10 +107,10 @@ class PlayerCase(unittest.TestCase):
     def before_start(self):
         pass
 
-    def systemctl(self, action, unit, timeout=60):
-        self.calls.append(f"{action} {unit}")
-        self.airplay_on = action == "start"
-        return True, ""
+    def ask_helper(self, action, on):
+        self.calls.append(f"{'start' if on else 'stop'} spotify-dac-{action}.service")
+        self.airplay_on = on
+        return {}
 
     def is_soon(self, question, message=None):
         self.assertTrue(until(question), message or self.out.getvalue())
@@ -450,7 +450,7 @@ class LevelTests(PlayerCase):
         self.p.set_volume(63)
         self.p.close()
         self.assertEqual(volume.stored(), 63)
-        self.assertEqual(volume.START_FILE.read_text(), "DEFAULT_VOLUME=63\n")
+        self.assertEqual(volume.START_FILE.read_text(), "63\n")
 
     def test_a_finger_does_not_wear_the_card_out(self):
         with unittest.mock.patch.object(volume.files, "write", wraps=volume.files.write) as write:
@@ -958,7 +958,6 @@ class ServiceTests(unittest.TestCase):
         # the sound system must not add the level that it remembers from Spotify
         self.assertIn('Environment="PIPEWIRE_PROPS={ state.restore-props = false }"', unit)
         self.assertIn(f'RADIO_STATE = "/{radio.STATE_FILE.relative_to(paths.ROOT)}"', (ROOT / "bin/nespi-power").read_text())
-        self.assertIn(f'EnvironmentFile=-/{volume.START_FILE.relative_to(paths.ROOT)}', (ROOT / "files/systemd/soloist.service").read_text())
 
 
 class PowerSwitchTests(unittest.TestCase):

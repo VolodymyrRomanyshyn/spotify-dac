@@ -1,4 +1,4 @@
-"""Every path of an installed box, once. The setup and the settings use this list; the rest of the web interface follows."""
+"""Every path of an installed box, once."""
 import os
 from pathlib import Path
 
@@ -24,6 +24,10 @@ SWITCHING = real("/var/lib/spotify-dac-setup/switching.json")  # there only whil
 UNDO = SWITCHING.with_name("undo.json")   # there only between the first change of a run and its switch: what was before
 RESTORING = real("/var/backups/spotify-dac/.restoring")  # there only while dac-backup puts a backup back
 RUN = real("/run")
+# what the web interface writes, as the user "soloist". Root must never write here, nor trust what is in it.
+APP_STATE, APP_RUN = STATE / "app", RUN / "spotify-dac"
+HELPER_SOCKET = RUN / "spotify-dac-helper/socket"
+HOTSPOT_REQUEST = RUN / "spotify-dac-hotspot-request"  # written by nespi-power when the reset button was held
 RECORD_FALLBACK = RUN / "spotify-dac-code.update"   # when the disk is full
 LOCK = RUN / "spotify-dac-setup.lock"
 LOG = real("/var/log/spotify-dac-install.log")

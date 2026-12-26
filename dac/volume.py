@@ -7,12 +7,12 @@ import time
 
 from . import files, paths, settings
 
-VOLUME_FILE = paths.STATE / "volume.json"
+VOLUME_FILE = paths.APP_STATE / "volume.json"
 # soloist.service reads this, so a Soloist that restarts begins at the level in use, not at its own 40.
 # After a boot the file is missing, and it begins at DEFAULT_VOLUME from the config.
-START_FILE = paths.RUN / "spotify-dac-level.env"
+START_FILE = paths.APP_RUN / "level"
 # /run is cleared at boot, so this marker is missing only on the first start of the web service after a boot.
-BOOT_MARK = paths.RUN / "spotify-dac-volume-started"
+BOOT_MARK = paths.APP_RUN / "started"
 WRITE_SECONDS = 1  # a finger on the slider of the phone makes many changes: at most one write in this time
 
 
@@ -71,7 +71,7 @@ class Level:
             percent, self._at = self._percent, time.monotonic()
             if percent is None or percent == self._written:
                 return
-            for path, text in ((VOLUME_FILE, json.dumps({"percent": percent})), (START_FILE, f"DEFAULT_VOLUME={percent}\n")):
+            for path, text in ((VOLUME_FILE, json.dumps({"percent": percent})), (START_FILE, f"{percent}\n")):
                 try:
                     files.write(path, text)
                 except OSError as err:

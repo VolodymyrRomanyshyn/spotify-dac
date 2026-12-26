@@ -10,11 +10,12 @@ from pathlib import Path
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dac import paths, stations  # noqa: E402
+from dac import helper, paths, stations  # noqa: E402
 from dac.api import auth  # noqa: E402
 from dac.api import playing  # noqa: E402
 from dac.api.common import ApiError  # noqa: E402
 from dac.setup.steps import BootConfig  # noqa: E402
+import fakes  # noqa: E402
 
 
 class PasswordTests(unittest.TestCase):
@@ -76,7 +77,7 @@ class StationSaveTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "radio.json"
-            with unittest.mock.patch.object(paths, "STATIONS", target):
+            with unittest.mock.patch.object(paths, "STATIONS", target), unittest.mock.patch.object(helper, "call", fakes.ask_directly):
                 with self.assertRaises(ApiError):
                     playing.put_stations(Req())
             self.assertFalse(target.exists())
@@ -89,7 +90,7 @@ class StationSaveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "radio.json"
             target.write_text("[]", encoding="utf-8")
-            with unittest.mock.patch.object(paths, "STATIONS", target):
+            with unittest.mock.patch.object(paths, "STATIONS", target), unittest.mock.patch.object(helper, "call", fakes.ask_directly):
                 status, _ = playing.put_stations(Req())
             self.assertEqual(status, 200)
             self.assertEqual(json.loads(target.read_text(encoding="utf-8"))[0]["id"], "a")

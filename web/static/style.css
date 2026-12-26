@@ -426,6 +426,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
 .signin > svg { margin: 0 auto 12px; color: var(--accent); }
 .signin h1 { margin-bottom: 28px; text-align: center; font-size: 24px; overflow-wrap: anywhere; }
 .signin .btn { margin-top: 12px; }
+.for-passwords { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .setup { --tabs: 0px; }
 .setup main { max-width: 620px; margin: 0 auto; }
 

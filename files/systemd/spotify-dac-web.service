@@ -1,12 +1,26 @@
 [Unit]
 Description=Spotify DAC web interface
-After=network-online.target soloist.service
-Wants=network-online.target
+After=network-online.target soloist.service user@@UID@.service spotify-dac-helper.service
+Wants=network-online.target user@@UID@.service spotify-dac-helper.service
 
 [Service]
 Type=simple
+# not root: the whole network at home can reach it. spotify-dac-helper does what needs root.
+User=soloist
+Group=soloist
+SupplementaryGroups=audio
+NoNewPrivileges=yes
+# for port 80, the setup page of the hotspot
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# PipeWire runs in the soloist user's (lingering) session
+Environment=XDG_RUNTIME_DIR=/run/user/@UID@
+StateDirectory=spotify-dac/app
+# it says which station plays: a restart must not forget it
+RuntimeDirectory=spotify-dac
+RuntimeDirectoryPreserve=yes
 EnvironmentFile=/etc/spotify-dac/config
-ExecStart=/usr/bin/python3 /opt/spotify-dac/current/dac/server.py --host 0.0.0.0 --port ${WEB_PORT} \
+ExecStart=/usr/bin/python3 -B /opt/spotify-dac/current/dac/server.py --host 0.0.0.0 --port ${WEB_PORT} \
   --cert /etc/spotify-dac/web/cert.pem --key /etc/spotify-dac/web/key.pem
 Restart=on-failure
 RestartSec=5

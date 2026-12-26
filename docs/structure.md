@@ -8,7 +8,8 @@ bin/                        the programs of the box; /usr/local/sbin has links t
   dac                       the command: update, rollback, settings, status, uninstall
   dac-update                updates of Soloist and of the system packages
   dac-backup                backup and restore of the whole box
-  dac-status, dac-sink-volume, dac-netwatch
+  dac-status, dac-sink-volume
+  dac-helper                the service that is root for the web server
   nespi-power, nespi-fan    the case
 dac/                        the backend, one Python package
   paths.py                  every path of an installed box
@@ -20,7 +21,12 @@ dac/                        the backend, one Python package
   volume.py                 the level: kept over a restart, and guarded in the first seconds of Spotify
   stations.py               my stations and the catalogs
   system.py                 running programs, and the error that the user sees
-  server.py, api/           the web server and its routes; api/apply.py makes the services follow a changed setting
+  server.py, api/           the web server and its routes; it runs as the user soloist
+  helper/                   what the web server asks root to do: actions.py is the whole list, server.py answers on a socket
+  network.py                Wi-Fi, the hotspot, and what watches the network; this and the next three run in the helper
+  apply.py                  makes the services follow a changed setting
+  updates.py, soloist.py    updates of the app and of Soloist
+  takeover.py               files of the web server from before it had its own folders; for updates and going back
   cli.py                    the command "dac"
   setup/                    installing, updating, going back, uninstalling
     steps.py                the 11 steps
@@ -44,7 +50,10 @@ On a box:
 /opt/spotify-dac/versions/<commit>/   a complete version; system.json lists its files outside of /opt
 /opt/spotify-dac/current, previous    links to the version in use and to the one before
 /etc/spotify-dac/                     settings, passwords, my stations, certificate
-/var/lib/spotify-dac/                 state: volume, updates
+/var/lib/spotify-dac/                 state of updates
+/var/lib/spotify-dac/app/             state of the web server: the volume
+/run/spotify-dac/                     the same until the box restarts: what plays, the level Soloist starts with
+/run/spotify-dac-helper/socket        where the web server asks the helper
 /var/lib/spotify-dac-setup/           only during a switch: what to do, so that the next start can finish it after a power cut
 /var/lib/soloist/                     the Spotify login
 /var/backups/spotify-dac/             backups

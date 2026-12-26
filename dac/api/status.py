@@ -7,11 +7,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .. import paths, settings
+from .. import helper, paths, settings
 from ..player import player
 from ..system import ApiError, in_session, run
 
-SERVICES = ["soloist", "spotify-dac-radio", "nespi-power", "nespi-fan", "spotify-dac-volume", "spotify-dac-web"]
+SERVICES = ["soloist", "spotify-dac-radio", "nespi-power", "nespi-fan", "spotify-dac-volume", "spotify-dac-web", "spotify-dac-helper"]
 UPDATE_LOG = Path("/var/log/spotify-dac-update.log")
 THERMAL = Path("/sys/class/thermal/thermal_zone0/temp")
 
@@ -109,9 +109,12 @@ def card():
 
 
 def _power():
-    rc, out, _ = run(["vcgencmd", "get_throttled"])
+    try:
+        out = helper.call("throttled")
+    except ApiError:
+        out = ""
     flags = None
-    if rc == 0 and "=" in out:
+    if "=" in out:
         value = int(out.split("=")[1].strip(), 16)
         flags = {
             "undervoltage_now": bool(value & 0x1),

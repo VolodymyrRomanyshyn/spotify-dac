@@ -288,3 +288,9 @@ def until(question, seconds=5):
 
 if __name__ == "__main__":
     raise SystemExit(f"{os.path.basename(__file__)} is a part of the tests")
+
+
+def ask_directly(action, **values):
+    """In the place of helper.call(): the action itself, with the values and the answer as they come out of the socket."""
+    from dac.helper import actions
+    return json.loads(json.dumps(actions.do(action, json.loads(json.dumps(values)))))

@@ -12,6 +12,7 @@ can be undone; "latest" never means one of those. The time in the names is UTC.
 """
 import argparse
 import contextlib
+import errno
 import fcntl
 import gzip
 import io
@@ -21,6 +22,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
@@ -34,6 +36,9 @@ STORE = "var/backups/spotify-dac"
 KEEP, KEEP_BEFORE_RESTORE = 5, 2
 NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore)?\.tar\.gz")
 MANIFEST = "manifest.json"
+MAX_FILE = 300_000_000  # the biggest one that we have is Soloist with some 30 MB
+MAX_NAME = 800          # with the folder that a backup is unpacked in, Linux allows 4096
+CHANGED = (errno.ELOOP, errno.ENXIO, errno.EAGAIN, errno.ENOTDIR)  # a file that has just become a link or a socket, or is locked
 UNFINISHED = ".unfinished"
 RESTORING = ".restoring"  # the backup that is being put back; after a power cut the next start of the box goes on with it
 
@@ -44,10 +49,10 @@ FOLDERS = ["etc/spotify-dac", "var/lib/spotify-dac", "var/lib/soloist", "opt/spo
 # Raspberry Pi OS keeps most networks in netplan, not in NetworkManager's own folder.
 WIFI = ["etc/netplan", "etc/NetworkManager/system-connections"]
 UNITS = ["soloist", "spotify-dac-radio", "spotify-dac-web", "spotify-dac-volume", "spotify-dac-boot-update", "spotify-dac-boot-apt",
-         "spotify-dac-airplay", "spotify-dac-netwatch", "spotify-dac-setup", "nespi-power", "nespi-fan"]
+         "spotify-dac-airplay", "spotify-dac-helper", "spotify-dac-netwatch", "spotify-dac-setup", "nespi-power", "nespi-fan"]
 # put back one by one: a file that was not there is removed again
 FILES = ["usr/local/bin/soloist", "boot/firmware/config.txt",
-         *(f"usr/local/sbin/{name}" for name in ("dac", "dac-update", "dac-status", "dac-sink-volume", "dac-netwatch", "dac-backup",
+         *(f"usr/local/sbin/{name}" for name in ("dac", "dac-update", "dac-status", "dac-sink-volume", "dac-helper", "dac-netwatch", "dac-backup",
                                                  "nespi-power", "nespi-fan")),
          *(f"etc/systemd/system/{unit}.service" for unit in UNITS),
          "etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "etc/wireplumber/wireplumber.conf.d/50-spotify-dac.conf",
@@ -76,24 +81,58 @@ def run(*args):
 
 # ---------- making a backup ----------
 
-def files_below(folder):
-    """The folder, and everything in it, as names below ROOT. Sockets and the like are left out."""
-    yield folder
-    for base, folders, names in os.walk(ROOT / folder):
-        for name in sorted(folders) + sorted(names):
-            path = Path(base) / name
-            if path.is_symlink() or path.is_dir() or path.is_file():
-                yield str(path.relative_to(ROOT))
+def add_folder(tar, top):
+    """The folder and everything in it. Some of it belongs to the user "soloist", who can put a link in the place of a file or
+    folder at any moment. So everything is opened from the folder that is open already, and no link is followed."""
+    add(tar, top)
+    saved = {top}
+    for base, folders, names, handle in os.fwalk(ROOT / top):
+        base = os.path.relpath(base, ROOT)
+        if base not in saved:
+            folders.clear()
+            continue  # it was no folder when it was its turn, and is one now
+        for leaf in sorted(folders) + sorted(names):
+            name = f"{base}/{leaf}"
+            if name == RECORD:
+                continue
+            if len(os.fsencode(name)) > MAX_NAME:
+                say(f"The name is too long, left out: {name[:100]}...")
+                continue
+            try:
+                if add(tar, name, leaf, handle) == tarfile.DIRTYPE:
+                    saved.add(name)
+            except FileNotFoundError:
+                pass  # a temporary file that is gone by now
+            except OSError as err:
+                if err.errno not in CHANGED:
+                    raise
+                say(f"Left out, it changed meanwhile: {name}")
 
 
-def add(tar, name):
-    info = tar.gettarinfo(str(ROOT / name), arcname=name)
-    if not info.isreg():
-        return tar.addfile(info)
-    # read first: Soloist may write to a file at this moment, and the size in the archive must be right
-    data = (ROOT / name).read_bytes()
-    info.size = len(data)
-    return tar.addfile(info, io.BytesIO(data))
+def add(tar, name, leaf=None, folder=None):
+    """One file, link or empty folder; leaf: its name in the open folder. Returns its kind. Sockets and the like are left out."""
+    leaf = leaf or ROOT / name
+    info, found, data = tarfile.TarInfo(name), os.lstat(leaf, dir_fd=folder), None
+    if stat.S_ISLNK(found.st_mode):
+        info.type, info.linkname = tarfile.SYMTYPE, os.readlink(leaf, dir_fd=folder)
+    elif stat.S_ISDIR(found.st_mode):
+        info.type = tarfile.DIRTYPE
+    elif stat.S_ISREG(found.st_mode):
+        with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder), "rb") as handle:
+            found = os.fstat(handle.fileno())
+            if not stat.S_ISREG(found.st_mode):
+                return None
+            if found.st_size > MAX_FILE:
+                say(f"Too big, left out: {name}")
+                return None
+            # read first: Soloist may write to a file at this moment, and the size in the archive must be right
+            data = handle.read(MAX_FILE)
+        info.size = len(data)
+    else:
+        return None
+    info.mode, info.uid, info.gid, info.mtime = stat.S_IMODE(found.st_mode), found.st_uid, found.st_gid, found.st_mtime
+    tar.addfile(info, None if data is None else io.BytesIO(data))
+    return info.type
 
 
 def there(name):
@@ -128,13 +167,7 @@ def make_backup(kind=""):
                 tar.addfile(info, io.BytesIO(text))
                 for folder in FOLDERS + WIFI:
                     if (ROOT / folder).is_dir():
-                        for name in files_below(folder):
-                            if name == RECORD:
-                                continue
-                            try:
-                                add(tar, name)
-                            except FileNotFoundError:
-                                pass  # a temporary file that is gone by now
+                        add_folder(tar, folder)
                 for name in FILES:
                     if there(name):
                         add(tar, name)
@@ -191,10 +224,13 @@ def read_backup(path):
         while whole.read(1 << 20):
             pass
     with tarfile.open(path, "r:gz") as tar:
-        manifest = None
+        manifest, others = None, set()
         for member in tar:
-            if not allowed(member.name):
+            # a file "in" a link would be written to where the link leads, and one in another file not at all
+            if not allowed(member.name) or any(str(parent) in others for parent in (Path(member.name), *Path(member.name).parents)):
                 raise ValueError(f"unexpected file in the backup: {member.name}")
+            if not member.isdir():
+                others.add(member.name)
             if member.isreg():
                 handle = tar.extractfile(member)
                 if member.name == MANIFEST:
@@ -241,7 +277,9 @@ def put_boot_file(new, target):
 def take_lock(name, waiting):
     """Released when it is closed, or when this program ends."""
     (ROOT / "run").mkdir(exist_ok=True)
-    lock = open(ROOT / "run" / name, "a", encoding="utf-8")
+    # who can read it can hold it, and stop all backups and updates: so it is never there with other rights
+    lock = os.fdopen(os.open(ROOT / "run" / name, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8")
+    os.fchmod(lock.fileno(), 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

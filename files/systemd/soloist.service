@@ -11,22 +11,23 @@ Type=simple
 User=soloist
 Group=soloist
 SupplementaryGroups=audio
-# The level Soloist starts at (its own default is 40). The last line that has it wins: 25, the default from the
-# settings, or the level in use now. The web interface writes that file, and /run is empty after a boot.
 Environment=DEFAULT_VOLUME=25
+# Only files that root writes: the lines with "+" run as root, and take what is in them.
 EnvironmentFile=/etc/spotify-dac/config
 EnvironmentFile=/etc/spotify-dac/soloist.env
-EnvironmentFile=-/run/spotify-dac-level.env
 # PipeWire runs in the soloist user's (lingering) session
 Environment=XDG_RUNTIME_DIR=/run/user/@UID@
 # sets $STATE_DIRECTORY / $CACHE_DIRECTORY, which soloist uses for session + cache
 StateDirectory=soloist
 CacheDirectory=soloist
 ExecStartPre=+/usr/local/sbin/dac-update --if-missing
-# Soloist does not start with a level that is not 0-100 (a config edited by hand): 25 is used then
-ExecStart=/bin/sh -c 'case "$$DEFAULT_VOLUME" in [0-9]|[1-9][0-9]|100) ;; *) DEFAULT_VOLUME=25 ;; esac; \
-  exec /usr/local/bin/soloist --device-name "$$DEVICE_NAME" --api-key "$$SOLOIST_API_KEY" \
-  --ws "127.0.0.1:$$SOLOIST_WS_PORT" --initial-volume "$$DEFAULT_VOLUME"'
+# The level Soloist starts at (its own default is 40): the one in use now, which the web interface writes (/run is empty after a
+# boot), or the default from the settings. One that is not 0-100 (a config edited by hand) would not let it start: 25 then.
+# The API key goes in through a pipe, because every user of the box can read the command line of a program.
+ExecStart=/bin/sh -c '[ -r /run/spotify-dac/level ] && read -r level < /run/spotify-dac/level && DEFAULT_VOLUME="$$level"; \
+  case "$$DEFAULT_VOLUME" in [0-9]|[1-9][0-9]|100) ;; *) DEFAULT_VOLUME=25 ;; esac; \
+  echo "$$SOLOIST_API_KEY" | /usr/local/bin/soloist setup-api-key || echo "The API key could not be saved. Soloist uses the one from before."; unset SOLOIST_API_KEY; \
+  exec /usr/local/bin/soloist --device-name "$$DEVICE_NAME" --ws "127.0.0.1:$$SOLOIST_WS_PORT" --initial-volume "$$DEFAULT_VOLUME"'
 # exit code 10 = build expired -> fetch a new build, then Restart= brings it back
 ExecStopPost=+/usr/local/sbin/dac-update --expired-hook
 # the name in the log; without it the lines are from "sh"

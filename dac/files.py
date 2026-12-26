@@ -37,11 +37,18 @@ def link(path, target):
     os.replace(new, path)
 
 
+def open_lock(path):
+    """For root alone, from the first moment: who can read the file can hold the lock."""
+    handle = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "ab")
+    os.fchmod(handle.fileno(), 0o600)  # one from before
+    return handle
+
+
 @contextlib.contextmanager
 def settings_lock():
     """Held around each read-change-write of the settings, by the app and by the setup."""
     paths.CONF.mkdir(parents=True, exist_ok=True)
-    with open(paths.CONFIG.with_name("config.lock"), "a", encoding="utf-8") as handle:
+    with open_lock(paths.CONFIG.with_name("config.lock")) as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
 

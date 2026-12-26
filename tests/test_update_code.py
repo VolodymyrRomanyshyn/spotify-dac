@@ -1,4 +1,4 @@
-"""The versions of the box in the app (dac/api/update.py) and the record of the setup, with real git repositories.
+"""The versions of the box in the app (dac/updates.py) and the record of the setup, with real git repositories.
 
 The update itself is in test_setup.py. No Pi needed: python3 -m unittest discover -s tests
 """
@@ -19,8 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
-from dac import paths  # noqa: E402
+from dac import helper, paths, updates  # noqa: E402
 from dac.api import update  # noqa: E402
+import fakes  # noqa: E402
 from dac.api.common import ApiError  # noqa: E402
 from dac.setup import record  # noqa: E402
 
@@ -49,7 +50,8 @@ class VersionTests(unittest.TestCase):
                             "SWITCHING": state / "switching.json", "RECORD_FALLBACK": self.dir / "run/record", "LOCK": self.dir / "run/lock",
                             "VERSIONS": opt / "versions", "CURRENT": opt / "current", "PREVIOUS": opt / "previous"}.items():
             self.patch(paths, name, value)
-        self.patch(update, "run", lambda args, timeout=10: self.started.append(args) or (0, "", ""))
+        self.patch(helper, "call", fakes.ask_directly)
+        self.patch(updates, "run", lambda args, timeout=10: self.started.append(args) or (0, "", ""))
         self.boot = self.patch(record, "boot_id", unittest.mock.Mock(return_value="boot-1"))
         (self.dir / "run").mkdir()
         paths.CONFIG.write_text(f'SOURCE_DIR="{self.clone}"\n')
@@ -96,7 +98,7 @@ class VersionTests(unittest.TestCase):
 
     def test_opening_the_page_does_not_ask_github(self):
         self.publish("second")
-        with unittest.mock.patch.object(update.source, "fetch") as fetch:
+        with unittest.mock.patch.object(updates.source, "fetch") as fetch:
             info = self.status()
         fetch.assert_not_called()
         self.assertEqual((info["update_available"], info["checked_at"], info["branch"]), (False, None, "main"))
@@ -165,7 +167,7 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(len(self.started), 1)
 
     def test_two_requests_at_once_start_one_update(self):
-        self.patch(update, "run", lambda args, timeout=10: time.sleep(0.2) or self.started.append(args) or (0, "", ""))
+        self.patch(updates, "run", lambda args, timeout=10: time.sleep(0.2) or self.started.append(args) or (0, "", ""))
         answers = []
 
         def ask():
@@ -182,7 +184,7 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(record.read()["state"], "running")
 
     def test_a_service_that_does_not_start_is_a_failure(self):
-        with unittest.mock.patch.object(update, "run", lambda args, timeout=10: (1, "", "no")), self.assertRaises(ApiError):
+        with unittest.mock.patch.object(updates, "run", lambda args, timeout=10: (1, "", "no")), self.assertRaises(ApiError):
             update.post_update(Request({"confirm": True}))
         info = self.status()
         self.assertEqual((info["updating"], info["last_update"]["state"]), (False, "failed"))

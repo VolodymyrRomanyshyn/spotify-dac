@@ -2,8 +2,10 @@
 """Spotify DAC web UI: HTTPS server, JSON API and static pages (standard library only).
 
 Usage:
-    sudo python3 server.py --cert /etc/spotify-dac/web/cert.pem --key /etc/spotify-dac/web/key.pem
+    python3 server.py --cert /etc/spotify-dac/web/cert.pem --key /etc/spotify-dac/web/key.pem
     python3 server.py --http --port 8080        (development only, no TLS)
+
+On a box it runs as the user "soloist", without rights to change the system; what needs root is asked of dac/helper.
 
 Every API answer is JSON: {"ok": true, "data": ...} or {"ok": false, "error": "..."}.
 Requests are logged to the journal without their bodies.
@@ -23,8 +25,9 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # so that this file can be started by its name
 
-from dac.api import auth, config, events, hardware, playing, soloist, status, update, wifi  # noqa: E402
-from dac.api.common import MAX_BODY, ApiError, Request, feature_on  # noqa: E402
+from dac import takeover  # noqa: E402
+from dac.api import auth, captive, config, events, hardware, playing, soloist, status, update, wifi  # noqa: E402
+from dac.api.common import MAX_BODY, ApiError, Request, check_host, check_origin, feature_on  # noqa: E402
 from dac.player import player  # noqa: E402
 
 STATIC = HERE.parent / "web" / "static"
@@ -110,6 +113,9 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             req = Request(method, path, self.headers, body)
             req.query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+            check_host(req)
+            if method != "GET":
+                check_origin(req)
             if (method, path) not in PUBLIC and not auth.is_authorized(req):
                 raise ApiError(401, "sign in first")
             for prefix, feature, label in (("/api/spotify/", "spotify", "Spotify"), ("/api/radio/", "radio", "Radio")):
@@ -232,6 +238,7 @@ class WebServer(ThreadingHTTPServer):
 def serve(httpd):
     """Until systemd stops the service."""
     signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))  # so that "finally" runs
+    takeover.take()
     player.start()
     try:
         httpd.serve_forever()
@@ -263,6 +270,8 @@ def main():
         except OSError as err:
             sys.exit(f"cannot load the certificate ({err}); run the installer or use --http for development")
     httpd = WebServer((args.host, args.port), Handler, context)
+    if not args.http:
+        captive.start()
     scheme = "http" if args.http else "https"
     print(f"spotify-dac web on {scheme}://{args.host}:{args.port}", flush=True)
     serve(httpd)

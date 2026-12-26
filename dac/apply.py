@@ -1,15 +1,16 @@
-"""Saves settings that the app changes, and makes the services follow them (the rules are in setup/services.py)."""
+"""Saves settings that the app changes, and makes the services follow them (the rules are in setup/services.py).
+
+Runs in the helper, as root (dac/helper)."""
 import os
 import time
 from typing import NamedTuple
 
-from .. import files, settings
-from ..setup import services
-from .common import ApiError, systemctl
+from . import files, settings
+from .setup import services
+from .system import ApiError, systemctl
 
 CASE_SERVICES = {"nespi-fan": "fan", "nespi-power": "power switch"}
 CHECK_SECONDS = 2  # a program that cannot use its pin stops right after its start
-WATCHER = "spotify-dac-netwatch"
 # what the user is told; the rest is done without a word, unless it fails
 TOLD = {
     ("soloist", "start"): "Spotify on", ("soloist", "restart"): "Spotify restarted", ("soloist", "stop"): "Spotify off",
@@ -28,15 +29,6 @@ class Saved(NamedTuple):
     done: list     # texts for the user
     errors: list   # those of them that tell a failure
     stopped: set   # services that do not run with the new settings
-
-
-def as_text(value):
-    """A value from the app as it is stored. "" is for what can be no setting; every rule refuses it."""
-    if isinstance(value, str):
-        return value
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or isinstance(value, float) and not value.is_integer():
-        return ""
-    return str(int(value))
 
 
 def save(changes, api_key=None):
@@ -69,9 +61,7 @@ def is_active(name):
 def follow(todo):
     done, errors, stopped = [], [], set()
     for name, action in todo:
-        # "restart" starts too. The watcher may be the program that runs this, for the setup page of the hotspot: it cannot wait for its own end.
-        command = {"start": ["restart"], "stop": ["stop", *(["--no-block"] if name == WATCHER else [])]}.get(action, [action])
-        ok, detail = tell(*command, f"{name}.service")
+        ok, detail = tell("restart" if action == "start" else action, f"{name}.service")  # "restart" starts too
         if not ok:
             errors.append(f"{services.NAMES.get(name, name)}: {action} failed: {detail}")
             done.append(errors[-1])
@@ -103,3 +93,14 @@ def undo(saved):
     follow(todo)
     if "nespi-fan" in saved.stopped and saved.old["FAN_ENABLED"] == "no":
         tell("stop", "nespi-fan.service")  # systemd would try to start it again and again
+
+
+def save_hardware(changes):
+    """The case and its pins. When a program does not start with them, the settings from before come back."""
+    saved = save(changes)
+    if saved.stopped:
+        undo(saved)
+        names = " and the ".join(CASE_SERVICES[name] for name in sorted(saved.stopped))
+        reason = "The pins of the case are free after the next start of the box." if saved.old["CASE"] != saved.new["CASE"] == "none" else "Is a pin used by something else?"
+        raise ApiError(409, f"The {names} did not start with these pins, so the settings from before are back. {reason}")
+    return saved

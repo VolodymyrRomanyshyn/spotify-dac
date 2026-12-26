@@ -10,6 +10,7 @@ import pwd
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,7 +29,7 @@ FILES = {
     "etc/web.json": json.dumps({"use_password": False}),
     "etc/radio.json": json.dumps([{"id": "rock", "name": "Rock", "url": "https://example.com/rock.mp3", "genre": "Rock",
                                    "logo": "/logos/rmf.png", "fallback": ["https://example.org/rock"]}]),
-    "var/lib/spotify-dac/volume.json": '{"percent": 40}',
+    "var/lib/spotify-dac/app/volume.json": '{"percent": 40}',
     "var/log/spotify-dac-update.log": "2026-12-23T23:31:21Z [dac-update:poweroff] Soloist build is 0d old -> skip\n",
     "proc/asound/cards": " 0 [IQaudIODAC     ]: IQaudIODAC - IQaudIODAC\n                      IQaudIODAC\n",
     "proc/asound/card0/pcm0p/sub0/status": "state: RUNNING\n",
@@ -75,25 +76,25 @@ session = BOX / "run/user" / str(os.getuid())  # where the user "soloist" has th
 session.mkdir(parents=True)
 os.environ.update(FAKEBOX=str(BOX), SPOTIFY_DAC_ROOT=str(BOX), PATH=f"{HERE / 'bin'}{os.pathsep}{os.environ['PATH']}",
                   SPOTIFY_DAC_SECONDS="0.01")
-(BOX / "run/spotify-dac-volume-started").touch()  # not the first start after a boot: the stored level is kept
+(BOX / "run/spotify-dac").mkdir()
+(BOX / "run/spotify-dac/started").touch()  # not the first start after a boot: the stored level is kept
 
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(PROJECT), str(HERE.parent)]
 import fakes  # noqa: E402
 from dac import server  # noqa: E402
-from dac import sources  # noqa: E402
-from dac.api import auth, soloist, status, update, wifi  # noqa: E402
+from dac import network, soloist, sources, updates  # noqa: E402
+from dac.api import status  # noqa: E402
+from dac.helper import server as helper  # noqa: E402
 
 me = pwd.getpwuid(os.getuid())
 pwd.getpwnam = lambda name: me  # the user "soloist" of the box
 sources.INSTALLED_CHECKS.update(dict.fromkeys(sources.INSTALLED_CHECKS, lambda: True))
-auth.AUTH_FILE = BOX / "etc/web.json"
 soloist.UPDATER = str(HERE / "bin/dac-update")
 soloist.CHECK_FILE, soloist.RESULT_FILE = BOX / "state/soloist.check", BOX / "state/soloist.update"
 soloist.installed_version = lambda: "soloist 2.1.1.8 build 1798027372 (20261223) (test)"
-update._start = lambda command: update.record.write({"state": "installed", "at": 1, "reason": None, "from": None, "to": None})
-wifi.HOTSPOT_REQUEST_FILE = str(BOX / "run-hotspot")
-wifi.DNS_CAPTIVE_CONF = str(BOX / "etc/dns/captive.conf")
+updates._start = lambda command: updates.record.write({"state": "installed", "at": 1, "reason": None, "from": None, "to": None})
+network.DNS_CAPTIVE_CONF = str(BOX / "etc/dns/captive.conf")
 status.UPDATE_LOG = BOX / "var/log/spotify-dac-update.log"
 
 
@@ -115,6 +116,8 @@ mpv = fakes.Mpv(session)
 mpv.plays = lambda url: True
 settings = BOX / "etc/config"
 settings.write_text(settings.read_text() + f'SOLOIST_WS_PORT="{phone.port}"\n')
+asked = helper.Server(str(helper.paths.HELPER_SOCKET), helper.Handler)  # the helper runs here too, behind its real socket
+threading.Thread(target=asked.serve_forever, daemon=True).start()
 httpd = server.WebServer(("127.0.0.1", 0), server.Handler)
 server.player.start()  # the first answers come from Soloist, not from a player that is still connecting
 fakes.until(lambda: server.player.spotify.volume == server.player.level.percent and server.player.sound.plays() is not None)

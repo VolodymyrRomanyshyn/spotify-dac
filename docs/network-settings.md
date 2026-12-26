@@ -45,7 +45,7 @@ It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are re
 
 - Serves the Wi-Fi page and every Wi-Fi API route (the same list as on the main web server, `dac/api/wifi.py` ROUTES), without a login. The hotspot password protects the link.
 - Every other address redirects to `http://10.42.0.1/network.html`, so a phone that joins the hotspot opens the page by itself. For this, every name must lead to the box: the start of the hotspot writes `/etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf` for NetworkManager's DNS server.
-- The port-80 server runs only while the hotspot is on.
+- The web server always listens on 10.42.0.1:80, an address the box has only while the hotspot is on. It answers only guests of the hotspot (10.42.0.0/24).
 
 ## Reset button
 
@@ -58,8 +58,8 @@ It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are re
 - Asks whether to start the hotspot (default no).
 - If yes: the fallback time (60 to 300 seconds) and the hotspot password (8 to 63 characters: letters without accents, digits, spaces and signs, but no double quotes; the same rule as in the app).
 - The password is stored in `/etc/spotify-dac/hotspot.env`, readable by root only.
-- The watcher service (`spotify-dac-netwatch`) is enabled only when the hotspot is allowed. Allowing or forbidding it in the app turns the service on or off too.
-- The uninstaller removes the watcher, the password file and the `device-hotspot` connection.
+- The watcher is a part of the helper (`spotify-dac-helper`), which always runs. It waits for news from NetworkManager (`nmcli monitor`), and looks by itself every 60 seconds with a network, and every 5 seconds without one or with the hotspot. When the hotspot is not allowed it does nothing.
+- The uninstaller removes the helper, the password file and the `device-hotspot` connection.
 
 ## Safety
 

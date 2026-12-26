@@ -1,0 +1,15 @@
+[Unit]
+Description=Spotify DAC: helper of the web interface (settings, Wi-Fi, updates) and hotspot when there is no network
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+# root: this is the program that does for the web interface what needs it, see dac/helper
+ExecStart=/usr/bin/python3 /opt/spotify-dac/current/bin/dac-helper
+RuntimeDirectory=spotify-dac-helper
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

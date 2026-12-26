@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
-from dac.api import soloist  # noqa: E402
-from dac.api.common import ApiError  # noqa: E402
+from dac import soloist  # noqa: E402
+from dac.system import ApiError  # noqa: E402
 
 VERSION = "soloist {} build 1797616883 (20261218) (g9ed23c064a) (linux/aarch64)"
 
@@ -84,7 +84,7 @@ class Sandbox(unittest.TestCase):
         with unittest.mock.patch.object(soloist, "update_running", return_value=unit_active), \
                 unittest.mock.patch.object(soloist, "available", return_value=True), \
                 unittest.mock.patch.object(soloist, "installed_version", return_value=self.bin.read_text().split("'")[1]):
-            return soloist.get_soloist(None)[1]
+            return soloist.state()
 
 
 class UpdaterTests(Sandbox):
@@ -199,13 +199,13 @@ class UpdateStateTests(Sandbox):
         self.record("failed")
         with unittest.mock.patch.object(soloist, "update_running", return_value=False), \
                 unittest.mock.patch.object(soloist, "run", return_value=(0, "", "")):
-            self.assertEqual(soloist.post_update(None)[0], 202)
+            self.assertEqual(soloist.update(), {"started": True})
         self.assertFalse(soloist.RESULT_FILE.exists())
 
     def test_second_update_is_refused_while_one_runs(self):
         with unittest.mock.patch.object(soloist, "update_running", return_value=True):
             with self.assertRaises(ApiError) as refused:
-                soloist.post_update(None)
+                soloist.update()
         self.assertEqual(refused.exception.status, 409)
 
     def test_log_prefix_is_not_shown_to_the_user(self):

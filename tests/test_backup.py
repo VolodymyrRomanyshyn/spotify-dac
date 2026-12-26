@@ -65,6 +65,41 @@ class BackupTests(unittest.TestCase):
     def stored(self):
         return sorted((self.root / "var/backups/spotify-dac").glob("*.tar.gz*"))
 
+    def test_a_file_in_the_place_of_a_link_is_refused(self):
+        """The user "soloist" owns some of the folders, and root puts them back: a file "in" a link would land where it leads."""
+        self.tool()
+        good = next((self.root / "var/backups/spotify-dac").glob("*.tar.gz"))
+        bad = good.with_name("20990101-000000.tar.gz")
+        with tarfile.open(good) as old, tarfile.open(bad, "w:gz") as new:
+            for member in old:
+                new.addfile(member, old.extractfile(member) if member.isreg() else None)
+            link = tarfile.TarInfo("var/lib/soloist/a")
+            link.type, link.linkname = tarfile.SYMTYPE, str(self.root / "etc")
+            new.addfile(link)
+            new.addfile(tarfile.TarInfo("var/lib/soloist/a/ld.so.preload"))
+        self.assertIn("unexpected file", self.tool("--restore", bad.name, "--yes", code=1))
+        self.assertFalse((self.root / "etc/ld.so.preload").exists())
+
+    def test_what_the_user_soloist_can_leave_there(self):
+        state = self.root / "var/lib/soloist"
+        (state / "link").symlink_to(self.root / "etc")
+        os.mkfifo(state / "pipe")
+        with open(state / "huge", "wb") as handle:
+            handle.truncate(400_000_000)  # takes no room on the disk
+        here = os.open(state, os.O_RDONLY)
+        for _ in range(6):  # deeper than a backup can be unpacked
+            os.mkdir("d" * 200, dir_fd=here)
+            here, before = os.open("d" * 200, os.O_RDONLY, dir_fd=here), here
+            os.close(before)
+        os.close(here)
+        said = self.tool()
+        self.assertIn("Too big", said)
+        self.assertIn("The name is too long", said)
+        with tarfile.open(next((self.root / "var/backups/spotify-dac").glob("*.tar.gz"))) as tar:
+            names = {name for name in tar.getnames() if name.startswith("var/lib/soloist/")}
+        names = {name for name in names if "ddd" not in name}
+        self.assertEqual(names, {"var/lib/soloist/link", "var/lib/soloist/settings", "var/lib/soloist/settings/login"})
+
     def test_everything_comes_back(self):
         self.tool()
         for name, text in {"etc/spotify-dac/config": "broken", "var/lib/soloist/settings/login": "", "opt/spotify-dac/web/server.py": "new",

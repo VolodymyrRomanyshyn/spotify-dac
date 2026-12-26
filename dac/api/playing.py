@@ -1,7 +1,7 @@
 """The routes of the player: what plays, Spotify, the stations, AirPlay and the volume. The work is done in dac/player.py."""
 import json
 
-from .. import settings, stations
+from .. import helper, settings, stations
 from ..player import player
 from ..sources.spotify import URI
 from .common import ApiError
@@ -48,7 +48,7 @@ def put_stations(req):
         items = json.loads(req.body.decode("utf-8") or "[]")
     except ValueError:
         raise ApiError(400, "body must be a JSON list of stations")
-    return 200, {"stations": stations.save(items)}
+    return 200, {"stations": helper.call("save_stations", items=items)}
 
 
 def get_catalog(req):

@@ -14,6 +14,7 @@ from .engine import Commands, Log, Screen, SetupError, Step, run_steps
 from .steps import STEPS, BootConfig, Check, Packages, Soloist, check_free_space
 
 TITLE = "Spotify DAC installer"
+APP = ("spotify-dac-web", "spotify-dac-helper")  # they must work with every version
 
 
 class Box:
@@ -119,9 +120,9 @@ class Box:
         if not self.was_installed:
             return running
         for name in running:
-            if name not in self.active_before and name != "spotify-dac-web" and services.not_working(self, [name]):
+            if name not in self.active_before and name not in APP and services.not_working(self, [name]):
                 self.warn(f"{services.NAMES[name]} does not run, and it did not run before. See: sudo journalctl -b -u {name}")
-        return [name for name in running if name in self.active_before or name == "spotify-dac-web"]
+        return [name for name in running if name in self.active_before or name in APP]
 
     def remember(self, **before):
         """What was before a change, on the disk before the change: after a power cut the next start puts it back."""

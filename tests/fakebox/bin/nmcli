@@ -1,11 +1,12 @@
 #!/bin/sh
 # NetworkManager for the tests: joined to "Home", "Office" is saved too, "Cafe" is open and near.
+s=802-11-wireless
 case "$*" in
-  "-t -f DEVICE,TYPE,STATE device") printf 'wlan0:wifi:connected\neth0:ethernet:unavailable\n' ;;
-  "-t -f NAME,TYPE,DEVICE connection show --active") echo "p-home:802-11-wireless:wlan0" ;;
-  "-t -f NAME connection show --active") echo "p-home" ;;
-  "-t -f NAME,TYPE,AUTOCONNECT-PRIORITY connection show") printf 'p-home:802-11-wireless:100\np-office:802-11-wireless:90\n' ;;
-  "-s -g "*p-home) printf 'Home\nhome-pass\nwpa-psk\n' ;;
-  "-s -g "*p-office) printf 'Office\noffice-pass\nwpa-psk\n' ;;
+  "-t -f NAME,UUID,TYPE,AUTOCONNECT-PRIORITY,STATE connection show")
+    printf 'p-home:id-home:802-11-wireless:100:activated\np-office:id-office:802-11-wireless:90:\nWired:id-cable:802-3-ethernet:0:\n' ;;
+  "-s -t -m multiline "*"uuid id-home uuid id-office")
+    printf "$s.ssid:Home\n$s-security.psk:home-pass\n$s-security.key-mgmt:wpa-psk\n\n"
+    printf "$s.ssid:Office\n$s-security.psk:office-pass\n$s-security.key-mgmt:wpa-psk\n" ;;
   "-t -f SSID,SIGNAL,SECURITY device wifi list"*) printf 'Home:82:WPA2\nOffice:30:WPA2\nCafe:40:--\n' ;;
+  monitor) exec sleep 600 ;;
 esac

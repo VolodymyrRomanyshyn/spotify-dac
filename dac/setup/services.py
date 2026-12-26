@@ -1,7 +1,7 @@
 """Which services run on this box, when they are restarted, and whether they work."""
 import time
 
-from .. import paths, settings
+from .. import paths, settings, takeover
 from . import source
 from .engine import SetupError
 
@@ -12,7 +12,8 @@ USES = {
     "nespi-fan": (("bin/nespi-fan",), ("GPIO_CHIP", "FAN_PIN", "FAN_TEMP_ON", "FAN_TEMP_OFF", "FAN_STARTUP_SECONDS", "FAN_POLL_SECONDS")),
     "nespi-power": (("bin/nespi-power",), ("GPIO_CHIP", "POWER_PIN", "RESET_PIN", "LED_PIN", "POWER_EN_PIN", "HOLD_SECONDS", "SYNC_SECONDS",
                                           "UPDATE_TIMEOUT_MINUTES", "ENABLE_RESET", "UPDATE_TRIGGER", "SAFE_SHUTDOWN", "SOLOIST_WS_PORT")),
-    "spotify-dac-netwatch": ((ALL,), ("HOTSPOT_FALLBACK_SECONDS",)),
+    "spotify-dac-helper": ((ALL,), ("HOTSPOT_FALLBACK_SECONDS",)),
+    "spotify-dac-netwatch": ((), ()),  # only of a version from before the helper
     "spotify-dac-web": ((ALL,), ("WEB_PORT",)),
     # Nothing of its own version, so a station goes on during an update. After the web interface: one from before this service
     # existed has its own mpv at the same socket, and would take the level of this one (100%) for a change by the user.
@@ -20,7 +21,7 @@ USES = {
 }
 # how the messages call them
 NAMES = {"soloist": "Soloist (Spotify)", "nespi-fan": "The fan of the case", "nespi-power": "The power switch of the case",
-         "spotify-dac-radio": "The internet radio", "spotify-dac-netwatch": "The network watcher", "spotify-dac-web": "The app"}
+         "spotify-dac-radio": "The internet radio", "spotify-dac-netwatch": "The network watcher", "spotify-dac-helper": "The helper of the app", "spotify-dac-web": "The app"}
 VOLUME = "spotify-dac-volume"
 AIRPLAY = "spotify-dac-airplay"  # runs only when the user turned it on: then it is restarted too
 AIRPLAY_FILES = ("files/airplay",)
@@ -30,12 +31,18 @@ CHECK_SECONDS = 60
 STABLE_ROUNDS = 3  # a program that stops right after its start is running for a moment too
 
 
+def has_helper():
+    """The version to go back to may be one from before the helper."""
+    return (paths.UNITS / "spotify-dac-helper.service").exists()
+
+
 def wanted(values):
     """({service: starts with the box}, the services that run now)"""
     def yes(key):
         return values[key] == "yes"
 
     at_boot = values["UPDATE_TRIGGER"] == "boot"
+    helper = has_helper()
     enabled = {
         "soloist": yes("SPOTIFY_ENABLED"),
         # a version from before this service may be the one to go back to
@@ -43,7 +50,8 @@ def wanted(values):
         VOLUME: True,
         "spotify-dac-web": True,
         "spotify-dac-setup": True,
-        "spotify-dac-netwatch": yes("HOTSPOT_ENABLED"),
+        "spotify-dac-helper": helper,
+        "spotify-dac-netwatch": yes("HOTSPOT_ENABLED") and not helper,
         "nespi-power": values["CASE"] == "nespi",
         "nespi-fan": yes("FAN_ENABLED"),
         "spotify-dac-boot-update": at_boot and yes("SPOTIFY_ENABLED"),
@@ -131,6 +139,11 @@ def apply(box, restart):
         if action in ("enable", "disable", "stop"):
             box.screen.doing(f"{action} {name}")
             run("systemctl", action, f"{name}.service")
+            if action == "stop":  # one that did not end nicely is "failed" for systemd, until the box restarts
+                run("systemctl", "reset-failed", f"{name}.service")
+    if not has_helper() and takeover.MARK.exists():
+        run("systemctl", "stop", "spotify-dac-web.service")
+        takeover.give_back()
     running = wanted(values)[1]
     start = {name for name, action in todo if action == "start"}
     for name in USES:  # in this order

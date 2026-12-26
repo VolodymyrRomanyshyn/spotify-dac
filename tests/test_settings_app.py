@@ -1,9 +1,8 @@
-"""Settings that the app changes: what is saved, and what the services do then (dac/settings.py, dac/api/apply.py)."""
+"""Settings that the app changes: what is saved, and what the services do then (dac/settings.py, dac/apply.py)."""
 import json
 import os
 import re
 import stat
-import subprocess
 import sys
 import tempfile
 import threading
@@ -16,8 +15,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
-from dac import paths, settings, sources  # noqa: E402
-from dac.api import apply, common, config, hardware, wifi  # noqa: E402
+from dac import apply, helper, paths, settings, sources  # noqa: E402
+from dac import network as wifi  # noqa: E402
+from dac.api import common, config, hardware  # noqa: E402
+import fakes  # noqa: E402
 from dac.api.common import ApiError  # noqa: E402
 
 BOX = {"DEVICE_NAME": "Old", "CASE": "nespi", "UPDATE_TRIGGER": "poweroff", "POWER_PIN": "3", "RESET_PIN": "2", "LED_PIN": "14", "FAN_PIN": "21"}
@@ -34,12 +35,13 @@ class AppTests(unittest.TestCase):
                 (paths, "CONF", self.dir), (paths, "CONFIG", self.dir / "config"), (paths, "API_KEY", self.dir / "soloist.env"),
                 (paths, "HOTSPOT", self.dir / "hotspot.env"), (apply, "systemctl", self.systemctl), (apply, "CHECK_SECONDS", 0),
                 (sources, "INSTALLED_CHECKS", dict.fromkeys(sources.INSTALLED_CHECKS, lambda: True)), (paths, "UNITS", self.dir),
-                (wifi, "HOTSPOT_REQUEST_FILE", str(self.dir / "request"))):
+                (paths, "HOTSPOT_REQUEST", self.dir / "request"), (helper, "call", fakes.ask_directly)):
             patch = unittest.mock.patch.object(target, name, value)
             patch.start()
             self.addCleanup(patch.stop)
         self.box()
-        (self.dir / "spotify-dac-radio.service").touch()
+        for name in ("radio", "helper"):
+            (self.dir / f"spotify-dac-{name}.service").touch()
         settings.write_api_key("test-key-1")
 
     def systemctl(self, *args, **kwargs):
@@ -203,38 +205,21 @@ class ServiceTests(AppTests):
         with unittest.mock.patch.object(config, "installed", return_value=False):
             self.assertEqual(self.post(config.post_config, refused="not installed", AIRPLAY_ENABLED="yes"), 409)
 
-    def test_the_hotspot_needs_its_watcher(self):
-        store = wifi.FileStore()
-        Path(wifi.HOTSPOT_REQUEST_FILE).touch()
+    def test_allowing_the_hotspot_tells_the_watcher(self):
+        store, told = wifi.FileStore(), []
+        store.changed = lambda: told.append(store.get_allowed())
+        paths.HOTSPOT_REQUEST.touch()
         store.set_allowed(True)
-        self.assertEqual(self.calls, ["enable spotify-dac-netwatch", "restart spotify-dac-netwatch"])
-        self.assertTrue(store.get_allowed())
-        self.assertFalse(Path(wifi.HOTSPOT_REQUEST_FILE).exists())  # an old press of the button does not open it now
-        self.calls.clear()
+        self.assertFalse(paths.HOTSPOT_REQUEST.exists())  # an old press of the button does not open it now
         store.set_allowed(False)
-        self.assertEqual(self.calls, ["disable spotify-dac-netwatch", "stop --no-block spotify-dac-netwatch"])
-        self.broken.add("restart spotify-dac-netwatch.service")
-        with self.assertRaises(ApiError) as error:
-            store.set_allowed(True)
-        self.assertIn("The network watcher: start failed: it went wrong", error.exception.message)
+        self.assertEqual((told, self.calls), ([True, False], []))  # the helper goes on, so no service changes
 
-    def test_a_forbidden_hotspot_ends_with_its_watcher(self):
-        """The watcher may be starting it at that moment."""
-        unit = (ROOT / "files/systemd/spotify-dac-netwatch.service").read_text()
-        test, _, down = re.search(r"^ExecStopPost=-/bin/sh -c '(.*)'$", unit, re.M).group(1).partition(" || ")
-        self.assertEqual(down, f"nmcli connection down {wifi.HOTSPOT_CON}")
-        for allowed in ("yes", "no"):
-            self.box(HOTSPOT_ENABLED=allowed)
-            command = test.replace("/etc/spotify-dac/config", str(paths.CONFIG))
-            self.assertEqual(subprocess.run(["sh", "-c", command], check=False).returncode == 0, allowed == "yes")
-
-    def test_the_hotspot_stops_before_its_watcher(self):
+    def test_forbidding_the_hotspot_stops_it(self):
         settings.save({"HOTSPOT_ENABLED": "yes"})
         backend = wifi.FakeWifi()
         backend.hotspot = True
-        backend.stop_hotspot = lambda: self.calls.append("the hotspot stops")
         wifi.WifiService(backend, store=wifi.FileStore()).set_hotspot_allowed(False)
-        self.assertEqual(self.calls[0], "the hotspot stops")
+        self.assertEqual((backend.hotspot, settings.is_on("HOTSPOT_ENABLED")), (False, False))
 
     def test_a_failure_is_told(self):
         self.broken.add("restart soloist.service")
@@ -421,7 +406,7 @@ class OneListTests(unittest.TestCase):
 
     def test_the_backend_and_the_app_use_only_keys_of_the_list(self):
         known = set(settings.SETTINGS) | settings.ANSWERS | settings.NOT_USED_ANY_MORE
-        for path in [*(ROOT / "dac").rglob("*.py"), *(ROOT / "web/static").glob("*.js"), ROOT / "bin/dac-netwatch"]:
+        for path in [*(ROOT / "dac").rglob("*.py"), *(ROOT / "web/static").glob("*.js"), ROOT / "bin/dac-helper"]:
             used = set(re.findall(r"""["']([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["']|values\.([A-Z]+_[A-Z_]+)""", path.read_text(encoding="utf-8")))
             used = {name for pair in used for name in pair if name}
             others = {"LC_ALL", "GIT_TERMINAL_PROMPT", "DEBIAN_FRONTEND", "PRETTY_NAME", "VERSION_CODENAME", "TCP_USER_TIMEOUT"} | {name for name in used if name.startswith(("SPOTIFY_DAC_", "SOLOIST_CTL"))}

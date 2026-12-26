@@ -38,6 +38,7 @@ def main():
     args = parser.parse_args()
     if str(paths.ROOT) == "/" and os.geteuid() != 0:
         sys.exit(f"Run it with sudo: sudo {'bash install.sh' if args.command == 'install' else 'dac ' + args.command}")
+    os.umask(0o022)  # of an admin who has another one: the web interface is not root, and must be able to read its files
     if args.command == "status":
         os.execv(HERE / "bin/dac-status", ["dac-status"])
     if args.command == "finish" and not unfinished():

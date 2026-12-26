@@ -140,6 +140,8 @@ class Settings(Step):
             todo.append("write the setting of the web password")
         if not (paths.CERTIFICATE.exists() and paths.CERTIFICATE_KEY.exists()):
             todo.append("make a certificate")
+        if settings.closed_to_the_app():
+            todo.append("let the app read its password and certificate")
         if not paths.STATIONS.exists():
             todo.append("write the first list of stations")
         return todo
@@ -182,6 +184,7 @@ class Settings(Step):
             self.write_secret(box, paths.PASSWORD, password)
         if not (paths.CERTIFICATE.exists() and paths.CERTIFICATE_KEY.exists()):
             self.make_certificate(box)
+        settings.open_to_the_app()
         if not paths.STATIONS.exists():
             files.write(paths.STATIONS, (box.origin / "radio/stations.default.json").read_bytes())
         if box.was_installed and box.changed_settings - {"SOURCE_DIR"}:
@@ -217,7 +220,7 @@ class NewVersion(Step):
         paths.VERSIONS.mkdir(parents=True, exist_ok=True)
         new = versions.copy(box.origin, box.version)
         box.screen.doing("testing that it starts")
-        for command in (("dac/server.py", "--check"), ("bin/dac", "--help")):
+        for command in (("dac/server.py", "--check"), ("bin/dac-helper", "--check"), ("bin/dac", "--help")):
             box.commands.must("The new version does not start on this device.", sys.executable, "-B", new / command[0], command[1],
                               hint="The version in use stays. Wait for a newer one.")
         versions.complete(new, box.version)

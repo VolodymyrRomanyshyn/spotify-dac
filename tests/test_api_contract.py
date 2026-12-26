@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -99,6 +101,18 @@ class ContractTests(unittest.TestCase):
                 got, answer, _ = self.ask(method, path, body)
                 self.assertEqual((got, answer["ok"]), (status, False), answer)
                 self.assertTrue(answer["error"])
+
+    def test_another_website_is_refused(self):
+        for headers in ({"Origin": "https://bad.example"}, {"Host": "bad.example"}):
+            request = urllib.request.Request(self.address + "/api/volume", data=b'{"percent": 90}', method="POST", headers=headers)
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(request, timeout=10)
+            self.assertEqual(error.exception.code, 403)
+            error.exception.close()
+        self.assertEqual(self.ask("GET", "/api/now")[1]["data"]["volume"], 40)
+        request = urllib.request.Request(self.address + "/api/volume", data=b'{"percent": 35}', method="POST", headers={"Origin": self.address})
+        urllib.request.urlopen(request, timeout=10).close()
+        self.assertEqual(self.ask("GET", "/api/now")[1]["data"]["volume"], 35)
 
     def test_the_key_and_the_passwords_are_never_sent(self):
         text = json.dumps([self.ask("GET", path)[1] for path in contract.GET])

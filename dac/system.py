@@ -57,11 +57,12 @@ def session_folder():
 
 
 def in_session(*command):
-    """The command as the user "soloist", in the session that plays the sound."""
+    """The command as the user "soloist", in the session that plays the sound. The web interface runs as this user already."""
     folder = session_folder()
     if folder is None:
         raise ApiError(503, f"user '{paths.SOLOIST_USER}' does not exist; the installer creates it")
-    return ["runuser", "-u", paths.SOLOIST_USER, "--", "env", f"XDG_RUNTIME_DIR={folder}", *command]
+    become = ["runuser", "-u", paths.SOLOIST_USER, "--"] if os.geteuid() == 0 else []
+    return [*become, "env", f"XDG_RUNTIME_DIR={folder}", *command]
 
 
 def service_runs(name):

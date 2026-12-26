@@ -14,8 +14,8 @@ import subprocess
 import threading
 import time
 
-from .. import settings
-from ..system import ApiError, in_session, kill, run, service_runs, systemctl
+from .. import helper, settings
+from ..system import in_session, kill, run, service_runs
 from . import feature_on, installed
 
 UNIT = "spotify-dac-airplay"
@@ -212,15 +212,13 @@ class AirPlay:
                 "playing": active and bool(self._sound.plays(STREAM)), "name": settings.current()["DEVICE_NAME"] + " AirPlay"}
 
     def start(self):
-        ok, detail = systemctl("start", f"{UNIT}.service")
-        if not ok:
-            raise ApiError(502, f"AirPlay did not start: {detail}")
+        helper.call("airplay", on=True)
 
     def stop(self):
-        ok, detail = systemctl("stop", f"{UNIT}.service", timeout=30)  # the phone sees it as gone
-        self._wake()
-        if not ok:
-            raise ApiError(502, f"AirPlay did not stop: {detail}")
+        try:
+            helper.call("airplay", on=False)  # the phone sees it as gone
+        finally:
+            self._wake()
 
     # ---------- one level ----------
 

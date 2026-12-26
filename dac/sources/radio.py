@@ -42,9 +42,11 @@ class Choice:
 
 
 class Radio:
-    def __init__(self, allowed=lambda: True, clock=time.monotonic):
-        """allowed(): False when a station that dropped must not start again, because another source plays or the radio is off."""
-        self._allowed, self._clock = allowed, clock
+    def __init__(self, allowed=lambda: True, clock=time.monotonic, changed=lambda: None):
+        """allowed(): False when a station that dropped must not start again, because another source plays or the radio is off.
+        changed(): now() may give another answer. It is called under the lock, so it must not wait."""
+        self._allowed, self._clock, self._changed = allowed, clock, changed
+        self._shown = None      # the last answer that changed() was called for
         self._news = threading.Condition(threading.RLock())
         self._closed = False
         self._socket = None
@@ -307,6 +309,10 @@ class Radio:
                     if self._socket:
                         self._connected()
                 pause, link = self._tick(), self._socket
+                shown = self.now()  # every change of mpv and every try leads through here
+                if shown != self._shown:
+                    self._shown = shown
+                    self._changed()
                 if link is None:
                     # a station that starts waits for mpv, which systemd has started again
                     self._news.wait(min(pause, 0.3 if self.choice else 3) or 0.01)

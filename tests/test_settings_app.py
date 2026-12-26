@@ -424,7 +424,7 @@ class OneListTests(unittest.TestCase):
         for path in [*(ROOT / "dac").rglob("*.py"), *(ROOT / "web/static").glob("*.js"), ROOT / "bin/dac-netwatch"]:
             used = set(re.findall(r"""["']([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["']|values\.([A-Z]+_[A-Z_]+)""", path.read_text(encoding="utf-8")))
             used = {name for pair in used for name in pair if name}
-            others = {"LC_ALL", "GIT_TERMINAL_PROMPT", "DEBIAN_FRONTEND", "PRETTY_NAME", "VERSION_CODENAME"} | {name for name in used if name.startswith(("SPOTIFY_DAC_", "SOLOIST_CTL"))}
+            others = {"LC_ALL", "GIT_TERMINAL_PROMPT", "DEBIAN_FRONTEND", "PRETTY_NAME", "VERSION_CODENAME", "TCP_USER_TIMEOUT"} | {name for name in used if name.startswith(("SPOTIFY_DAC_", "SOLOIST_CTL"))}
             self.assertEqual(used - known - others, set(), path.name)
 
     def test_the_app_is_told_what_is_allowed(self):

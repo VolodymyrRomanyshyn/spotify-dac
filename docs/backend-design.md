@@ -301,3 +301,36 @@ Each step waits for the report of the one before. A row of steps sent at once wo
 something else, and its reports would look like choices.
 
 The receiver itself does not turn the sound down any more (`files/airplay/shairport-sync.conf`); only the stream in PipeWire has the level.
+
+## 14. The box tells, and the page does not ask
+
+Asked for after the volume of AirPlay. Before, an open page asked `/api/now` every 2 seconds, `/api/status` every 30 and `/api/device`
+every 60. Now it opens one connection, `GET /api/events` (Server-Sent Events, `dac/api/events.py`), and the box tells it what changes.
+
+| | |
+|---|---|
+| nobody has the page open | nothing is read, nothing is sent, and no thread waits. A page that is hidden (another tab, a locked phone) has no connection either |
+| a page opens | it gets the whole state |
+| something changes | the state is read once for all pages, and only the part that really changed is sent. Fast changes are joined: 5 messages in a second at most. Each has the time of the box, so the position is right also when one comes late |
+| the song plays on | nothing: the page moves the position by itself. A jump in the song is told |
+| nothing changes | a short sign of life every 15 seconds. When it is missing for 40, the page knows that the box is gone |
+| the status | read every 5 minutes for all pages together, and every minute while something is wrong. So a warning may come up to 5 minutes late. The line of the sound card follows the music within 3 seconds. The Status page still asks every 10 seconds while it is open |
+| the session ends, or a password is set | the connection ends: at once after a sign-out, else within 15 seconds |
+| the server ends | it does not wait for the pages. They come back by themselves |
+| the connection is refused (an older version, more than 8 pages) | the page asks every 5 or 10 seconds, and tries again once in a minute |
+
+`/api/now`, `/api/status` and `/api/device` stay: for the page after an action of the user, for the slow way, and for a page of
+another version.
+
+What the requests cost on rpi-2: `/api/status` 175 ms of CPU, `/api/now` 9 ms, `/api/device` 3.5 ms. So the status, asked rarely, was more
+than half of it. CPU of the web server in % of one core, nothing playing (a station that plays adds nothing):
+
+| | before | after |
+|---|---|---|
+| nobody has the page open | about 0.1 | 0.05 to 0.06 |
+| one page | about 1.2 | 0.12 to 0.14, and 0.06 for the status |
+| more pages | about 1 more for each (4.4 with four) | almost nothing more |
+| a change shows after | up to 2 s | 30 to 70 ms |
+
+The values before are calculated from the cost of each request, except the one with four pages. The change was made with the app and over
+Soloist's connection, and the time was taken on the box itself.

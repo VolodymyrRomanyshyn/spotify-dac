@@ -58,15 +58,18 @@ def _soloist_version():
     return _VERSION[changed]
 
 
-def _soloist():
+def soloist_api():
     spotify = player.spotify
     reachable = spotify.reachable
-    return {"version": _soloist_version(), "api": {
-        "reachable": reachable, "websocket": "127.0.0.1:" + settings.current()["SOLOIST_WS_PORT"] if reachable else None,
-        "logged_in": spotify.logged_in, "active_device": spotify.active}}
+    return {"reachable": reachable, "websocket": "127.0.0.1:" + settings.current()["SOLOIST_WS_PORT"] if reachable else None,
+            "logged_in": spotify.logged_in, "active_device": spotify.active}
 
 
-def _dac():
+def _soloist():
+    return {"version": _soloist_version(), "api": soloist_api()}
+
+
+def card():
     """Sound cards (index, name, driver) and the playback streams that are open."""
     cards = []
     try:
@@ -215,7 +218,7 @@ def get_status(req):
         "warnings": warnings,
         "services": services,
         "soloist": soloist,
-        "dac": _dac(),
+        "dac": card(),
         "power": power,
         "system": system,
         "last_update": _last_update(),

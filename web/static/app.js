@@ -97,8 +97,9 @@
   // ---- the device: name, colour, password, and the version of these files ----
   let filesVersion = null;
   async function loadDevice() {
-    let device;
-    try { device = await api("/api/device"); } catch (err) { return; }
+    try { showDevice(await api("/api/device")); } catch (err) { /* no answer: it is asked again */ }
+  }
+  function showDevice(device) {
     theme.setAccent(device.accent_light, device.accent_dark);
     store.set("deviceName", device.name);
     app.device = device;
@@ -160,10 +161,14 @@
   }
   history.scrollRestoration = "manual";
   window.addEventListener("hashchange", open);
+  live.onDevice(showDevice);
+  live.start();
   open();
   loadDevice();
-  live.refresh();
   live.loadStations();
-  setInterval(function () { if (!document.hidden && !signingIn) loadDevice(); }, 60000);
-  document.addEventListener("visibilitychange", function () { if (!document.hidden && !signingIn) loadDevice(); });
+  // the box tells it by itself. Then only a new version is looked at again, which waits for the end of what the user does
+  setInterval(function () {
+    if (document.hidden || signingIn) return;
+    if (live.listening() && app.device) showDevice(app.device); else loadDevice();
+  }, 60000);
 })();

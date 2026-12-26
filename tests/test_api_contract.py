@@ -110,7 +110,7 @@ class ContractTests(unittest.TestCase):
 
     def test_with_a_password_everything_else_needs_the_sign_in(self):
         self.use_password("not a hash")
-        for path in contract.GET:
+        for path in [*contract.GET, contract.EVENTS]:
             self.assertEqual(self.ask("GET", path)[0], 401, path)
         for method, path, body, _, _ in contract.CHANGES[1:]:
             self.assertEqual(self.ask(method, path, body)[0], 401, path)
@@ -138,7 +138,7 @@ class CoverageTests(unittest.TestCase):
         scripts = "".join(path.read_text(encoding="utf-8") for path in (HERE.parent / "web/static").glob("*.js"))
         asked = set(re.findall(r'"(/api/[a-z/-]+)', scripts))
         listed = {path.split("?")[0] for path in [*contract.GET, *contract.GET_SLOW, *(change[1] for change in contract.CHANGES)]}
-        self.assertEqual(asked, listed)
+        self.assertEqual(asked, listed | {contract.EVENTS})
         routes = {("GET", path) for path in [*contract.GET, *contract.GET_SLOW]} | {change[:2] for change in contract.CHANGES}
         self.assertEqual(len(routes), 36)
 

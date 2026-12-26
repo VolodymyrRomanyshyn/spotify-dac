@@ -54,7 +54,7 @@ On a box:
 /var/lib/spotify-dac/app/             state of the web server: the volume
 /run/spotify-dac/                     the same until the box restarts: what plays, the level Soloist starts with
 /run/spotify-dac-helper/socket        where the web server asks the helper
-/var/lib/spotify-dac-setup/           only during a switch: what to do, so that the next start can finish it after a power cut
+/var/lib/spotify-dac-setup/           only during a download or a switch: what to do, so that it can be repaired or finished after a power cut
 /var/lib/soloist/                     the Spotify login
 /var/backups/spotify-dac/             backups
 /var/log/spotify-dac-install.log      what each installation and update did

@@ -200,8 +200,8 @@ const live = (function () {
   let saving = Promise.resolve();  // one change after the other
   function saveStations(change) {
     const mine = saving.then(async function () {
-      const list = change((await api("/api/radio/stations", { timeout: ANSWER_MS })).stations);
-      if (list) state.stations = (await api("/api/radio/stations", { method: "PUT", body: list })).stations;
+      const now = (await api("/api/radio/stations", { timeout: ANSWER_MS })).stations, list = change(now.slice());
+      state.stations = list ? (await api("/api/radio/stations", { method: "PUT", body: list, timeout: ANSWER_MS })).stations : now;
       changed();
     });
     saving = mine.catch(function () { /* the caller shows it */ });

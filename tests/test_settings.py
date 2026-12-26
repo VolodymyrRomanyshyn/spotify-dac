@@ -177,6 +177,12 @@ class PartsTests(unittest.TestCase):
                 fcntl.flock(handle, fcntl.LOCK_EX)
                 self.assertFalse(nespi.wait_for_setup(0, lock))
             self.assertTrue(nespi.wait_for_setup(0, lock))
+            with open(lock, "a") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # it was not kept
+            self.assertTrue(nespi.wait_for_setup(0, lock, keep=True))
+            with open(lock, "a") as handle, self.assertRaises(OSError):
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            nespi.held.pop().close()
 
     def test_the_screen_shows_the_step_that_runs(self):
         class Terminal(io.StringIO):

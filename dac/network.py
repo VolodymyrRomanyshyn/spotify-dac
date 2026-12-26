@@ -64,6 +64,10 @@ class FakeWifi:
     def wifi(self):
         return self.current is not None
 
+    @property
+    def networks(self):
+        return [{"ssid": name, "psk": password} for name, password in self.saved.items()]
+
     def scan(self, rescan=True):
         self.calls.append("rescan" if rescan else "cached")
         return list(self.nearby)
@@ -476,7 +480,8 @@ class WifiService:
         if not secure:
             password = None
         before = self.backend.look()
-        previous, was_saved = before.current, name in before.saved
+        previous, hotspot_was_on = before.current, before.hotspot
+        was_saved = any(c["ssid"] == name for c in before.networks)  # not before.saved: that one leaves out the name of the box
         if self.backend.connect(name, password):
             if self.backend.hotspot:
                 self.backend.stop_hotspot()
@@ -484,9 +489,9 @@ class WifiService:
         # the password was not accepted: go back to where we were
         if not was_saved:
             self.backend.forget(name)  # NetworkManager keeps the network with the wrong password, and the next try would use that one
-        if previous and previous != name:
+        if previous:  # also when it is this one: it has its old password again
             self.backend.connect(previous, None)
-        if self.backend.current is None and not self.backend.ethernet and self.allowed():
+        if self.backend.current is None and (hotspot_was_on or not self.backend.ethernet) and self.allowed():
             self.backend.start_hotspot()
         return {
             "ok": False,

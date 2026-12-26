@@ -262,6 +262,10 @@
   browser.saved = 0;
   await live.saveStations(function () { return null; });
   is("nothing to change", browser.saved, 0);
+  const last = box.stations.pop();
+  await live.saveStations(function () { return null; });
+  is("then the page still shows what the box has", live.state.stations.length, 5);
+  box.stations.push(last);
   box.gone = true;
   let refused = null;
   await add("g").catch(function (err) { refused = err.message; });

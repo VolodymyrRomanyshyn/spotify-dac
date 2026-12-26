@@ -117,22 +117,30 @@ def run_cmd(cmd: list[str], timeout: int | None = None) -> None:
         log(f"Command {' '.join(cmd)} failed: {exc}")
 
 
-def wait_for_setup(timeout: float, lock_file: str = SETUP_LOCK) -> bool:
-    """Power is not cut in the middle of an installation. False when it still runs after the timeout (seconds)."""
+held = []  # the locks that this program keeps until the power is off
+
+
+def wait_for_setup(timeout: float, lock_file: str = SETUP_LOCK, keep: bool = False) -> bool:
+    """Power is not cut in the middle of an installation. False when it still runs after the timeout (seconds).
+    keep: nothing else can start from then on."""
     try:
         handle = open(lock_file, "rb")
     except OSError:
         return True  # none since the start of the box
     end = time.monotonic() + timeout
-    with handle:
-        while True:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                return True
-            except OSError:
-                if time.monotonic() >= end:
-                    return False
-            time.sleep(1)
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            if keep:
+                held.append(handle)
+            else:
+                handle.close()
+            return True
+        except OSError:
+            if time.monotonic() >= end:
+                handle.close()
+                return False
+        time.sleep(1)
 
 
 HOTSPOT_HOLD_SECONDS = 5.0
@@ -247,6 +255,9 @@ class Controller:
         note_for_the_app("off")
         run_cmd(["systemctl", "stop", WEB], timeout=12)  # its unit gives it 8 seconds
         run_cmd(["systemctl", "stop", "soloist.service"], timeout=20)
+        # another one may have started meanwhile. Not earlier: the stop of Soloist may need the lock of the updates itself
+        for lock in (SETUP_LOCK, UPDATE_LOCK):
+            wait_for_setup(end - time.monotonic(), lock, keep=True)
         run_cmd(["sync"], timeout=60)
         log("Remounting filesystems read-only, then cutting power")
         sysrq("s")

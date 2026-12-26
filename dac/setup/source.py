@@ -34,7 +34,7 @@ def as_owner(folder, *command, timeout=60):
         command = ["runuser", "-u", owner.pw_name, "--"] + command
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False,
-                              stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+                              stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C.UTF-8"})
     except FileNotFoundError:
         raise SetupError(f"{command[0]} is not installed.") from None
     except subprocess.TimeoutExpired:
@@ -74,11 +74,10 @@ def fetch(folder, branch):
 
 def download(folder):
     """The newest commit of the branch into the clone. After a power cut in the middle, the next one repairs the clone first."""
-    if paths.DOWNLOADING.exists():
-        as_owner(folder, "find", str(folder / ".git"), "-name", "*.lock", "-type", "f", "-delete")
-        git(folder, "reset", "-q", "--hard")
-        paths.DOWNLOADING.unlink()
     branch = branch_of(folder)
+    if paths.DOWNLOADING.exists():
+        repair(folder, branch)
+        paths.DOWNLOADING.unlink()
     if not git(folder, "status", "--porcelain", "--untracked-files=no"):  # else a repair would undo what somebody has changed there
         with contextlib.suppress(OSError):  # it is only for a power cut
             files.write(paths.DOWNLOADING, "")
@@ -90,6 +89,18 @@ def download(folder):
     finally:  # only a power cut leaves it
         with contextlib.suppress(OSError):
             paths.DOWNLOADING.unlink()
+
+
+def repair(folder, branch):
+    """Ends what was cut off. Going back to the old commit is not enough: files that only the new one has would stay, and git
+    does not write over a file that it does not know."""
+    as_owner(folder, "find", str(folder / ".git"), "-name", "*.lock", "-type", "f", "-delete")
+    try:
+        git(folder, "merge-base", "--is-ancestor", "HEAD", f"origin/{branch}")
+    except SetupError:  # the clone has commits of its own
+        git(folder, "reset", "-q", "--hard")
+    else:
+        git(folder, "reset", "-q", "--hard", f"origin/{branch}")
 
 
 def merge(folder, branch):

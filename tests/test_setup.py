@@ -628,9 +628,11 @@ class PowerCut(FakeBox):
         commit = self.publish({"README.txt": "new\n", "web/static/app.js": "new\n"})
         (self.root / "var/lib/spotify-dac-setup").mkdir(exist_ok=True)
         (self.root / "var/lib/spotify-dac-setup/downloading").touch()
+        (self.clone / "web/static/app.js").write_text("ne")
+        (self.clone / "README.txt").write_text("ne")  # the version before does not have this file: git does not know it yet
+        git(self.clone, "fetch", "-q", "origin", "main")
         for lock in ("index.lock", "refs/remotes/origin/main.lock"):
             (self.clone / ".git" / lock).touch()
-        (self.clone / "web/static/app.js").write_text("ne")
         self.dac("update")
         self.assertEqual(self.version(), commit[:12])
         self.assertFalse((self.root / "var/lib/spotify-dac-setup/downloading").exists())

@@ -136,6 +136,14 @@ class SaveTests(unittest.TestCase):
             result = svc.save("Home-WiFi", "wrong-password")
             self.assertEqual((result["error"], svc.backend.hotspot), (f"Password not accepted. Still on {case}.", False))
 
+    def test_after_a_wrong_password_the_hotspot_of_the_phone_comes_back(self):
+        svc = self.service(ethernet=True)
+        svc.store, svc.backend.hotspot = FakeStore(), True
+        join = svc.backend.connect
+        svc.backend.connect = lambda *asked: setattr(svc.backend, "hotspot", False) or join(*asked)  # one radio for both
+        svc.save("Home-WiFi", "wrong-password")
+        self.assertTrue(svc.backend.hotspot)
+
 
 class Router(wifi.NmcliWifi):
     """The real nmcli code, with an nmcli that keeps the profile of a network also when its password was wrong."""
@@ -193,6 +201,15 @@ class PasswordTests(unittest.TestCase):
         svc = self.service(Home="right-one")
         self.assertFalse(svc.save("Home", "mistyped-1")["ok"])
         self.assertEqual(svc.backend.profiles, {"Home": "right-one"})
+
+    def test_a_mistyped_password_does_not_end_the_connection(self):
+        """Of the network that the box is on, also when that has the name of the box and so is not in the list of the page."""
+        for box in ("my-box", "Home"):
+            with unittest.mock.patch.object(wifi, "hotspot_name", lambda: box):
+                svc = self.service(Home="right-one")
+                svc.backend.active = "Home"
+                result = svc.save("Home", "mistyped-1")
+            self.assertEqual((result["ok"], svc.backend.active, svc.backend.profiles), (False, "Home", {"Home": "right-one"}), box)
 
 
 class ForgetAndStateTests(unittest.TestCase):

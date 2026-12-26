@@ -1009,12 +1009,12 @@ class PowerSwitchTests(unittest.TestCase):
         box = types.SimpleNamespace(led=unittest.mock.Mock(), outputs=unittest.mock.Mock(), update_on_poweroff=True,
                                     update_timeout=60, sync_seconds=3, enable_pin=4)
         program.log, program.sysrq = lambda text: None, lambda key: calls.append("sysrq " + key)
-        program.stop_playback, program.wait_for_setup = lambda: calls.append("silence"), lambda seconds, lock: calls.append("wait " + lock) or True
+        program.stop_playback, program.wait_for_setup = lambda: calls.append("silence"), lambda seconds, lock, keep=False: calls.append(("keep " if keep else "wait ") + lock) or True
         program.time, program.Value = types.SimpleNamespace(sleep=lambda seconds: None, monotonic=lambda: 0), types.SimpleNamespace(INACTIVE=0)
         tell = "systemctl kill --signal=SIGUSR1 --kill-whom=main spotify-dac-web.service"
         waits = ["wait /run/spotify-dac-setup.lock", "wait /run/spotify-dac-update.lock"]
         rest = ["silence", *waits, "/usr/local/sbin/dac-update --trigger poweroff", "systemctl stop spotify-dac-web.service",
-                "systemctl stop soloist.service", "sync", "sysrq s", "sysrq u", "sysrq b"]
+                "systemctl stop soloist.service", *(line.replace("wait", "keep") for line in waits), "sync", "sysrq s", "sysrq u", "sysrq b"]
         with tempfile.TemporaryDirectory() as folder:
             note, notes = Path(folder) / "leaving", {}
             program.LEAVING_FILE = str(note)

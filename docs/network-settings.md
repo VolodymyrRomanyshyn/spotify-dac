@@ -29,7 +29,7 @@ It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are re
 - Visible in every mode, from the menu on every page.
 - **Connection:** the current network, Ethernet, hotspot, or nothing.
 - **Saved networks:** priority order, Up, Down, Connect, Forget.
-- **Nearby networks:** signal bars, secured or open, and a Save button. Save asks for the password on secured networks, checks it by connecting, and keeps the network if it is accepted. A refused password leaves the Pi where it was.
+- **Nearby networks:** signal bars, secured or open, and a Save button. Save asks for the password on secured networks, checks it by connecting, and keeps the network if it is accepted. A refused password leaves the Pi where it was: a new network is forgotten again, and a saved one keeps the password it had.
 - Passwords are 8 to 63 characters (WPA2 minimum is 8). Open networks need no password.
 
 ## Hotspot card (Wi-Fi page)
@@ -38,7 +38,7 @@ It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are re
 - While the functionality is off, only the switch is shown.
 - While it is on: **Turn on hotspot / Turn off hotspot** (both ask for confirmation first, because the phone can lose the page), and **Change password**.
 - **Turn on** starts the hotspot within a few seconds and shows a popup with how to join it: the hotspot name, the password you set, and the addresses `http://10.42.0.1` or `https://<device>:8443`.
-- **Change password** opens a dialog that asks for the new password twice. The password applies the next time the hotspot starts; if it is running, it restarts with the new one.
+- **Change password** opens a dialog that asks for the new password twice. The password applies the next time the hotspot starts; if it is running, it restarts with the new one. A hotspot that came on by itself still ends by itself when a saved network is there.
 - The hotspot name is the device name (`DEVICE_NAME`).
 
 ## Setup page on port 80 (hotspot only)

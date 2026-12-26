@@ -311,7 +311,6 @@ def put_back(stage, manifest, wifi):
         run("netplan", "generate")
         run("nmcli", "connection", "reload")
     os.sync()
-    (ROOT / STORE / RESTORING).unlink(missing_ok=True)
     shutil.rmtree(ROOT / SETUP, ignore_errors=True)
     os.sync()
     for name in LAST:
@@ -464,6 +463,8 @@ def restore_command(args, path, manifest):
         say(f"Or go back to the state before it: {undo}")
         remove_old(path, before)
         sys.exit(1)
+    os.sync()
+    (ROOT / STORE / RESTORING).unlink(missing_ok=True)  # only now: the services are part of it
     remove_old(path, before)
     (ROOT / STORE / UNFINISHED).unlink(missing_ok=True)
     say(f"Done. To undo it: {undo}")

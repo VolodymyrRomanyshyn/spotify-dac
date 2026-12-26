@@ -75,6 +75,10 @@ def main():
     if sys.argv[1:] == ["--check"]:  # every module is loaded by now: this version can start (the installer asks)
         return
     signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))  # so that "finally" runs
+    try:  # a certificate of the user's own, or one that was just made when the power went: without its key there is no app
+        settings.open_to_the_app()
+    except OSError as err:
+        print(f"helper: the app may not be able to read its password: {err}", flush=True)
     watcher = network.Watcher(actions.wifi, fallback_seconds=int(settings.current()["HOTSPOT_FALLBACK_SECONDS"]))
     watcher.setup_page_used = actions.setup_page_used
     watch = network.Watch(actions.wifi, watcher, actions.changing)

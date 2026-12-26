@@ -202,6 +202,8 @@ The order is chosen for safety: versions and going back come first, so each late
 
 ## 10. Moving the two boxes
 
+(The plan of then. rpi-1 was installed from nothing instead, see section 18, and the way back in step 5 is gone, see section 19.)
+
 **What stays without any conversion:** settings, API key, password, certificate and address of the app, hotspot password, Wi-Fi
 networks (NetworkManager has them; the installer does not touch them), Spotify login (`/var/lib/soloist`). Stations and volume are copied; the
 old files stay.
@@ -455,7 +457,7 @@ versions: the move from it, `sudo dac rollback` back to it (with `/opt/spotify-d
 `dac-backup`, its keys `WEB_UI` and `POWEROFF_MODE`, and the tests of the move. Going back to the version before is as it was.
 
 - **A backup that has `dac-netwatch` or `dac-sink-volume` in it (made before phase 5 was installed) cannot be put back any more.**
-  `dac-backup --restore` says so and changes nothing. A box keeps only its newest 5 backups, so these go by themselves.
-- A power cut while a backup is put back: the next start of the box still goes on with it. This was tested only with the
-  way back to the old installation, so it has tests of its own now.
+  `dac-backup --restore` says so and changes nothing. A box keeps only its newest 5 backups (and 2 from before a restore), so these go with time.
+- A power cut while a backup is put back: the next start of the box still goes on with it, now also when only the services were
+  left to do. This was tested only with the way back to the old installation, so it has tests of its own now.
 - The two old keys may still be in `/etc/spotify-dac/config` of rpi-2. Nothing reads them.

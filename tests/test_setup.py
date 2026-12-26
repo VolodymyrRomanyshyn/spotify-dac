@@ -375,13 +375,18 @@ class Update(FakeBox):
             self.assertEqual(self.restarted(), wanted, name)
         self.assertIn("try-restart spotify-dac-airplay", str(self.calls()))
 
-    def test_a_service_that_a_new_version_drops_is_removed(self):
-        (self.github / "files/systemd/spotify-dac-airplay.service").unlink()
+    def test_a_service_that_a_new_version_drops_is_stopped_and_removed(self):
+        self.publish({"files/systemd/spotify-dac-extra.service": "a service that no other part of the setup knows\n"})
+        self.dac("update")
+        for kind in ("enabled", "active"):
+            (self.fake / kind / "spotify-dac-extra").touch()
+        (self.github / "files/systemd/spotify-dac-extra.service").unlink()
         self.publish()
         self.dac("update")
-        self.assertFalse((self.root / "etc/systemd/system/spotify-dac-airplay.service").exists())
+        self.assertFalse((self.root / "etc/systemd/system/spotify-dac-extra.service").exists())
+        self.assertNotIn("spotify-dac-extra", self.services() | self.services("enabled"))
         self.dac("rollback", "--yes")
-        self.assertTrue((self.root / "etc/systemd/system/spotify-dac-airplay.service").exists())
+        self.assertTrue((self.root / "etc/systemd/system/spotify-dac-extra.service").exists())
 
     def test_the_station_goes_on_during_an_update(self):
         self.publish({"dac/player.py": (self.github / "dac/player.py").read_text() + "\n"})
@@ -708,7 +713,7 @@ class Restoring(FakeBox):
         (self.root / "etc/systemd/system/spotify-dac-boot-apt.service").unlink()  # so that the restore has one to remove
         self.boot()
         self.backup()
-        self.first, self.before = self.version(), self.snapshot()
+        self.first, self.before, self.enabled = self.version(), self.snapshot(), self.services("enabled")
         self.publish({"files/systemd/soloist.service": "new\n"})
         self.dac("update")
 
@@ -720,7 +725,7 @@ class Restoring(FakeBox):
         self.assertEqual({name for name in after.keys() | self.before.keys() if after.get(name) != self.before.get(name)}, set())
         self.assertFalse(any(path.exists() for path in self.unfinished()))
         self.assertEqual(self.version(), self.first)
-        self.assertIn("spotify-dac-setup", self.services("enabled"))
+        self.assertEqual(self.services("enabled"), self.enabled)
 
     def test_it_can_be_undone_with_the_command_that_it_prints(self):
         second, new = self.version(), self.snapshot()
@@ -731,8 +736,10 @@ class Restoring(FakeBox):
         self.assertEqual((self.version(), self.snapshot()), (second, new))
 
     def test_after_a_power_cut_the_next_start_goes_on_with_it(self):
-        for call in ("systemctl disable spotify-dac-boot-apt", "netplan generate"):  # among the first files, and after the last folder
+        # among the first files, after the last folder, and when only the services are left
+        for call in ("systemctl disable spotify-dac-boot-apt", "netplan generate", "systemctl daemon-reload"):
             with self.subTest(call):
+                (self.fake / "enabled/spotify-dac-airplay").touch()  # later than the backup
                 (self.fake / "cut").write_text(call + "\n")
                 self.backup("--restore", "latest", "--yes", "--wifi", ok=False)
                 self.assertFalse((self.fake / "cut").exists())

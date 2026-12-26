@@ -327,8 +327,8 @@ than half of it. CPU of the web server in % of one core, nothing playing (a stat
 
 | | before | after |
 |---|---|---|
-| nobody has the page open | about 0.1 | 0.05 |
-| one page | about 1.2 | 0.12, and 0.06 for the status |
+| nobody has the page open | about 0.1 | 0.05 to 0.06 |
+| one page | about 1.2 | 0.12 to 0.14, and 0.06 for the status |
 | more pages | about 1 more for each (4.4 with four) | almost nothing more |
 | a change shows after | up to 2 s | 30 to 70 ms |
 

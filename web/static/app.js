@@ -84,9 +84,38 @@
     mini.replaceChildren(openPlayer, button);
   }
 
+  // ---- while the box is not there ----
+  // A box that said that it goes covers the page: nothing on it works now. A dialog, because it covers an open form too, which
+  // is still there afterwards.
+  const away = el("dialog", "away");
+  const awayTitle = el("h1"), awayText = el("p");
+  const awayBox = el("div", "away-box");
+  awayBox.setAttribute("role", "status");
+  awayTitle.id = "away-title";
+  away.setAttribute("aria-labelledby", awayTitle.id);
+  awayBox.append(icon("power", 48), awayTitle, awayText);
+  away.append(awayBox);
+  away.addEventListener("cancel", function (event) { event.preventDefault(); });
+  document.body.append(away);
+  function drawAbsence() {
+    const absence = live.absence(), covers = !!(absence && absence.title);
+    $("offline").hidden = !absence || covers;
+    if (absence && !covers) {
+      setText($("offline"), absence.line);
+      $("offline").classList.toggle("bad", !!absence.bad);
+    }
+    if (covers) {
+      setText(awayTitle, absence.title);
+      setText(awayText, absence.text);
+      away.classList.toggle("busy", !!absence.busy);
+    }
+    if (covers && !away.open) away.showModal();
+    if (!covers && away.open) away.close();
+  }
+
   // ---- every change of the state ----
   live.onChange(function (state) {
-    $("offline").hidden = state.online;
+    drawAbsence();
     tabLinks.stations.hidden = state.ready && !state.features.radio;
     if (current && current.name === "stations" && state.ready && !state.features.radio) go("playing");
     warningDot.hidden = !state.status || state.status.overall === "ok";

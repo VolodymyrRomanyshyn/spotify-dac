@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -22,7 +23,7 @@ os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
 import contract  # noqa: E402
 from dac import server  # noqa: E402
-from dac.api import auth, events  # noqa: E402
+from dac.api import auth, events, leaving  # noqa: E402
 from fakes import until  # noqa: E402
 
 SONG = {"name": "A", "uri": "a", "duration_ms": 200000, "status": "playing", "position_ms": 1000, "volume": 25}
@@ -504,6 +505,38 @@ class LeavingTests(StreamCase):
         self.assertLess(time.monotonic() - start, 1)
         self.assertEqual(self.page().status, 503)
 
+    def test_the_last_message_says_why(self):
+        page = self.page()
+        self.soon(lambda: page.of("now"))
+        self.box.feed.close(lambda: "restart")
+        self.assertEqual((page.of("leaving"), self.listeners()), (["restart"], 0))
+        self.assertEqual(self.page().status, 503)
+
+    def test_nobody_asks_why_without_a_page(self):
+        self.box.feed.close(lambda: self.fail("asked"))
+
+    def test_the_end_does_not_wait_for_a_page_that_reads_nothing(self):
+        self.box.now["text"] = "x" * 5000000
+        with socket.create_connection(self.httpd.server_address, timeout=5) as link:
+            link.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            link.sendall(b"GET /api/events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            self.soon(lambda: self.listeners() == 1)
+            time.sleep(0.3)
+            start = time.monotonic()
+            self.box.feed.close(lambda: "off")
+            self.assertLess(time.monotonic() - start, 1.5)
+
+    def test_the_box_goes_but_is_still_there(self):
+        page = self.page()
+        self.soon(lambda: page.of("now"))
+        for _ in range(2):
+            self.box.feed.tell("leaving", "off")
+        self.box.change(volume=12)
+        self.soon(lambda: page.of("now")[-1]["volume"] == 12)
+        late = self.page()
+        self.soon(lambda: late.of("now"))
+        self.assertEqual((page.of("leaving"), late.of("leaving"), late.messages[0][0]), (["off"], ["off"], "leaving"))
+
     def test_no_file_stays_open(self):
         folder = "/proc/self/fd" if os.path.exists("/proc/self/fd") else "/dev/fd"
 
@@ -586,6 +619,28 @@ class SecureTests(StreamCase):
         self.soon(lambda: self.listeners() == 0, 0.5)
 
 
+class WhyTests(unittest.TestCase):
+    def why(self, jobs, note=None, error=None):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "leaving"
+            if note is not None:
+                path.write_text(note)
+            run = unittest.mock.Mock(side_effect=error, return_value=types.SimpleNamespace(stdout=jobs))
+            with unittest.mock.patch.object(leaving.subprocess, "run", run), unittest.mock.patch.object(leaving.paths, "LEAVING", path):
+                return leaving.why()
+
+    def test_what_systemd_is_doing(self):
+        self.assertEqual(self.why("812 reboot.target start waiting\n790 spotify-dac-web.service stop running\n"), "restart")
+        self.assertEqual(self.why("790 spotify-dac-web.service stop running\n812 poweroff.target start waiting\n"), "off")
+        self.assertEqual(self.why("790 spotify-dac-web.service restart running\n"), "app")
+        self.assertEqual(self.why("", error=subprocess.TimeoutExpired("systemctl", 3)), "app")
+
+    def test_the_switch_of_the_case(self):
+        self.assertEqual(self.why("790 spotify-dac-web.service stop running\n", "off\n"), "off")
+        self.assertEqual(self.why("812 reboot.target start waiting\n", "off\n"), "restart")
+        self.assertEqual(self.why("", "?"), "app")
+
+
 class WholeBoxTests(unittest.TestCase):
     """The real player behind it, on the fake box."""
 
@@ -636,6 +691,27 @@ class WholeBoxTests(unittest.TestCase):
         self.server.wait(timeout=5)
         self.assertLess(time.monotonic() - start, 3)
         self.soon(lambda: self.page.ended, 1)
+        self.assertEqual(self.page.of("leaving"), ["app"])
+
+    def test_the_whole_box_restarts(self):
+        self.soon(lambda: self.page.of("now"))
+        (self.folder / "jobs").write_text("812 reboot.target start waiting\n")
+        self.server.send_signal(signal.SIGTERM)
+        self.soon(lambda: self.page.ended)
+        self.assertEqual(self.page.of("leaving"), ["restart"])
+
+    def test_the_switch_of_the_case(self):
+        self.soon(lambda: self.page.of("now"))
+        self.server.send_signal(signal.SIGUSR1)  # without its note it means nothing
+        time.sleep(0.3)
+        self.assertEqual(self.page.of("leaving"), [])
+        (self.folder / "run/spotify-dac-leaving").write_text("off\n")
+        self.server.send_signal(signal.SIGUSR1)
+        self.soon(lambda: self.page.of("leaving") == ["off"], 1)
+        self.post("/api/volume", {"percent": 31})  # it still works
+        self.server.send_signal(signal.SIGTERM)
+        self.soon(lambda: self.page.ended)
+        self.assertEqual(self.page.of("leaving"), ["off"])
 
 
 if __name__ == "__main__":

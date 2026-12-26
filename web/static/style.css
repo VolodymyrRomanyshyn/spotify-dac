@@ -416,9 +416,19 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
 /* over the page, so nothing jumps when the connection comes and goes */
 .offline {
   position: fixed; z-index: 6; top: calc(var(--top) + 8px); left: calc(50% + var(--side) / 2); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px);
-  padding: 8px 16px; border-radius: 20px; font-size: 14px; font-weight: 600; background: var(--bad); color: #fff; box-shadow: var(--shadow); pointer-events: none;
+  padding: 8px 16px; border-radius: 20px; font-size: 14px; font-weight: 600; background: var(--text); color: var(--bg); box-shadow: var(--shadow); pointer-events: none;
 }
-:root[data-theme="dark"] .offline { color: #1b0b0a; }
+.offline.bad { background: var(--bad); color: #fff; }
+:root[data-theme="dark"] .offline.bad { color: #1b0b0a; }
+/* the box is being switched off, or restarts */
+.away { width: 100vw; height: 100dvh; background: var(--bg); }
+.away[open] { display: grid; place-items: center; }
+.away-box { width: min(340px, calc(100vw - 40px)); text-align: center; }
+.away-box svg { margin: 0 auto 16px; color: var(--muted); }
+.away.busy svg { color: var(--accent); animation: wait 2s ease-in-out infinite; }
+.away h1 { font-size: 24px; }
+.away p { margin-top: 10px; color: var(--muted); }
+@keyframes wait { 50% { opacity: 0.35; } }
 
 /* ---- sign-in, and the hotspot setup page ---- */
 .signed-out > :not(.signin) { display: none; }

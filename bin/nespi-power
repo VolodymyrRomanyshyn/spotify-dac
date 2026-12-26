@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """RetroFlag NESPi Case+ power/reset/LED controller (libgpiod v2 API).
 
-Power switch OFF  -> LED blinks, run dac-update (when UPDATE_TRIGGER=poweroff), stop soloist, sync, remount all
+Power switch OFF  -> LED blinks, tell the app, run dac-update (when UPDATE_TRIGGER=poweroff), stop the services, sync, remount all
                      filesystems read-only, then drive POWER_EN low -> case cuts power.
 Reset button      -> quick press (released before 5s): LED blinks, then reboot.
                      Hold for 5s: LED goes solid and the device hotspot is requested
@@ -24,6 +24,8 @@ LOG_PREFIX = "[nespi-power]"
 UPDATER = "/usr/local/sbin/dac-update"
 SOLOIST_CTL = ["soloist", "ctl", "-w", "127.0.0.1:" + (os.environ.get("SOLOIST_WS_PORT") or "9090")]
 RADIO_STATE = "/run/spotify-dac/radio.json"
+LEAVING_FILE = "/run/spotify-dac-leaving"  # dac/paths.py: LEAVING
+WEB = "spotify-dac-web.service"
 SETUP_LOCK = "/run/spotify-dac-setup.lock"  # held while a version is installed
 
 
@@ -40,6 +42,17 @@ def env_str(name: str, default: str) -> str:
 
 def log(message: str) -> None:
     print(f"{LOG_PREFIX} {message}", flush=True)
+
+
+def tell_the_app(leaving_file: str = LEAVING_FILE) -> None:
+    """The open pages say that the box is being switched off. Nothing here may keep it from doing that."""
+    try:
+        with open(leaving_file, "w", encoding="utf-8") as handle:
+            handle.write("off\n")
+    except OSError as exc:
+        log(f"Cannot tell the app: {exc}")
+        return
+    run_cmd(["systemctl", "kill", "--signal=SIGUSR1", "--kill-whom=main", WEB], timeout=5)
 
 
 def stop_playback() -> None:
@@ -198,6 +211,7 @@ class Controller:
 
     def power_off(self) -> None:
         self.led.blink(0.5)
+        tell_the_app()
         stop_playback()  # only once the switch has been held long enough to mean a real power off
         log("Waiting for an installation, if one is running")
         if not wait_for_setup(self.update_timeout):
@@ -208,9 +222,10 @@ class Controller:
         else:
             log("Updates on power off disabled")
 
-        log("Stopping soloist and syncing")
+        log("Stopping the services and syncing")
         self.led.blink(0.15)
-        run_cmd(["systemctl", "stop", "soloist.service"], timeout=20)
+        # the end of the web server is what the open pages see as "switched off"
+        run_cmd(["systemctl", "stop", WEB, "soloist.service"], timeout=20)
         run_cmd(["sync"], timeout=60)
         log("Remounting filesystems read-only, then cutting power")
         sysrq("s")

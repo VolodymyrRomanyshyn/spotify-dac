@@ -28,6 +28,7 @@ RUN = real("/run")
 APP_STATE, APP_RUN = STATE / "app", RUN / "spotify-dac"
 HELPER_SOCKET = RUN / "spotify-dac-helper/socket"
 HOTSPOT_REQUEST = RUN / "spotify-dac-hotspot-request"  # written by nespi-power when the reset button was held
+LEAVING = RUN / "spotify-dac-leaving"          # written by nespi-power when the switch of the case was used
 RECORD_FALLBACK = RUN / "spotify-dac-code.update"   # when the disk is full
 LOCK = RUN / "spotify-dac-setup.lock"
 LOG = real("/var/log/spotify-dac-install.log")

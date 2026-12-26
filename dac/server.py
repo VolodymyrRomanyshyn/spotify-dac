@@ -17,6 +17,7 @@ import re
 import signal
 import ssl
 import sys
+import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,7 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # so that this file can be started by its name
 
-from dac.api import auth, captive, config, events, hardware, playing, soloist, status, update, wifi  # noqa: E402
+from dac.api import auth, captive, config, events, hardware, leaving, playing, soloist, status, update, wifi  # noqa: E402
 from dac.api.common import MAX_BODY, ApiError, Request, check_host, check_origin, feature_on  # noqa: E402
 from dac.player import player  # noqa: E402
 
@@ -113,6 +114,8 @@ class Handler(BaseHTTPRequestHandler):
             req = Request(method, path, self.headers, body)
             req.query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             check_host(req)
+            if events.feed.closed:  # a page that hears that the box goes must not get one more answer, as if it was back
+                raise ApiError(503, "the app is stopping")
             if method != "GET":
                 check_origin(req)
             if (method, path) not in PUBLIC and not auth.is_authorized(req):
@@ -237,13 +240,16 @@ class WebServer(ThreadingHTTPServer):
 def serve(httpd):
     """Until systemd stops the service."""
     signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))  # so that "finally" runs
+    # in a thread: a signal may come in the middle of anything, also of what holds the lock of the feed
+    signal.signal(signal.SIGUSR1, lambda number, frame: threading.Thread(target=leaving.tell, daemon=True).start())
+    leaving.tell()
     player.start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        events.feed.close()
+        events.feed.close(leaving.why)
         player.close()
 
 

@@ -963,7 +963,7 @@ class ServiceTests(unittest.TestCase):
 class PowerSwitchTests(unittest.TestCase):
     """bin/nespi-power, without its GPIO library."""
 
-    def test_the_station_is_forgotten_before_it_is_stopped(self):
+    def load(self):
         gpiod = types.ModuleType("gpiod")
         gpiod.line = types.ModuleType("gpiod.line")
         for name in ("Bias", "Direction", "Edge", "Value"):
@@ -973,6 +973,34 @@ class PowerSwitchTests(unittest.TestCase):
                 unittest.mock.patch.dict(os.environ, {"SOLOIST_WS_PORT": "9191"}):
             text = (ROOT / "bin/nespi-power").read_text()
             exec(compile(text, "nespi-power", "exec"), program.__dict__)
+        return program
+
+    def test_the_app_is_told_first_and_stopped_before_the_power_is_cut(self):
+        program, calls = self.load(), []
+        self.assertEqual(program.LEAVING_FILE, f"/{paths.LEAVING.relative_to(paths.ROOT)}")
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "leaving"
+            program.run_cmd = lambda command, timeout=None: calls.append(" ".join(command))
+            program.log, program.sysrq = lambda text: None, lambda key: calls.append("sysrq " + key)
+            program.stop_playback, program.wait_for_setup = lambda: calls.append("silence"), lambda seconds: True
+            program.time = types.SimpleNamespace(sleep=lambda seconds: None)
+            program.Value = types.SimpleNamespace(INACTIVE=0)
+            told = program.tell_the_app
+            told(str(note))
+            self.assertEqual(note.read_text(), "off\n")
+            calls.clear()
+            told(folder)  # it cannot write: the box is switched off all the same
+            self.assertEqual(calls, [])
+            program.tell_the_app = lambda: told(str(note))
+            box = types.SimpleNamespace(led=unittest.mock.Mock(), outputs=unittest.mock.Mock(), update_on_poweroff=True,
+                                        update_timeout=60, sync_seconds=3, enable_pin=4)
+            program.Controller.power_off(box)
+        self.assertEqual(calls, ["systemctl kill --signal=SIGUSR1 --kill-whom=main spotify-dac-web.service", "silence",
+                                 "/usr/local/sbin/dac-update --trigger poweroff", "systemctl stop spotify-dac-web.service soloist.service",
+                                 "sync", "sysrq s", "sysrq u", "sysrq b"])
+
+    def test_the_station_is_forgotten_before_it_is_stopped(self):
+        program = self.load()
         with tempfile.TemporaryDirectory() as folder:
             state, calls = Path(folder) / "radio.json", []
             state.write_text("{}")

@@ -13,6 +13,10 @@ The same list can be checked on a running box without a password for the web pag
 `fakes.py` has a Soloist and an mpv that speak the real protocols. `test_airplay.py` has an iPhone that behaves as recorded. `test_player.py` runs the whole player with them:
 sources that take over from each other, the level, streams that drop, restarts.
 
+`test_events.py` opens the long answer that tells the page every change: what it says, who gets it, and that nothing happens
+without an open page. `test_live_page.py` runs the page's side of it (`web/static/live.js`) in a small browser made for the test, with the
+JavaScript engine of macOS or Node; without one of them it is skipped.
+
 `test_setup.py` runs the real installer into a temporary folder, with the system programs of `fakeroot/`: first and second
 installation, update, errors in each step, power cuts, going back, uninstalling, and the move from the installation before
 there were versions. It takes some minutes; one part alone: `-p test_setup.py -k PowerCut`.

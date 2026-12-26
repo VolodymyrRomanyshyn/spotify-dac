@@ -249,6 +249,33 @@
   is("until the box knows it", open().length, 1);
   await say("now", now({}));
 
+  // My stations: another device changes them while this page has an old list
+  const names = function () { return box.stations.map(function (s) { return s.id; }).join(); };
+  const add = function (id) { return live.saveStations(function (list) { return list.concat([{ id }]); }); };
+  box.stations = [{ id: "a" }, { id: "b" }];
+  await live.loadStations();
+  box.stations.push({ id: "c" });
+  await add("d");
+  is("the change of the other device stays", [names(), live.state.stations.length], ["a,b,c,d", 4]);
+  await Promise.all([add("e"), add("f")]);
+  is("two changes at once", names(), "a,b,c,d,e,f");
+  browser.saved = 0;
+  await live.saveStations(function () { return null; });
+  is("nothing to change", browser.saved, 0);
+  box.gone = true;
+  let refused = null;
+  await add("g").catch(function (err) { refused = err.message; });
+  box.gone = false;
+  is("a list that cannot be read is not replaced", [refused, browser.saved, names()], ["The Pi does not answer", 0, "a,b,c,d,e,f"]);
+  await add("g");
+  is("and the next change works", names(), "a,b,c,d,e,f,g");
+  browser.hide(true);
+  box.stations.pop();
+  browser.hide(false);
+  await settle();
+  is("a page that is shown again reads them", live.state.stations.length, 6);
+  await say("now", now({}));
+
   // the sign-in ends: the stream is closed, the question says 401, and the page stops
   await say("leaving", "restart");
   box.locked = true;

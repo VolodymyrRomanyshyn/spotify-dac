@@ -9,10 +9,11 @@ const settingsScreen = (function () {
   // ---- the saved settings ----
   async function loadConfig() { config = await api("/api/config"); return config; }
   // Saves the given keys, reads the settings back, and says what the box did.
-  async function saveConfig(values, quiet) {
+  // keep: the part that is open is not drawn again, because the user still has a finger or the keyboard on it.
+  async function saveConfig(values, quiet, keep) {
     const result = await api("/api/config", { body: values });
     await loadConfig();
-    if (part && part.screen.drawConfig) part.screen.drawConfig(config);
+    if (!keep && part && part.screen.drawConfig) part.screen.drawConfig(config);
     const applied = (result.applied || []).join(", ");
     if (!quiet || applied) toast("Saved" + (applied ? ": " + applied : ""));
     live.refresh();
@@ -107,7 +108,7 @@ const settingsScreen = (function () {
     function show() { slider.style.setProperty("--fill", slider.value + "%"); setText(value, slider.value + "%"); }
     show();
     slider.addEventListener("input", show);
-    slider.addEventListener("change", function () { saveConfig({ DEFAULT_VOLUME: slider.value }).catch(function (err) { toast(err.message, "bad"); }); });
+    slider.addEventListener("change", function () { saveConfig({ DEFAULT_VOLUME: slider.value }, false, true).catch(function (err) { toast(err.message, "bad"); }); });
     box.append(slider, value);
     return [
       group("Name", [valueRow("Device name", v.DEVICE_NAME || "", function () {
@@ -163,7 +164,7 @@ const settingsScreen = (function () {
 
   // ---- Case and pins: saved together, because the pins are checked against each other ----
   const pins = (function () {
-    let host = null, saved = null, draft = null;
+    let host = null, saved = null, draft = null, unsaved = false;
     const PINS = [["POWER_PIN", "power_pin", "Power switch"], ["RESET_PIN", "reset_pin", "Reset button"], ["LED_PIN", "led_pin", "Case LED"]];
     function read(data) {
       saved = data;
@@ -197,7 +198,7 @@ const settingsScreen = (function () {
         } catch (err) { error.textContent = err.message; save.disabled = false; }
       }, "btn main wide");
       const form = el("div");
-      function changed() { save.disabled = JSON.stringify(draft) === before; }
+      function changed() { unsaved = JSON.stringify(draft) !== before; save.disabled = !unsaved; }
       function rows() {
         const cases = [["nespi", "RetroFlag NESPi Case+"], ["none", "No case"]].map(function (c) {
           const row = el("button", "row");
@@ -229,7 +230,8 @@ const settingsScreen = (function () {
         api("/api/hardware").then(function (data) { saved = data; draw(); })
           .catch(function (err) { if (host) host.replaceChildren(el("p", "empty", "Cannot read the settings: " + err.message)); });
       },
-      hide() { host = null; },
+      hide() { host = null; unsaved = false; },
+      busy() { return unsaved; },
     };
   })();
 
@@ -305,5 +307,6 @@ const settingsScreen = (function () {
     signOutGroup.hidden = !(app.device && app.device.password);
   }
 
-  return { show, draw, hide() { shown = false; closePart(); }, valueRow, loadConfig, saveConfig };
+  return { show, draw, hide() { shown = false; closePart(); }, valueRow, loadConfig, saveConfig,
+    busy() { return !!(part && part.screen === pins && pins.busy()); } };
 })();

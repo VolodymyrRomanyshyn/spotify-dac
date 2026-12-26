@@ -195,9 +195,17 @@ const live = (function () {
     if (stationsRead) unknownStation = id;
     loadStations();
   }
-  async function saveStations(list) {
-    state.stations = (await api("/api/radio/stations", { method: "PUT", body: list })).stations;
-    changed();
+  // change(list) returns the new list, or null when there is nothing to change. It gets the list that the box has now: the one of
+  // this page can be old, and the box takes the whole list, so a change from another device would be undone.
+  let saving = Promise.resolve();  // one change after the other
+  function saveStations(change) {
+    const mine = saving.then(async function () {
+      const list = change((await api("/api/radio/stations", { timeout: ANSWER_MS })).stations);
+      if (list) state.stations = (await api("/api/radio/stations", { method: "PUT", body: list })).stations;
+      changed();
+    });
+    saving = mine.catch(function () { /* the caller shows it */ });
+    return mine;
   }
 
   // ---- what plays ----
@@ -389,12 +397,17 @@ const live = (function () {
 
   // a page that nobody sees does not listen
   function hide() { hangUp(); clearTimeout(timer); timer = null; turn++; }
+  function shownAgain() {
+    showWhatPlays();
+    start();
+    if (stationsRead) loadStations();  // the box does not tell changes of this list
+  }
   document.addEventListener("visibilitychange", function () {
     if (document.hidden) hide();
-    else if (!stopped) { showWhatPlays(); start(); }
+    else if (!stopped) shownAgain();
   });
   window.addEventListener("pagehide", hide);
-  window.addEventListener("pageshow", function (event) { if (event.persisted && !stopped && !document.hidden) { showWhatPlays(); start(); } });
+  window.addEventListener("pageshow", function (event) { if (event.persisted && !stopped && !document.hidden) shownAgain(); });
 
   return {
     state, start, refresh, refreshStatus, loadStations, saveStations, playingSource, enabledSources, setSource, showWhatPlays, describe, position, absence,

@@ -95,7 +95,10 @@
   away.setAttribute("aria-labelledby", awayTitle.id);
   awayBox.append(icon("power", 48), awayTitle, awayText);
   away.append(awayBox);
+  // Esc must not close it, nor the form under it. A browser may insist (the back button of a phone): then it opens again.
+  away.addEventListener("keydown", function (event) { if (event.key === "Escape") event.preventDefault(); });
   away.addEventListener("cancel", function (event) { event.preventDefault(); });
+  away.addEventListener("close", function () { drawAbsence(); });
   document.body.append(away);
   function drawAbsence() {
     const absence = live.absence(), covers = !!(absence && absence.title);

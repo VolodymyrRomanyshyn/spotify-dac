@@ -1,7 +1,6 @@
 # The new backend and installer
 
-Status: **approved** (2026-12-24, all recommendations of section 11). Phases 0 to 5 are done; rpi-1 has not
-moved yet (phase 6). How the folders really became is in [structure.md](structure.md): `files/` and `bin/` kept their names. What there was before, and what is weak:
+Status: **approved** (2026-12-24, all recommendations of section 11). All phases are done, the last one on 2026-12-26. How the folders really became is in [structure.md](structure.md): `files/` and `bin/` kept their names. What there was before, and what is weak:
 [backend-features.md](backend-features.md) (the numbers in brackets, like (5), are from its list).
 
 "Installation progress" is read in both ways: a new installation **process**, and a clear display of its **progress**.
@@ -197,7 +196,7 @@ Each phase is one branch: test on rpi-2, review, merge after a yes.
 | 3 | **Player.** Events, sources, volume, the radio in its own service | faster start of a station, a cooler box, no gap in the radio during an update | every row of 2.5 and 2.6, a long evening of music |
 | 4 | **Helper.** The web server without root, network code, origin check, API key off the command line | Wi-Fi screen opens faster | Wi-Fi, hotspot, sign-in, updates |
 | 5 | **Updates and cleaning up.** Soloist and packages in Python, old files removed, docs | the Soloist check takes a moment, not a minute | updates at power off and from the app |
-| 6 | **rpi-1** | the same as on rpi-2 | see below |
+| 6 | **rpi-1** | the same as on rpi-2 | see section 18: a new installation instead |
 
 The order is chosen for safety: versions and going back come first, so each later phase can be undone with one command.
 
@@ -432,3 +431,21 @@ reach the Pi". Now the box says that it goes, and why, as the last message over 
 Tested on rpi-2 with the user, who saw the right screens with the reset button and with the switch of the case. Switching off with no
 update due: the page was told 1 second after the switch, the web server ended in 0.2 seconds and Soloist in 0.15, and the card was read-only
 2.4 seconds after the switch. The sign-in worked after both starts.
+
+## 18. Phase 6: rpi-1, installed from nothing
+
+The user wiped the SD card of rpi-1 (a Pi 4 with a USB DAC, a Topping E30, in the NESPi case with a fan) instead of moving the old installation. So this
+was the first real installation from nothing: Raspberry Pi OS Lite 64-bit (Debian 13), the installer, a restart, and the first login from the
+Spotify app. rpi-2 had moved from its old installation in phase 1.
+
+- **The command of the README did not work.** With `curl ... | sudo bash` the dialogs came, but no key reached them: sudo in Debian 13 runs a
+  program in a terminal of its own, and passes on no keys when its input is a pipe. The README has another command now, and
+  `bootstrap.sh` called in the old way ends with the command to type next.
+- All 11 steps worked. Spotify, the radio and AirPlay play through the E30, at 44.1 kHz.
+- The fan came on at 76 °C, and the box went from 77 to 67 °C in 30 seconds.
+- The reset button and the switch of the case work, and the open page says so. The switch ran the first check of the system packages
+  (10 seconds). There was nothing newer, so an update of packages at power off has still not been seen on a real box.
+- The stations came from rpi-2.
+- The voltage was too low for 4 seconds in two starts out of two that were looked at, never while music played.
+
+Nobody has an installation from before the versions any more.

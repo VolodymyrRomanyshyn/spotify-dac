@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bootstrap.sh - install git, fetch spotify-dac from GitHub and run the installer.
-#   curl -fsSL https://raw.githubusercontent.com/VolodymyrRomanyshyn/spotify-dac/main/bootstrap.sh | sudo bash
+#   sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/VolodymyrRomanyshyn/spotify-dac/main/bootstrap.sh)"
 #   sudo bash bootstrap.sh     # run again to update: pulls the newest code, then reinstalls
 # Optional: SPOTIFY_DAC_BRANCH, SPOTIFY_DAC_DIR. Your settings are kept (see install.sh).
 if [ -z "${BASH_VERSION:-}" ]; then exec /usr/bin/env bash "$0" "$@"; fi
@@ -35,8 +35,13 @@ fi
 # the clone belongs to the user who ran sudo, so later git pulls work without root
 if [ -n "${SUDO_USER:-}" ]; then chown -R "$SUDO_USER:$SUDO_USER" "$DEST"; fi
 
-log "Running the installer"
 cd "$DEST"
-# when run as `curl ... | sudo bash`, stdin is the script itself: give the installer the terminal
-if [ -r /dev/tty ]; then exec bash install.sh "$@" </dev/tty; fi
+# `curl ... | sudo bash`: stdin is the script itself, and sudo in Debian 13 gives this a terminal of its own that gets no keys
+# then, so nobody could answer the questions of the installer
+if [ $# -eq 0 ] && [ ! -t 0 ]; then
+  log "The project is in $DEST. Now start the installer:"
+  log "  sudo bash $DEST/install.sh"
+  exit 0
+fi
+log "Running the installer"
 exec bash install.sh "$@"

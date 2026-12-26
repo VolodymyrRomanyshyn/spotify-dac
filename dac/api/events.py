@@ -7,7 +7,7 @@ The first message has the whole state. After it come only the parts that have re
     soloist   its part about Soloist's connection
     ping      nothing new for 15 seconds: the page knows by it that the box is still there
 
-The id of a message is the time of the box in milliseconds: a page sees by it that a message comes late.
+The id of a message is the time of the box in milliseconds when this was read: a page sees by it that a message comes late.
 
 Without an open page nothing of this happens: no state is read, nothing is sent, and the two threads that do it do not exist. The
 first page starts them, and the last one that leaves ends them.
@@ -78,10 +78,9 @@ class Listener:
         while not self._feed.closed and allowed():
             news = self._feed.news(self._seen)
             if not news and time.monotonic() >= ping:
-                news = [("ping", None)]
+                news = [("ping", None, time.monotonic())]
             if news:
-                at = int(time.monotonic() * 1000)
-                send("".join(f"id: {at}\nevent: {name}\ndata: {json.dumps(value)}\n\n" for name, value in news).encode("utf-8"))
+                send("".join(f"id: {int(at * 1000)}\nevent: {name}\ndata: {json.dumps(value)}\n\n" for name, value, at in news).encode("utf-8"))
                 ping = time.monotonic() + PING_SECONDS
             ready = select.select([connection, self._bell], [], [], max(0, ping - time.monotonic()))[0]
             if connection in ready and has_left(connection):
@@ -115,7 +114,7 @@ class Feed:
         self._bell = threading.Event()
         self._listeners = set()
         self._thread = None
-        self._values, self._told = {}, {}  # the state now; and what was told last, with its time
+        self._values, self._told = {}, {}  # the state now, and what was told last; both with their time
         self._numbers, self._count = {}, 0 # each change of a part gets the next number
         self._full = 0.0                   # when everything is read again
         self._status_at, self._status_due, self._checking = None, 0.0, False
@@ -167,7 +166,7 @@ class Feed:
             self._look()
             with self._lock:
                 self._full = min(self._full, time.monotonic() + SETTLE_SECONDS)  # the music may have started just before
-                if self._status_at is None or time.monotonic() - self._status_at >= NEW_STATUS_SECONDS:
+                if not self._checking and (self._status_at is None or time.monotonic() - self._status_at >= NEW_STATUS_SECONDS):
                     self._status_due = 0.0
             self._bell.set()
             yield listener
@@ -179,7 +178,7 @@ class Feed:
                     self._bell.set()  # ends _follow()
 
     def news(self, seen):
-        """[(name, state)] of the parts that this listener has not seen. seen: {name: number}, brought up to date."""
+        """[(name, state, when it was read)] of the parts that this listener has not seen. seen: {name: number}, brought up to date."""
         with self._lock:
             if self._status_at is None or time.monotonic() - self._status_at > 2 * STATUS_SECONDS:
                 self._numbers.pop("status", None)  # from an earlier visit; a new one is on its way
@@ -187,14 +186,15 @@ class Feed:
             if "status" in fresh:  # it has these two as well, but may be older
                 fresh = [name for name in ORDER if name in self._numbers and (name in fresh or name in ("soloist", "card"))]
             seen.update((name, self._numbers[name]) for name in fresh)
-            return [(name, self._values[name]) for name in fresh]
+            return [(name, *self._values[name]) for name in fresh]
 
     # ---------- reading ----------
 
     def _follow(self):
         """While somebody listens."""
         while True:
-            self._bell.wait(max(0, min(self._full, self._status_due) - time.monotonic()))
+            due = self._full if self._checking else min(self._full, self._status_due)  # the end of a check rings
+            self._bell.wait(max(0, due - time.monotonic()))
             self._bell.clear()
             with self._lock:
                 if self.closed or not self._listeners:
@@ -221,7 +221,7 @@ class Feed:
                     continue
                 with self._lock:
                     at, told = time.monotonic(), self._told.get(name)
-                    self._values[name] = found
+                    self._values[name] = (found, at)
                     if told is None or not same(told[0], found, at - told[1]):
                         self._told[name] = (found, at)
                         self._number(name)
@@ -252,21 +252,23 @@ class Feed:
         with self._lock:
             if self._checking or time.monotonic() < self._status_due:
                 return
-            self._status_due = time.monotonic() + STATUS_SECONDS
             threading.Thread(target=self._new_status, daemon=True).start()
-            self._checking = True
+            self._checking, self._status_due = True, time.monotonic() + STATUS_SECONDS
 
     def _new_status(self):
-        found = self._try("status", self._read_status)
-        self._look()  # what is sent together with it is not older than it
-        with self._lock:
-            now, self._checking = time.monotonic(), False
-            if found is not None:
-                self._status_at, self._values["status"] = now, found
-                self._number("status")
-            if found is None or found["overall"] != "ok":  # soon again: a problem that is solved must not stay on the page
-                self._status_due = min(self._status_due, now + BAD_STATUS_SECONDS)
-        self._bell.set()
+        found = None
+        try:
+            found = self._try("status", self._read_status)
+            self._look()  # what is sent together with it is not older than it
+        finally:
+            with self._lock:
+                now, self._checking = time.monotonic(), False
+                if found is not None:
+                    self._status_at, self._values["status"] = now, (found, now)
+                    self._number("status")
+                if found is None or found.get("overall") != "ok":  # soon again: a problem that is solved must not stay on the page
+                    self._status_due = min(self._status_due, now + BAD_STATUS_SECONDS)
+            self._bell.set()
         self._ring_listeners()
 
 

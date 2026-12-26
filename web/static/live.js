@@ -31,7 +31,7 @@ const live = (function () {
   let stream = null, told = false;  // the open connection, and whether it has said something
   let silence = null, retryAt = 0;
   let openedAt = 0, heardAt = -Infinity;
-  let least = null, byStream = false;  // see hear(): the clocks of box and page, and whether the position came over the connection
+  let recent = [], byStream = false;  // see hear(): the clocks of box and page, and whether the position came over the connection
   const deviceListeners = [];
 
   function changed() { listeners.forEach(function (listener) { listener(state); }); }
@@ -61,7 +61,7 @@ const live = (function () {
     if (stream || stopped || document.hidden || !window.EventSource) return;
     const mine = stream = new EventSource("/api/events");
     told = false;
-    least = null;
+    recent = [];
     openedAt = Date.now();
     // the browser would try again by itself, but not after a refusal, and it does not notice a box without power
     function lost() {
@@ -80,13 +80,12 @@ const live = (function () {
         clearTimeout(silence);
         silence = setTimeout(lost, SILENCE_MS);
         // The id is the time of the box. The message that came fastest shows how the clocks differ, and every other one how late it is.
-        const apart = performance.now() - Number(event.lastEventId);
-        if (least === null) least = apart;
-        if (apart < least) {
-          if (byStream) spotifyAt -= least - apart;  // the position came later than it seemed
-          least = apart;
-        }
-        if (use) use(JSON.parse(event.data), apart - least);
+        // Only the last minutes count: in days the clocks go apart.
+        const apart = Date.now() - Number(event.lastEventId), before = Math.min(...recent);
+        if (byStream && recent.length && apart < before) spotifyAt -= before - apart;  // the position came later than it seemed
+        recent.push(apart);
+        if (recent.length > 20) recent.shift();
+        if (use) use(JSON.parse(event.data), apart - Math.min(...recent));
         if (use) changed();
       });
     }
@@ -116,16 +115,16 @@ const live = (function () {
 
   // ---- asking ----
   // without a time: the next regular question, which is not needed while there is a connection for the changes
-  function schedule(ms) {
+  function schedule(ms, again) {
     clearTimeout(timer);
     timer = null;
     if (stopped || document.hidden || (stream && ms === undefined)) return;
-    timer = setTimeout(refresh, ms === undefined ? (fast ? FAST_MS : SLOW_MS) : ms);
+    timer = setTimeout(function () { refresh(again); }, ms === undefined ? (fast ? FAST_MS : SLOW_MS) : ms);
   }
-  async function refresh() {
+  async function refresh(again) {
     clearTimeout(timer);
     timer = null;
-    const asked = changes, mine = ++turn;
+    const asked = changes, mine = ++turn, start = Date.now();
     try {
       const now = await api("/api/now", { timeout: ANSWER_MS });
       if (mine !== turn) return;
@@ -142,6 +141,8 @@ const live = (function () {
       return schedule(GONE_MS);
     }
     changed();
+    // a slow answer has an old position of the song, and the box does not know that
+    if (stream && again !== true && Date.now() - start > 1500) return schedule(100, true);
     if (!stream && (fast || !state.status) && Date.now() - statusAt > STATUS_MS) refreshStatus();
     schedule();
   }

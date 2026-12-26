@@ -37,7 +37,7 @@ class Box:
 
     def __init__(self):
         self.now, self.device, self.soloist, self.card = {"volume": 25, "spotify": dict(SONG)}, {"name": "Box"}, {"reachable": True}, {"rate": 0}
-        self.reads, self.card_reads, self.checks, self.status = 0, 0, 0, {"overall": "ok"}
+        self.reads, self.card_reads, self.checks, self.status, self.slow = 0, 0, 0, {"overall": "ok"}, 0
         self.feed = events.Feed({"now": self.read, "device": lambda: dict(self.device), "soloist": lambda: dict(self.soloist),
                                  "card": self.read_card}, self.check)
 
@@ -51,6 +51,7 @@ class Box:
 
     def check(self):
         self.checks += 1
+        time.sleep(self.slow)
         if self.status is None:
             raise ValueError("systemctl did not answer")
         return dict(self.status)
@@ -365,6 +366,35 @@ class ListeningTests(StreamCase):
                 time.sleep(0.5)
                 self.assertEqual(self.box.checks, checks)
                 page.leave()
+
+    def test_a_slow_status_is_read_once_and_nothing_spins(self):
+        self.box.slow = 1.5
+        first, second = self.page(), self.page()
+        self.soon(lambda: self.box.checks == 1)
+        time.sleep(0.6)
+        third, reads = self.page(), self.box.reads
+        time.sleep(0.6)
+        self.assertLessEqual(self.box.reads - reads, 3)
+        self.soon(lambda: all(page.of("status") for page in (first, second, third)))
+        time.sleep(0.3)
+        self.assertEqual(self.box.checks, 1)
+
+    def test_an_error_beside_the_status_does_not_end_it(self):
+        self.patch(events, "BAD_STATUS_SECONDS", 0.2)
+        self.box.status = {"overall": "error"}
+        page = self.page()
+        self.soon(lambda: page.of("status"))
+        feed, look, failed = self.box.feed, self.box.feed._look, []
+
+        def look_that_fails_once(*names):
+            if not failed and threading.current_thread() is not feed._thread:
+                failed.append(True)
+                raise KeyError("x")
+            look(*names)
+        with unittest.mock.patch.object(feed, "_look", look_that_fails_once), unittest.mock.patch.object(threading, "excepthook"):
+            checks = self.box.checks
+            self.soon(lambda: failed and self.box.checks > checks + 2)
+        self.assertEqual(page.of("status")[-1], {"overall": "error"})
 
     def test_a_saved_setting_brings_a_new_status(self):
         page = self.page()

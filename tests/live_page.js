@@ -50,6 +50,24 @@
   await pass(10000);
   is("and it goes on", live.position(), 18000);
 
+  // an answer to a question that comes late: it is asked once more
+  nothing();
+  browser.slow = 6000;
+  live.refresh();
+  await pass(7000);
+  is("a slow answer is asked again", browser.asked, ["/api/now", "/api/now"]);
+  is("and is right", Math.abs(live.position() - 1000) < 1500, true);  // the box of this test stands still at 1000
+
+  // a page that stays open for a week, with a clock that is a bit faster than the one of the box
+  browser.drift = 20e-6;
+  for (let i = 0; i < 7 * 24 * 60 * 4; i++) { browser.pass(15000); open()[0].say("ping", null); }
+  await say("now", song(0));
+  is("after a week", live.position() < 100, true);
+  browser.drift = 0;
+  browser.hide(true);
+  browser.hide(false);
+  await say("now", now({ volume: 40 }));
+
   // the user pauses: a message from before does not undo it, and the page asks once when it is done
   nothing();
   live.spotifyControl("pause");

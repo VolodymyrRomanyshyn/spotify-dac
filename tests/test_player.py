@@ -327,8 +327,8 @@ class LevelTests(PlayerCase):
             self.phone.refuse["set_volume"] = "not now"
             self.p.set_volume(60)
             self.phone.refuse.clear()
-            tell = self.p.spotify.tell
-            self.p.spotify.tell = lambda *args, **more: (time.sleep(0.3), tell(*args, **more))
+            ask = self.p.spotify.ask  # the wait is before ask(): in it, the reports of Soloist would wait too
+            self.p.spotify.ask = lambda *args, **more: (time.sleep(0.3), ask(*args, **more))[1]
             retry = threading.Thread(target=self.p._tell_spotify)
             retry.start()
             time.sleep(0.05)
@@ -349,8 +349,8 @@ class LevelTests(PlayerCase):
 
     def test_a_slow_soloist(self):
         """It carries a level out later than ECHO_SECONDS."""
-        tell = self.p.spotify.tell
-        self.p.spotify.tell = lambda *args, **more: (time.sleep(0.4), tell(*args, **more))
+        ask = self.p.spotify.ask  # the wait is before ask(): in it, the reports of Soloist would wait too
+        self.p.spotify.ask = lambda *args, **more: (time.sleep(0.4), ask(*args, **more))[1]
         with unittest.mock.patch.object(player, "ECHO_SECONDS", 0.2):
             first = threading.Thread(target=self.p.set_volume, args=(60,))
             first.start()
@@ -520,6 +520,22 @@ class RadioTests(PlayerCase):
         started = time.monotonic()
         self.assertEqual(self.play("http://slow", "http://ok/2")[1], "http://ok/2")
         self.assertLess(time.monotonic() - started, 2)
+
+    def test_a_state_that_cannot_be_written(self):
+        """A full /run must not end the thread of the radio."""
+        with unittest.mock.patch.object(radio.files, "write", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.play("http://ok/1")[1], "http://ok/1")
+        self.assertIn("No space left", self.out.getvalue())
+        self.assertEqual(self.play("http://ok/2")[1], "http://ok/2")
+        self.assertTrue(radio.STATE_FILE.exists())
+
+    def test_a_title_in_an_old_encoding(self):
+        self.play("http://ok/1")
+        self.mpv.tell(event="property-change", id=1, name="media-title", data="Song 1")
+        self.is_soon(lambda: self.p.radio.now()["title"] == "Song 1")
+        for link in self.mpv._links:
+            link.sendall(b'{"event": "property-change", "id": 1, "name": "media-title", "data": "Mi\xb3o\xb6\xe6"}\n')
+        self.is_soon(lambda: self.p.radio.now()["title"].startswith("Mi"))
 
     def test_no_address_answers(self):
         with self.assertRaises(ApiError) as caught:
@@ -898,6 +914,18 @@ class SoundTests(unittest.TestCase):
         sound.set_volume("shairport", 40)
         self.assertEqual(self.calls[-1], "set-sink-input-volume 12 40%")
 
+    def test_a_box_in_another_language(self):
+        """pactl translates what it says."""
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "pactl"
+            script.write_text("#!/bin/sh\n[ \"$LC_ALL\" = C.UTF-8 ] || { echo 'Ziel-Eingabe #12'; exit; }\ncat <<'END'\n" + self.INPUTS + "END\n")
+            script.chmod(0o755)
+            sound = audio.Sound(lambda: None)
+            with unittest.mock.patch.object(audio, "in_session", lambda *command: [str(script), *command[1:]]), \
+                    unittest.mock.patch.object(audio, "run", system.run), unittest.mock.patch.dict(os.environ, {"LC_ALL": "de_DE.UTF-8"}):
+                sound.look()
+        self.assertTrue(sound.plays("shairport"))
+
     def test_the_dac_is_set_up_when_it_appears(self):
         events = ("Event 'change' on client #1", "Event 'new' on sink #50", "Event 'new' on sink-input #12")
         with tempfile.TemporaryDirectory() as folder:
@@ -981,11 +1009,12 @@ class PowerSwitchTests(unittest.TestCase):
         box = types.SimpleNamespace(led=unittest.mock.Mock(), outputs=unittest.mock.Mock(), update_on_poweroff=True,
                                     update_timeout=60, sync_seconds=3, enable_pin=4)
         program.log, program.sysrq = lambda text: None, lambda key: calls.append("sysrq " + key)
-        program.stop_playback, program.wait_for_setup = lambda: calls.append("silence"), lambda seconds: True
-        program.time, program.Value = types.SimpleNamespace(sleep=lambda seconds: None), types.SimpleNamespace(INACTIVE=0)
+        program.stop_playback, program.wait_for_setup = lambda: calls.append("silence"), lambda seconds, lock, keep=False: calls.append(("keep " if keep else "wait ") + lock) or True
+        program.time, program.Value = types.SimpleNamespace(sleep=lambda seconds: None, monotonic=lambda: 0), types.SimpleNamespace(INACTIVE=0)
         tell = "systemctl kill --signal=SIGUSR1 --kill-whom=main spotify-dac-web.service"
-        rest = ["silence", "/usr/local/sbin/dac-update --trigger poweroff", "systemctl stop spotify-dac-web.service",
-                "systemctl stop soloist.service", "sync", "sysrq s", "sysrq u", "sysrq b"]
+        waits = ["wait /run/spotify-dac-setup.lock", "wait /run/spotify-dac-update.lock"]
+        rest = ["silence", *waits, "/usr/local/sbin/dac-update --trigger poweroff", "systemctl stop spotify-dac-web.service",
+                "systemctl stop soloist.service", *(line.replace("wait", "keep") for line in waits), "sync", "sysrq s", "sysrq u", "sysrq b"]
         with tempfile.TemporaryDirectory() as folder:
             note, notes = Path(folder) / "leaving", {}
             program.LEAVING_FILE = str(note)
@@ -996,7 +1025,7 @@ class PowerSwitchTests(unittest.TestCase):
             program.run_cmd = run_cmd
             program.Controller.power_off(box)
             self.assertEqual(calls, [tell, *rest])
-            self.assertEqual((notes[tell], notes[rest[2]]), ("switching-off\n", "off\n"))
+            self.assertEqual((notes[tell], notes["systemctl stop spotify-dac-web.service"]), ("switching-off\n", "off\n"))
 
             calls.clear()
             program.take_the_note_back()
@@ -1007,6 +1036,11 @@ class PowerSwitchTests(unittest.TestCase):
             program.LEAVING_FILE = folder  # it cannot be written: the box is switched off all the same
             program.Controller.power_off(box)
             self.assertEqual(calls, rest)
+
+            calls.clear()  # updates at the start of the box: they may still run
+            box.update_on_poweroff = False
+            program.Controller.power_off(box)
+            self.assertEqual(calls[:4], ["silence", *waits, "systemctl stop spotify-dac-web.service"])
 
     def test_the_pin_is_held_before_anything_else_happens(self):
         for safe in ("yes", "no"):

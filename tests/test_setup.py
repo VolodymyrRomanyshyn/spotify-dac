@@ -318,6 +318,26 @@ class SecondRun(FakeBox):
         self.answers.write_text('WEB_USE_PASSWORD="yes"\n')
         self.assertIn("set WEB_PASSWORD", self.install(ok=False))
 
+    def test_a_damaged_password_file_can_be_replaced(self):
+        web = self.root / "etc/spotify-dac/web.json"
+        for damaged in ("{", "[]"):
+            web.write_text(damaged)
+            self.answers.write_text('WEB_USE_PASSWORD="yes"\n')
+            self.assertIn("type a new one", self.install(ok=False))
+            self.install("--update")  # an update does not touch it
+            self.assertEqual(web.read_text(), damaged)
+            self.answers.write_text('WEB_USE_PASSWORD="no"\n')
+            self.install()
+            self.assertFalse(json.loads(web.read_text())["use_password"])
+
+    def test_a_setting_can_be_changed_without_the_internet(self):
+        """Also when it is time to look for a newer Soloist."""
+        os.utime(self.root / "usr/local/bin/soloist", (0, 0))
+        (self.fake / "fail").write_text("curl -sS\ndac-update\n")
+        self.answers.write_text('LED_PIN="15"\n')
+        self.install()
+        self.assertIn('LED_PIN="15"', (self.root / "etc/spotify-dac/config").read_text())
+
     def test_two_at_once_are_refused(self):
         self.publish()
         lock = self.root / "run/spotify-dac-setup.lock"
@@ -387,6 +407,7 @@ class Update(FakeBox):
         self.assertNotIn("spotify-dac-extra", self.services() | self.services("enabled"))
         self.dac("rollback", "--yes")
         self.assertTrue((self.root / "etc/systemd/system/spotify-dac-extra.service").exists())
+        self.assertTrue("spotify-dac-extra" in self.services() and "spotify-dac-extra" in self.services("enabled"))
 
     def test_the_station_goes_on_during_an_update(self):
         self.publish({"dac/player.py": (self.github / "dac/player.py").read_text() + "\n"})
@@ -602,6 +623,24 @@ class PowerCut(FakeBox):
         self.dac("update")
         self.assertEqual(self.version(), commit[:12])
 
+    def test_while_git_changes_the_project_folder(self):
+        """It leaves a lock and files that are half new. Git alone would refuse every update from then on."""
+        commit = self.publish({"README.txt": "new\n", "web/static/app.js": "new\n"})
+        (self.root / "var/lib/spotify-dac-setup").mkdir(exist_ok=True)
+        (self.root / "var/lib/spotify-dac-setup/downloading").touch()
+        (self.clone / "web/static/app.js").write_text("ne")
+        (self.clone / "README.txt").write_text("ne")  # the version before does not have this file: git does not know it yet
+        git(self.clone, "fetch", "-q", "origin", "main")
+        for lock in ("index.lock", "refs/remotes/origin/main.lock"):
+            (self.clone / ".git" / lock).touch()
+        self.dac("update")
+        self.assertEqual(self.version(), commit[:12])
+        self.assertFalse((self.root / "var/lib/spotify-dac-setup/downloading").exists())
+        (self.clone / "web/static/app.js").write_text("changed by somebody")
+        self.publish({"web/static/app.js": "newer\n"})
+        self.assertIn("changes of its own", self.dac("update", ok=False))
+        self.assertEqual((self.clone / "web/static/app.js").read_text(), "changed by somebody")
+
     def test_in_the_middle_of_the_switch_the_next_start_finishes_it(self):
         for number, call in enumerate(("systemctl daemon-reload", "systemctl restart soloist", "systemctl restart spotify-dac-web", "curl")):
             with self.subTest(call):
@@ -698,10 +737,30 @@ class GoingBack(FakeBox):
     def test_a_version_before_that_does_not_work_any_more(self):
         commit = self.publish({"files/systemd/soloist.service": "new\n"})
         self.dac("update")
-        (self.root / f"opt/spotify-dac/versions/{self.first}/bin/BROKEN").write_text("soloist\n")
+        broken = self.root / f"opt/spotify-dac/versions/{self.first}/bin/BROKEN"
+        broken.write_text("soloist\n")
         self.dac("rollback", "--yes", ok=False)
         self.assertEqual(self.version(), commit[:12])
         self.assertIn("soloist", self.services())
+        broken.unlink()  # it was something else: the version is still there for another try
+        self.dac("rollback", "--yes")
+        self.assertEqual(self.version(), self.first)
+
+    def test_a_service_that_only_the_newer_version_has(self):
+        """The program that goes back is the newer one, and knows a service that is not there any more afterwards."""
+        text = (self.github / "dac/setup/services.py").read_text()
+        for old, new in (("USES = {\n", "USES = {\n    'spotify-dac-extra': ((), ()),\n"), ("    enabled = {\n", "    enabled = {\n        'spotify-dac-extra': True,\n"),
+                         ("NAMES = {", "NAMES = {'spotify-dac-extra': 'The extra service', ")):
+            self.assertEqual(text.count(old), 1)
+            text = text.replace(old, new)
+        self.publish({"dac/setup/services.py": text, "files/systemd/spotify-dac-extra.service": "new\n"})
+        self.dac("update")
+        self.assertIn("spotify-dac-extra", self.services())
+        self.dac("rollback", "--yes")
+        self.assertEqual((self.version(), self.record()["state"]), (self.first, "installed"))
+        self.assertNotIn("spotify-dac-extra", self.services() | self.services("enabled"))
+        self.dac("update")
+        self.assertIn("spotify-dac-extra", self.services())
 
 
 class Restoring(FakeBox):

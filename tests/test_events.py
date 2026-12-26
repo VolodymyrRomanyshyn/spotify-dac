@@ -570,9 +570,9 @@ class LeavingTests(StreamCase):
 class PasswordTests(StreamCase):
     def setUp(self):
         super().setUp()
-        self.use_password = True
-        self.patch(auth, "settings", lambda: {"use_password": self.use_password, "password": "x"})
-        self.token = auth._new_session()
+        self.use_password, self.password = True, "x"
+        self.patch(auth, "settings", lambda: {"use_password": self.use_password, "password": self.password})
+        self.token = auth._new_session(self.password)
         self.cookie = f"{auth.COOKIE}={self.token}"
 
     def test_only_after_the_sign_in(self):
@@ -598,8 +598,16 @@ class PasswordTests(StreamCase):
         self.patch(events, "PING_SECONDS", 0.1)
         page = self.page(cookie=self.cookie)
         self.soon(lambda: page.of("ping"))
-        auth._sessions[self.token] = time.monotonic() - 1
+        auth._sessions[self.token] = time.monotonic() - 1, "x"
         self.soon(lambda: page.ended, 1)
+
+    def test_a_new_password_ends_every_session_of_the_old_one(self):
+        self.patch(events, "PING_SECONDS", 0.1)
+        page = self.page(cookie=self.cookie)
+        self.soon(lambda: page.of("ping"))
+        self.password = "y"
+        self.soon(lambda: page.ended, 1)
+        self.assertEqual(self.page(cookie=self.cookie).status, 401)
 
     def test_it_ends_when_a_password_is_set(self):
         self.patch(events, "PING_SECONDS", 0.1)

@@ -11,12 +11,13 @@ import json
 import os
 import shutil
 
-from .. import files, paths
+from .. import files, paths, settings
 from . import services, source
 from .engine import SetupError
 
 PROGRAMS = ("dac", "dac-update", "dac-status", "dac-helper", "dac-backup", "nespi-power", "nespi-fan")
 SYSTEM_FILE = "system.json"
+SERVICES_FILE = "services.json"  # see note_services()
 FINISHER = "spotify-dac-setup"
 
 
@@ -83,6 +84,26 @@ def saved_system_files(version_id):
     return json.loads(text) if text else {}
 
 
+def units(paths_of_files):
+    return [path.rpartition("/")[2].removesuffix(".service") for path in sorted(paths_of_files) if path.startswith("/etc/systemd/system/")]
+
+
+def note_services(box, version_id, leaves):
+    """Before the switch away from a version. leaves: the services that only this one has. The program that comes back to it one day
+    may be of a version that does not know them, so what they did is written down here."""
+    if leaves:
+        states = {name: [services.state(box, name, "is-enabled") == "enabled", services.state(box, name, "is-active") == "active"] for name in leaves}
+        files.write(folder(version_id) / SERVICES_FILE, json.dumps(states))
+
+
+def start_noted(box, version_id):
+    known = services.wanted(settings.current())[0]
+    for name, (enabled, active) in json.loads(files.read(folder(version_id) / SERVICES_FILE) or "{}").items():
+        if name not in known:
+            for action in ["enable"] * enabled + ["start"] * active:
+                box.commands.run("systemctl", action, f"{name}.service")
+
+
 def differs(path, entry):
     place = paths.real(path)
     if "link" in entry:
@@ -103,7 +124,7 @@ def _put(path, entry):
 
 # ---------- the switch ----------
 
-def prepare_switch(target, restart, previous, undo=None, back=None, old_files=()):
+def prepare_switch(box, target, restart, previous, undo=None, back=None, old_files=()):
     """What switch() is to do, on the disk before it starts: after a power cut the next start of the box goes on with it.
     previous: the version to go back to from then on, or None. undo: what else this run has changed, as it was before.
     back: this is the way back already, because of this reason. old_files: system files that this version had until now."""
@@ -113,6 +134,8 @@ def prepare_switch(target, restart, previous, undo=None, back=None, old_files=()
     now = linked(paths.CURRENT)
     plan = {"to": target, "from": now, "restart": sorted(restart), "before": linked(paths.PREVIOUS), "previous": previous,
             "undo": undo or {}, "back": back, "remove": sorted((set(saved_system_files(now)) | set(old_files)) - set(wanted))}
+    if now and now != target:
+        note_services(box, now, units(plan["remove"]))
     os.sync()  # the version itself first
     files.write(paths.SWITCHING, json.dumps(plan), 0o600)
     paths.UNDO.unlink(missing_ok=True)  # it is in the plan now
@@ -142,6 +165,7 @@ def switch(box, plan):
         files.remove(paths.real(path))
     os.sync()
     services.apply(box, set(plan["restart"]))
+    start_noted(box, target)
     os.sync()
 
 

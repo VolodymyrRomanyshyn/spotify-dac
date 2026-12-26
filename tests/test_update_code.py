@@ -125,6 +125,18 @@ class VersionTests(unittest.TestCase):
             self.check()
         self.assertEqual(self.status()["checked_at"], 1000)
 
+    def test_a_folder_that_cannot_be_written_is_not_the_internet(self):
+        """After "sudo git pull", files of root are in the way."""
+        self.publish("second")
+        self.check()
+        head = self.clone / ".git/FETCH_HEAD"
+        head.chmod(0)
+        self.addCleanup(head.chmod, 0o644)
+        with self.assertRaises(ApiError) as refused:
+            self.check()
+        self.assertIn("cannot be updated", refused.exception.message)
+        self.assertNotIn("internet", refused.exception.message)
+
     def test_a_branch_that_is_gone_is_explained(self):
         self.git(self.clone, "checkout", "-q", "-b", "gone")
         with self.assertRaises(ApiError) as missing:

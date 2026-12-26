@@ -1,4 +1,5 @@
 """Where a version comes from: the project folder (a git clone), or the folder of an installed version."""
+import contextlib
 import hashlib
 import json
 import os
@@ -13,22 +14,31 @@ from .engine import SetupError
 
 PARTS = ("bin", "dac", "files", "radio", "web", "install.sh", "uninstall.sh", "config.example")  # what a version consists of
 VERSION_FILE = "version.json"
+TOO_LONG = "did not answer in"
+# what git says when it does not get through to GitHub
+NO_INTERNET = ("resolve host", "unable to access", "Could not connect", "onnection", "timed out", "early EOF", "RPC failed",
+               "read from remote repository", TOO_LONG)
 Version = namedtuple("Version", "id commit subject")
 
 
 def git(folder, *args, timeout=60):
-    """Runs git as the owner of the clone, so that root leaves no files behind there. SetupError with git's own words."""
-    command = ["git", "-C", str(folder), *args]
+    """SetupError with git's own words."""
+    return as_owner(folder, "git", "-C", str(folder), *args, timeout=timeout)
+
+
+def as_owner(folder, *command, timeout=60):
+    """Runs a program as the owner of the clone, so that root leaves no files behind there."""
+    command = list(command)
     owner = pwd.getpwuid(os.stat(folder).st_uid)
     if os.geteuid() == 0 and owner.pw_uid != 0:
         command = ["runuser", "-u", owner.pw_name, "--"] + command
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False,
-                              stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+                              stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C.UTF-8"})
     except FileNotFoundError:
-        raise SetupError("git is not installed.") from None
+        raise SetupError(f"{command[0]} is not installed.") from None
     except subprocess.TimeoutExpired:
-        raise SetupError(f"git did not answer in {timeout} s.") from None
+        raise SetupError(f"git {TOO_LONG} {timeout} s.") from None
     if done.returncode:
         raise SetupError("git: " + (done.stderr.strip() or done.stdout.strip() or "failed"))
     return done.stdout.rstrip("\n")
@@ -53,7 +63,9 @@ def fetch(folder, branch):
     except SetupError as err:
         if "couldn't find remote ref" in err.reason:
             raise SetupError(f'The branch "{branch}" is no longer on GitHub.') from None
-        raise SetupError("Could not reach GitHub. Check the internet connection.") from None
+        if any(text in err.reason for text in NO_INTERNET):
+            raise SetupError("Could not reach GitHub. Check the internet connection.") from None
+        raise SetupError("The project folder on the box cannot be updated. " + err.reason.splitlines()[-1], f"Look at it: git -C {folder} fetch") from None
     try:
         files.write(paths.CHECKED, f"{int(time.time())}\n")
     except OSError as err:
@@ -61,9 +73,37 @@ def fetch(folder, branch):
 
 
 def download(folder):
-    """The newest commit of the branch into the clone."""
+    """The newest commit of the branch into the clone. After a power cut in the middle, the next one repairs the clone first."""
     branch = branch_of(folder)
-    fetch(folder, branch)
+    if paths.DOWNLOADING.exists():
+        repair(folder, branch)
+        paths.DOWNLOADING.unlink()
+    if not git(folder, "status", "--porcelain", "--untracked-files=no"):  # else a repair would undo what somebody has changed there
+        with contextlib.suppress(OSError):  # it is only for a power cut
+            files.write(paths.DOWNLOADING, "")
+            os.sync()
+    try:
+        fetch(folder, branch)
+        merge(folder, branch)
+        os.sync()
+    finally:  # only a power cut leaves it
+        with contextlib.suppress(OSError):
+            paths.DOWNLOADING.unlink()
+
+
+def repair(folder, branch):
+    """Ends what was cut off. Going back to the old commit is not enough: files that only the new one has would stay, and git
+    does not write over a file that it does not know."""
+    as_owner(folder, "find", str(folder / ".git"), "-name", "*.lock", "-type", "f", "-delete")
+    try:
+        git(folder, "merge-base", "--is-ancestor", "HEAD", f"origin/{branch}")
+    except SetupError:  # the clone has commits of its own
+        git(folder, "reset", "-q", "--hard")
+    else:
+        git(folder, "reset", "-q", "--hard", f"origin/{branch}")
+
+
+def merge(folder, branch):
     try:
         git(folder, "merge", "-q", "--ff-only", f"origin/{branch}")
     except SetupError as err:

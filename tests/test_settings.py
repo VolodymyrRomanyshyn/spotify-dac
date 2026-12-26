@@ -75,6 +75,7 @@ class SettingsTests(unittest.TestCase):
     def test_the_example_can_be_used(self):
         given = settings.parse_answers((ROOT / "config.example").read_text())
         self.assertEqual(set(given) - set(settings.SETTINGS) - settings.ANSWERS, set())
+        self.assertEqual(settings.ANSWERS - set(given), set())
         settings.check(settings.complete(given, "pi"))
 
     def test_the_list_has_every_setting_that_is_used(self):
@@ -160,6 +161,7 @@ class PartsTests(unittest.TestCase):
             self.assertEqual(set(keys) - set(settings.SETTINGS) - {"SOLOIST_API_KEY"}, set())
         self.assertTrue(all((ROOT / "bin" / name).exists() for name in versions.PROGRAMS))
         self.assertTrue(all((ROOT / part).exists() for part in source.PARTS))
+        self.assertTrue(all((ROOT / f"files/systemd/{name}.service").exists() for name in services.USES))
 
     def test_the_case_waits_for_an_installation(self):
         fake = types.ModuleType("gpiod")
@@ -175,6 +177,12 @@ class PartsTests(unittest.TestCase):
                 fcntl.flock(handle, fcntl.LOCK_EX)
                 self.assertFalse(nespi.wait_for_setup(0, lock))
             self.assertTrue(nespi.wait_for_setup(0, lock))
+            with open(lock, "a") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # it was not kept
+            self.assertTrue(nespi.wait_for_setup(0, lock, keep=True))
+            with open(lock, "a") as handle, self.assertRaises(OSError):
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            nespi.held.pop().close()
 
     def test_the_screen_shows_the_step_that_runs(self):
         class Terminal(io.StringIO):

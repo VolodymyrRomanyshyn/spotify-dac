@@ -85,6 +85,14 @@ class ContractTests(unittest.TestCase):
             with self.subTest(path, body=body):
                 self.check(method, path, body, status, shape)
 
+    def test_as_many_stations_as_are_allowed(self):
+        """The app sends the whole list with every change. Through the web server, and through the helper."""
+        found = json.loads((HERE.parent / "radio/catalog-rmfon.json").read_text(encoding="utf-8"))
+        found = [{"id": f"s{n}", "name": f"Ż{n} " + item["name"][:50], "url": item["url"], "genre": item.get("description", ""),
+                  "logo": item.get("logo", ""), "fallback": item.get("fallback", [])} for n, item in enumerate((found * 200)[:200])]
+        got, answer, _ = self.ask("PUT", "/api/radio/stations", found)
+        self.assertEqual((got, len(answer.get("data", {}).get("stations", []))), (200, 200), answer.get("error"))
+
     def test_changes_are_kept(self):
         self.ask("POST", "/api/volume", {"percent": 33})
         self.ask("POST", "/api/config", {"DEVICE_NAME": "New name"})

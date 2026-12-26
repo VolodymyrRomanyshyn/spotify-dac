@@ -135,7 +135,10 @@ class Radio:
             choice.tries = 0
             choice.addresses = [choice.url] + [url for url in choice.addresses if url != choice.url]
         choice.phase, choice.played, choice.since = PLAYING, True, self._clock()
-        files.write(STATE_FILE, json.dumps({"station": choice.station, "url": choice.url, "addresses": choice.addresses}))
+        try:
+            files.write(STATE_FILE, json.dumps({"station": choice.station, "url": choice.url, "addresses": choice.addresses}))
+        except OSError as err:  # it plays; only a restart of the app or a drop would forget it
+            print(f"radio: cannot write {STATE_FILE}: {err}", flush=True)
         self._news.notify_all()
 
     def _no_answer(self, choice):
@@ -331,7 +334,7 @@ class Radio:
                     *lines, buffer = (buffer + data).split(b"\n")
                     for line in lines:
                         try:
-                            event = json.loads(line)
+                            event = json.loads(line.decode("utf-8", "replace"))  # some stations send titles in an old encoding
                         except ValueError:
                             continue
                         if isinstance(event, dict):

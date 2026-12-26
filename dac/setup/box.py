@@ -39,6 +39,7 @@ class Box:
         self.old_files = ()  # the system files that this version had until now
         self.new_packages = self.new_session = self.new_version = self.new_soloist = False
         self.reboot = self.switching = False
+        self.by_hand = False  # the user goes back to the version before
         self.changed_settings = set()
 
     def set_answers(self, given):
@@ -100,7 +101,8 @@ class Box:
         return number * float(os.environ.get("SPOTIFY_DAC_SECONDS", "1"))  # shorter in the tests
 
     def needs_internet(self):
-        return bool(Packages().needed(self) or Soloist().needed(self))
+        """Not for a newer Soloist: without it the present one stays."""
+        return bool(Packages().needed(self) or Soloist().needed(self) and not paths.SOLOIST.exists())
 
     def to_do(self, without=()):
         """[(step, what it will do)] for the steps that are not fine."""
@@ -115,7 +117,9 @@ class Box:
 
     def must_work(self):
         """The services whose failure means that this version is no good. One that did not run before is only told."""
-        running = [name for name in services.wanted(settings.current())[1] if not (name == "soloist" and self.reboot)]
+        # a service that is newer than the version the box went back to has no unit file any more
+        running = [name for name in services.wanted(settings.current())[1]
+                   if not (name == "soloist" and self.reboot) and (paths.UNITS / f"{name}.service").exists()]
         if not self.was_installed:
             return running
         for name in running:
@@ -132,7 +136,7 @@ class Box:
     def start_switch(self, target, restart, previous, **options):
         """From here on Ctrl-C would leave the box half switched."""
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-        plan = versions.prepare_switch(target, restart, previous, **options)
+        plan = versions.prepare_switch(self, target, restart, previous, **options)
         self.switching = True
         return plan
 
@@ -283,9 +287,9 @@ def go_back(box, plan, reason):
         restart.add("soloist")
     # whatever does not run now gets a new try
     restart |= set(services.USES) - set(services.working(box))
-    versions.switch(box, versions.prepare_switch(old, restart, plan["before"], back=reason, old_files=old_files))
+    versions.switch(box, versions.prepare_switch(box, old, restart, plan["before"], back=reason, old_files=old_files))
     services.check(box, box.must_work())
-    if old != bad:
+    if old != bad and not box.by_hand:  # "the version before" stays: it worked once, and it is the only one
         shutil.rmtree(versions.folder(bad), ignore_errors=True)
     return True
 
@@ -311,6 +315,7 @@ class Back(Step):
 def rollback(box):
     old, new = source.installed(), source.read_version(paths.PREVIOUS)
     box.note_active()
+    box.by_hand = True
     run = Run(box, old.commit if old else None, new.commit if new else None, "back")
     try:
         run_steps(box, [Back(), Check()], run.step)

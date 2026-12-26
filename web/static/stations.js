@@ -67,7 +67,7 @@ const stationsScreen = (function () {
   }
 
   // ---- one station: edit, move, delete ----
-  function indexOf(id) { return live.state.stations.findIndex(function (s) { return s.id === id; }); }
+  function indexOf(id) { return placeOf(id, live.state.stations); }
   function showActions(id) {
     const list = live.state.stations, index = indexOf(id);
     if (index < 0) return;
@@ -78,29 +78,32 @@ const stationsScreen = (function () {
       { label: "Delete", icon: "trash", danger: true, run() { remove(id); } },
     ]);
   }
-  async function save(list) {
-    try { await live.saveStations(list); return true; } catch (err) { toast(err.message, "bad"); return false; }
+  function placeOf(id, list) { return list.findIndex(function (s) { return s.id === id; }); }
+  // change(list): see live.saveStations()
+  async function save(change) {
+    try { await live.saveStations(change); return true; } catch (err) { toast(err.message, "bad"); return false; }
   }
   function move(id, step) {
-    const list = live.state.stations.slice(), index = indexOf(id), target = index + step;
-    if (index < 0 || target < 0 || target >= list.length) return;
-    list.splice(target, 0, list.splice(index, 1)[0]);
-    save(list);
+    save(function (list) {
+      const index = placeOf(id, list), target = index + step;
+      if (index < 0 || target < 0 || target >= list.length) return null;
+      list.splice(target, 0, list.splice(index, 1)[0]);
+      return list;
+    });
   }
   async function remove(id) {
     const station = live.state.stations[indexOf(id)];
     if (!station) return;
     if (!await confirmAction("Delete this station?", "\"" + station.name + "\" is removed from your station list.", "Delete", true)) return;
-    // the list can have changed while the question was open
-    if (indexOf(id) >= 0 && await save(live.state.stations.filter(function (s) { return s.id !== id; }))) toast("Deleted");
+    if (await save(function (list) { return placeOf(id, list) < 0 ? null : list.filter(function (s) { return s.id !== id; }); })) toast("Deleted");
   }
 
   // ---- add and edit ----
-  function uniqueId(name) {
+  function uniqueId(name, list) {
     const base = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "").slice(0, 50) || "station";
     let id = base;
-    for (let n = 2; indexOf(id) >= 0; n++) id = base + "-" + n;
+    for (let n = 2; placeOf(id, list) >= 0; n++) id = base + "-" + n;
     return id;
   }
   function editStation(id) {
@@ -123,10 +126,12 @@ const stationsScreen = (function () {
         };
         if (!record.name) throw new Error("Give the station a name.");
         if (!record.url) throw new Error("Enter the stream address.");
-        const list = live.state.stations.slice(), index = id === null ? -1 : indexOf(id);
-        record.id = index >= 0 ? id : uniqueId(record.name);
-        if (index >= 0) list[index] = record; else list.push(record);
-        await live.saveStations(list);
+        await live.saveStations(function (list) {
+          const index = id === null ? -1 : placeOf(id, list);
+          record.id = index >= 0 ? id : uniqueId(record.name, list);
+          if (index >= 0) list[index] = record; else list.push(record);
+          return list;
+        });
       },
     });
   }
@@ -138,20 +143,26 @@ const stationsScreen = (function () {
       drawReorder();
       return;
     }
-    const list = order;
-    const same = list.every(function (s, i) { return live.state.stations[i] && live.state.stations[i].id === s.id; });
+    const ids = order.map(function (s) { return s.id; });
     stopReorder();
-    if (!same) save(list);
+    save(function (list) {
+      // a station that was added meanwhile comes last
+      const at = function (s) { return ids.includes(s.id) ? ids.indexOf(s.id) : ids.length; };
+      const sorted = list.slice().sort(function (a, b) { return at(a) - at(b); });
+      return sorted.every(function (s, i) { return s === list[i]; }) ? null : sorted;
+    });
   }
   function stopReorder() {
     order = null;
     mineKey = null;
     setText(reorderButton, "Reorder");
+    mine.classList.remove("ordering");
     addButton.hidden = false;
     drawMine(live.state);
   }
   function drawReorder() {
     setText(reorderButton, "Done");
+    mine.classList.add("ordering");
     addButton.hidden = true;
     mine.replaceChildren(...order.map(function (station) {
       const row = el("div", "station");
@@ -235,8 +246,8 @@ const stationsScreen = (function () {
       text.append(stationThumb(found), rowText(found.name, found.description || found.source || " "));
       const add = textButton(found.added ? "Added" : "Add", async function () {
         add.disabled = true;
-        const record = { id: uniqueId(found.name), name: found.name, url: found.url, genre: found.description || "", logo: found.logo || "", fallback: found.fallback || [] };
-        if (await save(live.state.stations.concat([record]))) { setText(add, "Added"); toast(found.name + " is in your stations"); }
+        const record = { name: found.name, url: found.url, genre: found.description || "", logo: found.logo || "", fallback: found.fallback || [] };
+        if (await save(function (list) { return list.concat([Object.assign({ id: uniqueId(found.name, list) }, record)]); })) { setText(add, "Added"); toast(found.name + " is in your stations"); }
         else add.disabled = false;
       }, "btn small");
       add.setAttribute("aria-label", (found.added ? "Added: " : "Add ") + found.name);
@@ -264,5 +275,6 @@ const stationsScreen = (function () {
       if (finding) runSearch(); else live.loadStations();
     },
     hide() { if (order) stopReorder(); },
+    busy() { return !!order; },
   };
 })();

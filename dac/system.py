@@ -16,10 +16,16 @@ class ApiError(Exception):
         self.message = message
 
 
+def in_english():
+    """The environment for a program whose answer is read here: pactl, for example, translates "Volume" on a box in another language."""
+    return {**os.environ, "LC_ALL": "C.UTF-8"}
+
+
 def run(args, timeout=10):
-    """Run a command with an argument list (never a shell). Returns (returncode, stdout, stderr)."""
+    """Run a command with an argument list (never a shell). Returns (returncode, stdout, stderr), in English."""
     try:
-        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+                                   env=in_english(), start_new_session=True)
     except FileNotFoundError:
         raise ApiError(503, f"{args[0]} is not installed")
     with process:

@@ -140,7 +140,8 @@
     setText(brand.firstChild, device.name);
     if (current && screens[current.name].draw) screens[current.name].draw(live.state);
     // the box was updated while the app was open: take the new files, but not in the middle of something
-    if (filesVersion && device.version !== filesVersion && !document.querySelector("dialog[open]") && !updatesScreen.busy()) location.reload();
+    if (filesVersion && device.version !== filesVersion && !document.querySelector("dialog[open]") 
+      && !updatesScreen.busy() && !stationsScreen.busy() && !settingsScreen.busy()) location.reload();
     filesVersion = filesVersion || device.version;
   }
 

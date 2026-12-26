@@ -15,7 +15,7 @@ import time
 import traceback
 
 from . import apply, paths, settings
-from .system import ApiError
+from .system import ApiError, in_english
 
 CONNECT_TIMEOUT = 30          # seconds to wait for a network to accept the password
 FALLBACK_SECONDS = int(settings.SETTINGS["HOTSPOT_FALLBACK_SECONDS"].default)
@@ -63,6 +63,10 @@ class FakeWifi:
     @property
     def wifi(self):
         return self.current is not None
+
+    @property
+    def networks(self):
+        return [{"ssid": name, "psk": password} for name, password in self.saved.items()]
 
     def scan(self, rescan=True):
         self.calls.append("rescan" if rescan else "cached")
@@ -239,7 +243,7 @@ class NmcliWifi:
 
     def _run(self, args, timeout=60):
         try:
-            done = subprocess.run(["nmcli"] + args, capture_output=True, text=True, timeout=timeout, check=False)
+            done = subprocess.run(["nmcli"] + args, capture_output=True, text=True, timeout=timeout, check=False, env=in_english())
         except subprocess.TimeoutExpired:
             return 1, "timed out"
         return done.returncode, done.stdout if done.returncode == 0 else (done.stdout + done.stderr).strip()
@@ -267,10 +271,15 @@ class NmcliWifi:
         return parse_scan(out) if rc == 0 else []
 
     def connect(self, name, password):
-        connection = self._connection_for(name)
-        if connection:
+        known = self._profile_of(name)
+        if known:
             # a saved network: activate its own profile. "device wifi connect" would try to change the profile.
-            rc, _ = self._run(["connection", "up", "uuid", connection], timeout=CONNECT_TIMEOUT)
+            new = password if password and password != known["psk"] else None  # the router has another password now
+            if new and not self._set_password(known, new):
+                return False
+            rc, _ = self._run(["connection", "up", "uuid", known["uuid"]], timeout=CONNECT_TIMEOUT)
+            if rc != 0 and new and known["psk"]:
+                self._set_password(known, known["psk"])  # a mistyped one does not replace the one that is saved
             return rc == 0
         args = ["device", "wifi", "connect", name]
         if password:
@@ -278,10 +287,15 @@ class NmcliWifi:
         rc, _ = self._run(args, timeout=CONNECT_TIMEOUT)
         return rc == 0
 
+    def _set_password(self, connection, password):
+        key_mgmt = [] if connection["key_mgmt"] else ["802-11-wireless-security.key-mgmt", "wpa-psk"]
+        rc, _ = self._run(["connection", "modify", "uuid", connection["uuid"], *key_mgmt, "802-11-wireless-security.psk", password])
+        return rc == 0
+
     def forget(self, name):
-        connection = self._connection_for(name)
+        connection = self._profile_of(name)
         if connection:
-            self._run(["connection", "delete", "uuid", connection])
+            self._run(["connection", "delete", "uuid", connection["uuid"]])
 
     def start_hotspot(self):
         password = settings.hotspot_password()
@@ -296,9 +310,9 @@ class NmcliWifi:
     def stop_hotspot(self):
         self._run(["connection", "down", HOTSPOT_CON])
 
-    def _connection_for(self, ssid):
-        """The id of the NetworkManager connection that holds this Wi-Fi name, or None."""
-        return next((c["uuid"] for c in self.look().networks if c["ssid"] == ssid), None)
+    def _profile_of(self, ssid):
+        """The NetworkManager connection that holds this Wi-Fi name, or None."""
+        return next((c for c in self.look().networks if c["ssid"] == ssid), None)
 
     # one question each: look() is for more than one of them
     hotspot = property(lambda self: self.look().hotspot)
@@ -348,7 +362,8 @@ class FileStore:
     """Where the hotspot settings live on the Pi: HOTSPOT_ENABLED in the settings, the password in a file of its own."""
 
     def __init__(self):
-        self.request_start = self.changed = lambda: None  # the watch() of the helper puts itself here
+        self.request_start = lambda chosen=True: None  # the Watch of the helper puts itself here, and into the next one
+        self.changed = lambda: None
 
     def get_allowed(self):
         return settings.is_on("HOTSPOT_ENABLED")
@@ -428,7 +443,7 @@ class WifiService:
         self.store.set_password(password)
         if self.backend.hotspot:
             self.backend.stop_hotspot()
-            self.store.request_start()
+            self.store.request_start(chosen=False)
         return self.hotspot_status()
 
     def state(self):
@@ -464,22 +479,30 @@ class WifiService:
             raise ApiError(400, "Password must be 8 to 63 characters")
         if not secure:
             password = None
-        previous = self.backend.current
+        before = self.backend.look()
+        previous, hotspot_was_on = before.current, before.hotspot
+        was_saved = any(c["ssid"] == name for c in before.networks)  # not before.saved: that one leaves out the name of the box
         if self.backend.connect(name, password):
             if self.backend.hotspot:
                 self.backend.stop_hotspot()
             return {"ok": True, "current": name, "mode": "wifi", "hotspot": self.backend.hotspot}
         # the password was not accepted: go back to where we were
-        if previous and previous != name:
+        if not was_saved:
+            self.backend.forget(name)  # NetworkManager keeps the network with the wrong password, and the next try would use that one
+        if previous:  # also when it is this one: it has its old password again
             self.backend.connect(previous, None)
-        if self.backend.current is None:
+        if self.backend.current is None and (hotspot_was_on or not self.backend.ethernet) and self.allowed():
             self.backend.start_hotspot()
         return {
             "ok": False,
-            "error": "Password not accepted. Still on " + (self.backend.current or "the hotspot") + ".",
+            "error": "Password not accepted. " + self._still_on(),
             "current": self.backend.current,
             "hotspot": self.backend.hotspot,
         }
+
+    def _still_on(self):
+        look = self.backend.look()
+        return "Still on " + (look.current or ("the cable" if look.ethernet else "the hotspot" if look.hotspot else "nothing")) + "."
 
     def move(self, name, direction):
         """Priority: "up" makes a saved network more preferred, "down" less preferred."""
@@ -510,9 +533,7 @@ class WifiService:
             self.backend.connect(previous, self.backend.saved.get(previous))
         if from_hotspot and not self.backend.hotspot and self.backend.current is None:
             self.backend.start_hotspot()  # the try took the radio from the hotspot: the phone must find it again
-        still_on = self.backend.current or ("the hotspot" if self.backend.hotspot else "nothing")
-        return {"ok": False, "current": self.backend.current,
-                "error": "Could not connect to " + name + ". Still on " + still_on + "."}
+        return {"ok": False, "current": self.backend.current, "error": "Could not connect to " + name + ". " + self._still_on()}
 
     def forget(self, name):
         if not valid_name(name):
@@ -541,11 +562,12 @@ class Watcher:
         self.hotspot_was_on = False
         self.setup_page_used = lambda: None  # when somebody last used the setup page, on the same clock, or None
 
-    def ask_for_hotspot(self):
-        """The user wants the hotspot (the app, or the reset button). It stays on until a network is saved."""
+    def ask_for_hotspot(self, forced=True):
+        """The user wants the hotspot (the app, or the reset button). It stays on until a network is saved.
+        forced=False: it only starts again, and goes on looking for a saved network."""
         if not self.service.backend.hotspot:
             self.service.backend.start_hotspot()
-        self.forced = True
+        self.forced = forced
 
     def tick(self):
         backend = self.service.backend
@@ -619,13 +641,15 @@ class Watch:
         """busy: the lock around a change by the user. A tick in the middle of one would work against it."""
         self.service, self.watcher, self._busy, self._clock = service, watcher, busy, clock
         self._bell, self._asked, self._closed = threading.Event(), False, False
+        self._forced = True  # for the one that is asked for
         self._monitor, self._monitor_at = None, None
         self._last_error = None
         self._failed = False  # the hotspot did not start
         service.store.request_start, service.store.changed = self.ask, self._bell.set
 
-    def ask(self):
-        """The app wants the hotspot, now."""
+    def ask(self, chosen=True):
+        """The app wants the hotspot, now. chosen=False: it was on, and has a new password."""
+        self._forced = chosen or self.watcher.forced
         self._asked = True
         self._bell.set()
 
@@ -662,8 +686,9 @@ class Watch:
         allowed = self.service.allowed()
         self._listen(allowed)
         with self._busy:
-            if (hotspot_requested() or asked) and allowed:
-                self.watcher.ask_for_hotspot()
+            pressed = hotspot_requested()
+            if (pressed or asked) and allowed:
+                self.watcher.ask_for_hotspot(pressed or self._forced)
             mode = self.watcher.tick()
         # NetworkManager also tells what the hotspot itself did. When it does not start, that must not be a reason to try at once.
         self._failed = mode == "hotspot" and not self.watcher.hotspot_was_on

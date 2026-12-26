@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import wifi
-from .common import MAX_BODY, ApiError, Request, check_origin, host_of
+from .common import MAX_BODY, ApiError, Request, check_origin, host_of, length_of
 
 STATIC = Path(__file__).resolve().parents[2] / "web" / "static"
 HOTSPOT_ADDRESS = "10.42.0.1"
@@ -73,9 +73,7 @@ class CaptiveHandler(BaseHTTPRequestHandler):
             data = (STATIC / target.lstrip("/")).read_bytes()
             return self._send(200, data, mimetypes.guess_type(target)[0] or "application/octet-stream")
         try:
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
-                raise ApiError(413, "request body too large")
+            length = length_of(self.headers, MAX_BODY)
             body = self.rfile.read(length) if length else b""
             req = Request(method, path, self.headers, body)
             check_origin(req)

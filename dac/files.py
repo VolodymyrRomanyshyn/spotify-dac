@@ -42,6 +42,7 @@ def settings_lock():
     """Held around each read-change-write of the settings, by the app and by the setup."""
     paths.CONF.mkdir(parents=True, exist_ok=True)
     with open(paths.CONFIG.with_name("config.lock"), "a", encoding="utf-8") as handle:
+        os.fchmod(handle.fileno(), 0o600)  # who can read it can hold it
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
 

@@ -10,7 +10,9 @@ import ipaddress
 import json
 import mimetypes
 import socket
+import socketserver
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,8 +32,6 @@ IP_FREEBIND = 15  # Linux: listen at an address that the box does not have yet
 
 def decide(method, path):
     """What to answer on port 80. Returns ("file", path), ("api", None) or ("redirect", url)."""
-    if method == "GET" and path in ("/", SETUP_PAGE):
-        return ("file", SETUP_PAGE)
     if method == "GET" and path in SETUP_FILES:
         return ("file", path)
     if (method, path) in API_ROUTES:
@@ -64,6 +64,9 @@ class CaptiveHandler(BaseHTTPRequestHandler):
             return self._send(403, b"", "text/plain")  # somebody in another network of the box, who has not given a password
         path = urlsplit(self.path).path
         kind, target = decide(method, path)
+        # Every name leads here. A page of another website that is still open on the phone would otherwise be "the setup page itself".
+        if kind == "api" and urlsplit("//" + self.headers.get("Host", "")).hostname != self.connection.getsockname()[0]:
+            return self._json(403, {"ok": False, "error": f"Open http://{HOTSPOT_ADDRESS}"})
         if kind == "redirect":
             return self._send(302, b"", "text/plain", {"Location": target})
         if kind == "file":
@@ -106,7 +109,7 @@ class CaptiveServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.IPPROTO_IP, IP_FREEBIND, 1)
         except OSError:
             pass  # no Linux
-        super().server_bind()
+        socketserver.TCPServer.server_bind(self)  # that of HTTPServer asks the DNS for the name of the address, and may wait for long
 
     def server_activate(self):
         super().server_activate()
@@ -114,9 +117,17 @@ class CaptiveServer(ThreadingHTTPServer):
 
 
 def start():
-    """The server, or None when it cannot listen: the app itself works without it."""
-    try:
-        return CaptiveServer()
-    except OSError as err:
-        print(f"the setup page of the hotspot is not there: {err}", flush=True)
-        return None
+    """In a thread, until it works: the app itself does not wait for it."""
+    threading.Thread(target=_start, daemon=True).start()
+
+
+def _start(server=CaptiveServer, wait=30):
+    told = False
+    while True:
+        try:
+            return server()
+        except OSError as err:
+            if not told:
+                print(f"the setup page of the hotspot is not there yet: {err}", flush=True)
+                told = True
+            time.sleep(wait)

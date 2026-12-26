@@ -38,7 +38,7 @@ def check_host(req):
     except ValueError:
         pass
     own = re.escape(socket.gethostname().partition(".")[0].lower())
-    if not re.fullmatch(rf"localhost|{own}(-[0-9]+)?", host.partition(".")[0]):  # kitchen-2.local: another box is kitchen too
+    if host != "localhost" and not re.fullmatch(rf"{own}(-[0-9]+)?", host.partition(".")[0]):  # kitchen-2.local: another box is kitchen too
         raise ApiError(403, "Open the app with the name of the box, or with its number (its IP address)")
 
 

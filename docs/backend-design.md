@@ -360,3 +360,9 @@ What nobody notices, but should not be undone:
   Its own are the name of the box with any ending, `localhost`, and addresses in numbers.
 - The network is asked for with one `nmcli` for the list and one for the names, instead of up to 15. The first look of the Wi-Fi page does not
   wait for a new scan; the page starts one after that.
+- `dac-update` runs as root in `soloist.service`, but with the home folder of the user `soloist`. It sets its own, because `curl` takes orders
+  from a `.curlrc` there. The files of locks can be read by root only: who can read one can hold it.
+- A backup is made by root from folders of the user `soloist`, so no link in them is followed, and a backup with a file "in" a link is refused.
+
+Accepted: right after the update to this version, "previous" is one whose web server is root, and the button in the app can go back to
+it. That ends with the next update.

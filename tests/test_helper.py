@@ -19,10 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
-from dac import helper, paths, settings, system, takeover  # noqa: E402
+from dac import files, helper, paths, settings, system, takeover  # noqa: E402
 from dac.api import auth, common  # noqa: E402
 from dac.helper import actions  # noqa: E402
 from dac.helper import server  # noqa: E402
+from dac.setup import record  # noqa: E402
 from dac.system import ApiError  # noqa: E402
 
 
@@ -120,6 +121,10 @@ class ProgramTests(unittest.TestCase):
             root = Path(folder)
             (root / "etc/spotify-dac").mkdir(parents=True)
             (root / "etc/spotify-dac/config").write_text('DEVICE_NAME="Box"\nHOTSPOT_ENABLED="yes"\n')
+            for name in ("web.json", "web/key.pem"):  # as a version from before the helper writes them
+                path = root / "etc/spotify-dac" / name
+                path.parent.mkdir(exist_ok=True)
+                path.touch(0o600)
             env = {**os.environ, "SPOTIFY_DAC_ROOT": folder, "PATH": f"{ROOT / 'tests/fakebox/bin'}{os.pathsep}{os.environ['PATH']}"}
             process = subprocess.Popen([sys.executable, "-B", str(ROOT / "bin/dac-helper")], env=env)
             try:
@@ -127,6 +132,7 @@ class ProgramTests(unittest.TestCase):
                     network = helper.call("network")
                     self.assertEqual((network["mode"], network["current"], network["hotspot"]["allowed"]), ("wifi", "Home", True))
                     self.assertEqual(len(network["nearby"]), 3)
+                    self.assertEqual([stat.S_IMODE((root / "etc/spotify-dac" / name).stat().st_mode) for name in ("web.json", "web/key.pem")], [0o640] * 2)
                 process.terminate()
                 self.assertEqual(process.wait(5), 0)
             finally:
@@ -197,7 +203,7 @@ class WebsiteTests(unittest.TestCase):
     def test_a_website_that_takes_the_address_of_the_box(self):
         with unittest.mock.patch.object(common.socket, "gethostname", return_value="My-Box"):
             for host, right in (("my-box:8443", True), ("my-box.local:8443", True), ("MY-BOX.fritz.box", True), ("my-box-2.local", True),
-                                ("192.168.1.20:8443", True), ("[fe80::1]:8443", True), ("localhost:8443", True), ("127.0.0.1", True),
+                                ("192.168.1.20:8443", True), ("[fe80::1]:8443", True), ("localhost:8443", True), ("127.0.0.1", True), ("localhost.bad.example", False),
                                 ("bad.example:8443", False), ("not-my-box.local", False), ("my-box2.local", False), ("192.168.1.20.bad.example", False),
                                 ("", False)):
                 self.assertEqual(self.allowed(common.check_host, request(Host=host)), right, host)
@@ -238,6 +244,20 @@ class RootTests(unittest.TestCase):
         for name, text in self.UNITS.items():
             for path in re.findall(r"^EnvironmentFile=-?(.*)$", text, re.M):
                 self.assertTrue(path.startswith("/etc/spotify-dac/"), f"{name}: {path}")
+
+    def test_an_update_of_soloist_takes_no_orders_from_its_user(self):
+        """systemd starts it as root, with the home folder of the user "soloist"."""
+        text = (ROOT / "bin/dac-update").read_text()
+        self.assertLess(text.index("export HOME=/root"), text.index("CONFIG="))
+        self.assertEqual(re.findall(r"\bcurl (\S+)", re.sub(r"(?m)^\s*#.*", "", text)), ["--disable"])  # it must be the first option
+
+    def test_nobody_else_can_hold_a_lock(self):
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(paths, "LOCK", Path(folder) / "lock"), \
+                unittest.mock.patch.object(paths, "CONF", Path(folder)), unittest.mock.patch.object(paths, "CONFIG", Path(folder) / "config"):
+            for path, lock in ((paths.LOCK, record.take), (Path(folder) / "config.lock", files.settings_lock)):
+                path.touch(0o644)
+                with lock():
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
     def test_the_key_is_not_in_a_command_line(self):
         for name, text in self.UNITS.items():
@@ -285,6 +305,27 @@ class TakeoverTests(unittest.TestCase):
         self.new["radio"].unlink()  # the user stops it, and the web interface starts again
         takeover.take()
         self.assertNotIn("radio", self.taken())
+
+    def test_the_version_before_ran_again(self):
+        """It came back without give_back(), for example from a backup."""
+        self.old["mark"].touch()
+        takeover.take()
+        self.old["volume"].write_text('{"percent": 55}')
+        self.old["radio"].unlink()
+        later = time.time() + 5
+        os.utime(self.old["volume"], (later, later))
+        takeover.take()
+        self.assertEqual((self.new["volume"].read_text(), self.taken()), ('{"percent": 55}', {"volume", "mark"}))
+
+    def test_what_the_web_interface_wrote_can_be_anything(self):
+        self.new["radio"].parent.mkdir()
+        for radio in ("[" * 60000, '{"station": "x"}', '{"station": "x", "url": "u", "addresses": [1]}', "5"):
+            self.new["radio"].write_text(radio)
+            takeover.give_back()
+            self.assertFalse(self.old["radio"].exists(), radio[:50])
+        self.new["radio"].write_text('{"station": "x", "url": "u", "addresses": ["u"], "more": 1}')
+        takeover.give_back()
+        self.assertEqual(json.loads(self.old["radio"].read_text()), {"station": "x", "url": "u", "addresses": ["u"]})
 
     def test_files_of_another_time_are_left_alone(self):
         takeover.take()  # the version before has not run since the start of the box

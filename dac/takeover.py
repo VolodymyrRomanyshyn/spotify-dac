@@ -18,11 +18,16 @@ MOVED = ((paths.STATE / "volume.json", paths.APP_STATE / "volume.json"),
 
 def take():
     """At the start of the web interface: its files of the version before, when that one has run since the last boot."""
-    if MARK.exists() or not OLD_MARK.exists():
+    if not OLD_MARK.exists():
         return
+    if MARK.exists() and max(old.stat().st_mtime for old, _ in MOVED if old.exists()) <= MARK.stat().st_mtime:
+        return  # taken already, and the version before has written nothing since then
     for old, new in MOVED:
         with contextlib.suppress(OSError):
-            files.write(new, old.read_bytes())
+            if old.exists():
+                files.write(new, old.read_bytes())
+            else:
+                new.unlink(missing_ok=True)
 
 
 def give_back():
@@ -34,14 +39,15 @@ def give_back():
     if isinstance(percent, int) and 0 <= percent <= 100:
         files.write(MOVED[0][0], json.dumps({"percent": percent}))
         files.write(OLD_LEVEL, f"DEFAULT_VOLUME={percent}\n")
-    if isinstance(radio, dict):
-        files.write(MOVED[1][0], json.dumps(radio))
+    if _is_choice(radio):
+        files.write(MOVED[1][0], json.dumps({key: radio[key] for key in ("station", "url", "addresses")}))
     else:
         MOVED[1][0].unlink(missing_ok=True)
     if MARK.exists():
         files.write(OLD_MARK, "")
     for _, new in MOVED:
-        new.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # a folder, for example: it does no harm there
+            new.unlink()
 
 
 def forget():
@@ -51,9 +57,15 @@ def forget():
             path.unlink(missing_ok=True)
 
 
+def _is_choice(radio):
+    """What dac/sources/radio.py writes about the station that should play."""
+    return (isinstance(radio, dict) and all(isinstance(radio.get(key), str) for key in ("station", "url"))
+            and isinstance(radio.get("addresses"), list) and all(isinstance(url, str) for url in radio["addresses"]))
+
+
 def _read(path):
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
             return json.loads(handle.read(65536))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None

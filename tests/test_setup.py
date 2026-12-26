@@ -653,6 +653,9 @@ class GoingBack(FakeBox):
         self.assertIn("soloist", self.services())
 
 
+RADIO = '{"station": "%s", "url": "http://x/1", "addresses": ["http://x/1"]}'
+
+
 class VersionFromBeforeTheHelper(FakeBox):
     """The web interface was root then, had its files at other places, and there was a network watcher."""
 
@@ -683,7 +686,7 @@ class VersionFromBeforeTheHelper(FakeBox):
 
     def test_there_and_back(self):
         self.assertEqual(self.services(), {"soloist", "spotify-dac-web", "spotify-dac-netwatch", "spotify-dac-radio", "nespi-power", "spotify-dac-volume"})
-        (self.root / "run/spotify-dac-radio.json").write_text('{"station": "rock"}')
+        (self.root / "run/spotify-dac-radio.json").write_text(RADIO % "rock")
         (self.root / "run/spotify-dac-volume-started").touch()
         (self.state / "volume.json").write_text('{"percent": 25}')
         self.hook("systemctl restart spotify-dac-web", "(root / 'run/spotify-dac').mkdir()", "(root / 'run/spotify-dac/started').touch()")
@@ -693,11 +696,11 @@ class VersionFromBeforeTheHelper(FakeBox):
         self.assertEqual(self.services("enabled") & {"spotify-dac-helper", "spotify-dac-netwatch"}, {"spotify-dac-helper"})
         self.assertEqual(self.old_files(), {})  # the web interface has taken them, and later they would be wrong
 
-        self.start_web(started="", volume='{"percent": 62}', **{"radio.json": '{"station": "jazz"}'})
+        self.start_web(started="", volume='{"percent": 62}', **{"radio.json": RADIO % "jazz"})
         self.dac("rollback", "--yes")
         self.assertEqual(self.services() & {"spotify-dac-helper", "spotify-dac-netwatch", "spotify-dac-web"}, {"spotify-dac-netwatch", "spotify-dac-web"})
         self.assertFalse((self.root / "etc/systemd/system/spotify-dac-helper.service").exists())
-        self.assertEqual(self.old_files(), {"level": "DEFAULT_VOLUME=62\n", "volume": '{"percent": 62}', "radio": '{"station": "jazz"}', "mark": ""})
+        self.assertEqual(self.old_files(), {"level": "DEFAULT_VOLUME=62\n", "volume": '{"percent": 62}', "radio": RADIO % "jazz", "mark": ""})
         self.assertFalse((self.run_folder / "started").exists())  # so that the next update takes them again
         self.assertLess(self.calls().index("systemctl stop spotify-dac-web"), self.calls().index("systemctl restart spotify-dac-web"))
 
@@ -709,7 +712,7 @@ class VersionFromBeforeTheHelper(FakeBox):
         self.start_web(started="")
         (self.state / "app").mkdir(exist_ok=True)
         (self.state / "app/volume.json").symlink_to(secret)
-        (self.run_folder / "radio.json").write_text("no json")
+        (self.run_folder / "radio.json").mkdir()
         self.dac("rollback", "--yes")
         self.assertEqual(self.old_files(), {"mark": ""})
         self.assertEqual(secret.read_text(), '{"percent": 5}')

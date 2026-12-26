@@ -9,6 +9,11 @@
 #        dac-update --expired-hook   (ExecStopPost: react to exit code 10)
 set -uo pipefail
 
+# In soloist.service this runs as root, but systemd gives it the home folder of the user "soloist". curl would take orders from a
+# .curlrc there, and every program of that user can write one.
+export HOME=/root
+unset CURL_HOME XDG_CONFIG_HOME
+
 CONFIG=/etc/spotify-dac/config
 STATE_DIR=/var/lib/spotify-dac
 BIN=/usr/local/bin/soloist
@@ -137,7 +142,7 @@ update_soloist() {
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
 
-  if ! curl --fail --location --silent --show-error --connect-timeout 15 \
+  if ! curl --disable --fail --location --silent --show-error --connect-timeout 15 \
         --retry 3 --retry-delay 5 -o "$tmp/soloist.tar.gz" "$url"; then
     fail "Download failed ($url); keeping current build" "The download failed. Check the internet connection."
     return 1
@@ -226,6 +231,7 @@ update_apt() {
 if [ "$MODE" = if-missing ] && [ -x "$BIN" ]; then exit 0; fi
 
 exec 9>/run/spotify-dac-update.lock
+chmod 600 /run/spotify-dac-update.lock   # who can read it can hold it, and stop all updates
 flock -w 900 9 || { log "Another update is running; giving up"; exit 1; }
 
 rc=0

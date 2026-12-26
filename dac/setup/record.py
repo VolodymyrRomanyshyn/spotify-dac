@@ -93,6 +93,7 @@ def take():
     given = os.environ.pop("SPOTIFY_DAC_LOCK", "")
     handle = os.fdopen(int(given), "ab") if given else open(paths.LOCK, "ab")
     with handle:
+        os.fchmod(handle.fileno(), 0o600)  # who can read it can hold it, and the box would never update or switch off
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

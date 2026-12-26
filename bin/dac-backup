@@ -12,6 +12,7 @@ can be undone; "latest" never means one of those. The time in the names is UTC.
 """
 import argparse
 import contextlib
+import errno
 import fcntl
 import gzip
 import io
@@ -21,6 +22,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
@@ -34,6 +36,7 @@ STORE = "var/backups/spotify-dac"
 KEEP, KEEP_BEFORE_RESTORE = 5, 2
 NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore)?\.tar\.gz")
 MANIFEST = "manifest.json"
+MAX_FILE = 300_000_000  # the biggest one that we have is Soloist with some 30 MB
 UNFINISHED = ".unfinished"
 RESTORING = ".restoring"  # the backup that is being put back; after a power cut the next start of the box goes on with it
 
@@ -76,24 +79,56 @@ def run(*args):
 
 # ---------- making a backup ----------
 
-def files_below(folder):
-    """The folder, and everything in it, as names below ROOT. Sockets and the like are left out."""
-    yield folder
-    for base, folders, names in os.walk(ROOT / folder):
-        for name in sorted(folders) + sorted(names):
-            path = Path(base) / name
-            if path.is_symlink() or path.is_dir() or path.is_file():
-                yield str(path.relative_to(ROOT))
+def add_folder(tar, top):
+    """The folder and everything in it. Some of it belongs to the user "soloist", who can put a link in the place of a file or
+    folder at any moment. So everything is opened from the folder that is open already, and no link is followed."""
+    add(tar, top)
+    links = set()
+    for base, folders, names, handle in os.fwalk(ROOT / top):
+        base = os.path.relpath(base, ROOT)
+        if any(base == link or base.startswith(link + "/") for link in links):
+            continue  # it was a link when it was saved, and is a folder now
+        for leaf in sorted(folders) + sorted(names):
+            name = f"{base}/{leaf}"
+            if name == RECORD:
+                continue
+            try:
+                if add(tar, name, leaf, handle) == tarfile.SYMTYPE:
+                    links.add(name)
+            except FileNotFoundError:
+                pass  # a temporary file that is gone by now
 
 
-def add(tar, name):
-    info = tar.gettarinfo(str(ROOT / name), arcname=name)
-    if not info.isreg():
-        return tar.addfile(info)
-    # read first: Soloist may write to a file at this moment, and the size in the archive must be right
-    data = (ROOT / name).read_bytes()
-    info.size = len(data)
-    return tar.addfile(info, io.BytesIO(data))
+def add(tar, name, leaf=None, folder=None):
+    """One file, link or empty folder; leaf: its name in the open folder. Returns its kind. Sockets and the like are left out."""
+    leaf = leaf or ROOT / name
+    info, found, data = tarfile.TarInfo(name), os.lstat(leaf, dir_fd=folder), None
+    if stat.S_ISLNK(found.st_mode):
+        info.type, info.linkname = tarfile.SYMTYPE, os.readlink(leaf, dir_fd=folder)
+    elif stat.S_ISDIR(found.st_mode):
+        info.type = tarfile.DIRTYPE
+    elif stat.S_ISREG(found.st_mode):
+        try:
+            opened = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+        except OSError as err:
+            if err.errno == errno.ELOOP:
+                return None  # it has just become a link
+            raise
+        with os.fdopen(opened, "rb") as handle:
+            found = os.fstat(handle.fileno())
+            if not stat.S_ISREG(found.st_mode):
+                return None
+            if found.st_size > MAX_FILE:
+                say(f"Too big, left out: {name}")
+                return None
+            # read first: Soloist may write to a file at this moment, and the size in the archive must be right
+            data = handle.read(MAX_FILE)
+        info.size = len(data)
+    else:
+        return None
+    info.mode, info.uid, info.gid, info.mtime = stat.S_IMODE(found.st_mode), found.st_uid, found.st_gid, found.st_mtime
+    tar.addfile(info, None if data is None else io.BytesIO(data))
+    return info.type
 
 
 def there(name):
@@ -128,13 +163,7 @@ def make_backup(kind=""):
                 tar.addfile(info, io.BytesIO(text))
                 for folder in FOLDERS + WIFI:
                     if (ROOT / folder).is_dir():
-                        for name in files_below(folder):
-                            if name == RECORD:
-                                continue
-                            try:
-                                add(tar, name)
-                            except FileNotFoundError:
-                                pass  # a temporary file that is gone by now
+                        add_folder(tar, folder)
                 for name in FILES:
                     if there(name):
                         add(tar, name)
@@ -191,10 +220,13 @@ def read_backup(path):
         while whole.read(1 << 20):
             pass
     with tarfile.open(path, "r:gz") as tar:
-        manifest = None
+        manifest, links = None, set()
         for member in tar:
-            if not allowed(member.name):
+            # a file "in" a link would be written to where the link leads
+            if not allowed(member.name) or any(str(parent) in links for parent in (Path(member.name), *Path(member.name).parents)):
                 raise ValueError(f"unexpected file in the backup: {member.name}")
+            if member.issym():
+                links.add(member.name)
             if member.isreg():
                 handle = tar.extractfile(member)
                 if member.name == MANIFEST:
@@ -242,6 +274,7 @@ def take_lock(name, waiting):
     """Released when it is closed, or when this program ends."""
     (ROOT / "run").mkdir(exist_ok=True)
     lock = open(ROOT / "run" / name, "a", encoding="utf-8")
+    os.fchmod(lock.fileno(), 0o600)  # who can read it can hold it, and stop all backups and updates
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

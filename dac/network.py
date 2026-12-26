@@ -166,11 +166,16 @@ def parse_connections(text):
 
 
 def parse_profiles(text, count):
-    """[(ssid, password, key management)] from `nmcli -s -g <PROFILE_FIELDS> connection show uuid A uuid B`: a line for each
-    field, also for an empty one, and an empty line between two profiles."""
-    lines = ["".join(_split_escaped(line)) if "\\" in line else line for line in text.split("\n")]
-    lines += [""] * (4 * count - len(lines))
-    return [tuple(line.strip() for line in lines[4 * i:4 * i + 3]) for i in range(count)]
+    """[(ssid, password, key management)] from `nmcli -s -t -m multiline -f <PROFILE_FIELDS> connection show uuid A uuid B`. Each
+    line has the name of its field, because an open network has only the first one. None when it is not about "count" profiles."""
+    fields, found = PROFILE_FIELDS.split(","), []
+    for line in text.splitlines():
+        field, _, value = line.partition(":")
+        if field == fields[0]:
+            found.append(dict.fromkeys(fields, ""))
+        if field in fields and found:
+            found[-1][field] = value.strip()
+    return [tuple(profile.values()) for profile in found] if len(found) == count else None
 
 
 def hotspot_command(password, name):
@@ -247,12 +252,13 @@ class NmcliWifi:
         """(ssid, password, key management) of each. One question for all; one by one when one of them has just gone."""
         if not connections:
             return []
-        show = ["-s", "-g", PROFILE_FIELDS, "connection", "show"]
+        show = ["-s", "-t", "-m", "multiline", "-f", PROFILE_FIELDS, "connection", "show"]
         rc, out = self._run(show + [word for c in connections for word in ("uuid", c["uuid"])])
-        if rc == 0:
-            return parse_profiles(out, len(connections))
-        found = [self._run(show + ["uuid", c["uuid"]]) for c in connections]
-        return [parse_profiles(out if rc == 0 else "", 1)[0] for rc, out in found]
+        found = parse_profiles(out, len(connections)) if rc == 0 else None
+        if found is None:
+            single = [self._run(show + ["uuid", c["uuid"]]) for c in connections]
+            found = [(rc == 0 and parse_profiles(out, 1) or [("", "", "")])[0] for rc, out in single]
+        return found
 
     def scan(self, rescan=True):
         """Nearby networks. rescan=False uses the last scan, which is quick; a rescan can take several seconds."""
@@ -615,6 +621,7 @@ class Watch:
         self._bell, self._asked, self._closed = threading.Event(), False, False
         self._monitor, self._monitor_at = None, None
         self._last_error = None
+        self._failed = False  # the hotspot did not start
         service.store.request_start, service.store.changed = self.ask, self._bell.set
 
     def ask(self):
@@ -650,6 +657,7 @@ class Watch:
     def look(self):
         """One tick. Returns the seconds until the next one."""
         self._bell.clear()
+        self._failed = False
         asked, self._asked = self._asked, False
         allowed = self.service.allowed()
         self._listen(allowed)
@@ -657,8 +665,12 @@ class Watch:
             if (hotspot_requested() or asked) and allowed:
                 self.watcher.ask_for_hotspot()
             mode = self.watcher.tick()
+        # NetworkManager also tells what the hotspot itself did. When it does not start, that must not be a reason to try at once.
+        self._failed = mode == "hotspot" and not self.watcher.hotspot_was_on
+        if self._failed and not self._asked:
+            self._bell.clear()
         if mode == "disabled":
-            return 3600
+            return IDLE_SECONDS  # "sudo dac settings" can allow it, and tells nobody
         return IDLE_SECONDS if mode in ("ethernet", "wifi") and not self.watcher.hotspot_was_on else TICK_SECONDS
 
     def _listen(self, on):
@@ -683,4 +695,5 @@ class Watch:
     def _hear(self, process):
         with process:
             for _ in process.stdout:
-                self._bell.set()
+                if not self._failed:
+                    self._bell.set()

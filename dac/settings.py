@@ -306,6 +306,16 @@ def write_hotspot_password(password):
 FOR_THE_APP = 0o640  # root writes, and the user that runs Soloist and the web interface can read
 
 
+def closed_to_the_app():
+    """The files that only root can read, from a version whose web interface was root."""
+    return [path for path in (paths.PASSWORD, paths.CERTIFICATE_KEY) if path.exists() and path.stat().st_mode & 0o777 != FOR_THE_APP]
+
+
+def open_to_the_app():
+    for path in closed_to_the_app():
+        files.write(path, path.read_bytes(), FOR_THE_APP, group=paths.SOLOIST_USER)
+
+
 def write_secret(path, text):
     """None removes the file. Only root can read it; the key and the password of the app also the user that needs them."""
     if text is None:

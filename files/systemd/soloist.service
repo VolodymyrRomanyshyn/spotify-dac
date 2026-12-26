@@ -26,7 +26,7 @@ ExecStartPre=+/usr/local/sbin/dac-update --if-missing
 # The API key goes in through a pipe, because every user of the box can read the command line of a program.
 ExecStart=/bin/sh -c '[ -r /run/spotify-dac/level ] && read -r level < /run/spotify-dac/level && DEFAULT_VOLUME="$$level"; \
   case "$$DEFAULT_VOLUME" in [0-9]|[1-9][0-9]|100) ;; *) DEFAULT_VOLUME=25 ;; esac; \
-  echo "$$SOLOIST_API_KEY" | /usr/local/bin/soloist setup-api-key; unset SOLOIST_API_KEY; \
+  echo "$$SOLOIST_API_KEY" | /usr/local/bin/soloist setup-api-key || echo "The API key could not be saved. Soloist uses the one from before."; unset SOLOIST_API_KEY; \
   exec /usr/local/bin/soloist --device-name "$$DEVICE_NAME" --ws "127.0.0.1:$$SOLOIST_WS_PORT" --initial-volume "$$DEFAULT_VOLUME"'
 # exit code 10 = build expired -> fetch a new build, then Restart= brings it back
 ExecStopPost=+/usr/local/sbin/dac-update --expired-hook

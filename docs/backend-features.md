@@ -186,7 +186,7 @@ A stream that Spotify only holds open is shown as idle.
 - `bootstrap.sh`: one command from GitHub; gets git, clones or updates `~/spotify-dac` (owned by the user), runs the installer.
 - `install.sh`: up to about 25 questions, or an answers file; a summary to confirm; runs again safely with the old answers as defaults.
 - `uninstall.sh`: removes the parts; keeps settings, key and login unless `--purge`; packages stay.
-- **Special cases:** an empty key or password keeps the stored one. Works through `curl | sudo bash`. Old librespot services and
+- **Special cases:** an empty key or password keeps the stored one. Is started with `sudo bash -c "$(curl ...)"`: with `curl | sudo bash` no key would reach it (Debian 13). Old librespot services and
   a forced `/etc/asound.conf` are moved out of the way. Warns on another OS or 32 bit. Reboots only when the boot config changed.
 
 ## 3. The API

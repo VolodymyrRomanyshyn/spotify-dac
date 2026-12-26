@@ -22,7 +22,7 @@ Spotify's official headless client, [Spotify Soloist](https://developer.spotify.
 On a fresh Pi OS Lite, one command installs git, downloads the project and runs the installer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VolodymyrRomanyshyn/spotify-dac/main/bootstrap.sh | sudo bash
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/VolodymyrRomanyshyn/spotify-dac/main/bootstrap.sh)"
 ```
 
 To update later, use the app (Settings > Updates) or `sudo dac update`, see [Updates and going back](#updates-and-going-back).

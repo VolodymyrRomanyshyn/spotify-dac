@@ -230,8 +230,10 @@ update_apt() {
 # the start step (--if-missing) needs no lock when the binary is already there
 if [ "$MODE" = if-missing ] && [ -x "$BIN" ]; then exit 0; fi
 
+# who can read it can hold it, and stop all updates: so it is never there with other rights
+(umask 077; : >> /run/spotify-dac-update.lock)
+chmod 600 /run/spotify-dac-update.lock
 exec 9>/run/spotify-dac-update.lock
-chmod 600 /run/spotify-dac-update.lock   # who can read it can hold it, and stop all updates
 flock -w 900 9 || { log "Another update is running; giving up"; exit 1; }
 
 rc=0

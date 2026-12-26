@@ -608,7 +608,7 @@ class CaptiveRoutingTests(unittest.TestCase):
             self.assertEqual(self.ask(address, "/api/network/scan", "POST", Origin="https://bad.example"), 403)
             # while the hotspot is on, every name leads to the box: a page that is still open on the phone could use that
             self.assertEqual(self.ask(address, "/api/network/scan", "POST", Host="bad.example", Origin="http://bad.example"), 403)
-            self.assertEqual(self.ask(address, "/api/network", Host="bad.example"), 403)
+            self.assertEqual([self.ask(address, "/api/network", Host=host) for host in ("bad.example", "[")], [403, 403])
         call.assert_not_called()
 
     def test_anything_else_redirects_to_the_setup_page(self):

@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import wifi
-from .common import MAX_BODY, ApiError, Request, check_origin
+from .common import MAX_BODY, ApiError, Request, check_origin, host_of
 
 STATIC = Path(__file__).resolve().parents[2] / "web" / "static"
 HOTSPOT_ADDRESS = "10.42.0.1"
@@ -65,7 +65,7 @@ class CaptiveHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         kind, target = decide(method, path)
         # Every name leads here. A page of another website that is still open on the phone would otherwise be "the setup page itself".
-        if kind == "api" and urlsplit("//" + self.headers.get("Host", "")).hostname != self.connection.getsockname()[0]:
+        if kind == "api" and host_of(self.headers.get("Host")) != self.connection.getsockname()[0]:
             return self._json(403, {"ok": False, "error": f"Open http://{HOTSPOT_ADDRESS}"})
         if kind == "redirect":
             return self._send(302, b"", "text/plain", {"Location": target})

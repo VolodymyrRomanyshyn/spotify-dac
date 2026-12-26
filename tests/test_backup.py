@@ -86,9 +86,18 @@ class BackupTests(unittest.TestCase):
         os.mkfifo(state / "pipe")
         with open(state / "huge", "wb") as handle:
             handle.truncate(400_000_000)  # takes no room on the disk
-        self.assertIn("Too big", self.tool())
+        here = os.open(state, os.O_RDONLY)
+        for _ in range(6):  # deeper than a backup can be unpacked
+            os.mkdir("d" * 200, dir_fd=here)
+            here, before = os.open("d" * 200, os.O_RDONLY, dir_fd=here), here
+            os.close(before)
+        os.close(here)
+        said = self.tool()
+        self.assertIn("Too big", said)
+        self.assertIn("The name is too long", said)
         with tarfile.open(next((self.root / "var/backups/spotify-dac").glob("*.tar.gz"))) as tar:
             names = {name for name in tar.getnames() if name.startswith("var/lib/soloist/")}
+        names = {name for name in names if "ddd" not in name}
         self.assertEqual(names, {"var/lib/soloist/link", "var/lib/soloist/settings", "var/lib/soloist/settings/login"})
 
     def test_everything_comes_back(self):

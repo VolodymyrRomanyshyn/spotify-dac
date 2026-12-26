@@ -37,6 +37,8 @@ KEEP, KEEP_BEFORE_RESTORE = 5, 2
 NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore)?\.tar\.gz")
 MANIFEST = "manifest.json"
 MAX_FILE = 300_000_000  # the biggest one that we have is Soloist with some 30 MB
+MAX_NAME = 800          # with the folder that a backup is unpacked in, Linux allows 4096
+CHANGED = (errno.ELOOP, errno.ENXIO, errno.EAGAIN, errno.ENOTDIR)  # a file that has just become a link or a socket, or is locked
 UNFINISHED = ".unfinished"
 RESTORING = ".restoring"  # the backup that is being put back; after a power cut the next start of the box goes on with it
 
@@ -83,20 +85,28 @@ def add_folder(tar, top):
     """The folder and everything in it. Some of it belongs to the user "soloist", who can put a link in the place of a file or
     folder at any moment. So everything is opened from the folder that is open already, and no link is followed."""
     add(tar, top)
-    links = set()
+    saved = {top}
     for base, folders, names, handle in os.fwalk(ROOT / top):
         base = os.path.relpath(base, ROOT)
-        if any(base == link or base.startswith(link + "/") for link in links):
-            continue  # it was a link when it was saved, and is a folder now
+        if base not in saved:
+            folders.clear()
+            continue  # it was no folder when it was its turn, and is one now
         for leaf in sorted(folders) + sorted(names):
             name = f"{base}/{leaf}"
             if name == RECORD:
                 continue
+            if len(os.fsencode(name)) > MAX_NAME:
+                say(f"The name is too long, left out: {name[:100]}...")
+                continue
             try:
-                if add(tar, name, leaf, handle) == tarfile.SYMTYPE:
-                    links.add(name)
+                if add(tar, name, leaf, handle) == tarfile.DIRTYPE:
+                    saved.add(name)
             except FileNotFoundError:
                 pass  # a temporary file that is gone by now
+            except OSError as err:
+                if err.errno not in CHANGED:
+                    raise
+                say(f"Left out, it changed meanwhile: {name}")
 
 
 def add(tar, name, leaf=None, folder=None):
@@ -108,13 +118,7 @@ def add(tar, name, leaf=None, folder=None):
     elif stat.S_ISDIR(found.st_mode):
         info.type = tarfile.DIRTYPE
     elif stat.S_ISREG(found.st_mode):
-        try:
-            opened = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
-        except OSError as err:
-            if err.errno == errno.ELOOP:
-                return None  # it has just become a link
-            raise
-        with os.fdopen(opened, "rb") as handle:
+        with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder), "rb") as handle:
             found = os.fstat(handle.fileno())
             if not stat.S_ISREG(found.st_mode):
                 return None
@@ -220,13 +224,13 @@ def read_backup(path):
         while whole.read(1 << 20):
             pass
     with tarfile.open(path, "r:gz") as tar:
-        manifest, links = None, set()
+        manifest, others = None, set()
         for member in tar:
-            # a file "in" a link would be written to where the link leads
-            if not allowed(member.name) or any(str(parent) in links for parent in (Path(member.name), *Path(member.name).parents)):
+            # a file "in" a link would be written to where the link leads, and one in another file not at all
+            if not allowed(member.name) or any(str(parent) in others for parent in (Path(member.name), *Path(member.name).parents)):
                 raise ValueError(f"unexpected file in the backup: {member.name}")
-            if member.issym():
-                links.add(member.name)
+            if not member.isdir():
+                others.add(member.name)
             if member.isreg():
                 handle = tar.extractfile(member)
                 if member.name == MANIFEST:
@@ -273,8 +277,9 @@ def put_boot_file(new, target):
 def take_lock(name, waiting):
     """Released when it is closed, or when this program ends."""
     (ROOT / "run").mkdir(exist_ok=True)
-    lock = open(ROOT / "run" / name, "a", encoding="utf-8")
-    os.fchmod(lock.fileno(), 0o600)  # who can read it can hold it, and stop all backups and updates
+    # who can read it can hold it, and stop all backups and updates: so it is never there with other rights
+    lock = os.fdopen(os.open(ROOT / "run" / name, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8")
+    os.fchmod(lock.fileno(), 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

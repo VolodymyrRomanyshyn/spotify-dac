@@ -20,18 +20,26 @@ def as_text(value):
     return str(int(value))
 
 
+def host_of(address):
+    """The host in "host:port", or "" when it is none."""
+    try:
+        return urlsplit("//" + (address or "")).hostname or ""
+    except ValueError:
+        return ""
+
+
 def check_origin(req):
     """A browser sends requests of every page it has open, also of a bad one, to any address. It says in "Origin" which page
     it was, for everything that can change something. ApiError(403) when that is not the app itself."""
     origin = req.headers.get("Origin")
-    if origin is not None and urlsplit(origin).netloc.lower() != (req.headers.get("Host") or "").lower():
+    if origin is not None and origin.partition("://")[2].lower() != (req.headers.get("Host") or "").lower():
         raise ApiError(403, "This request came from another website")
 
 
 def check_host(req):
     """A bad website can give its own name the address of this box, and is then "the app itself" for the browser. So the box
     answers only to its own name, with any ending (kitchen, kitchen.local, kitchen.fritz.box), and to its number."""
-    host = urlsplit("//" + (req.headers.get("Host") or "")).hostname or ""
+    host = host_of(req.headers.get("Host"))
     try:
         ipaddress.ip_address(host)
         return

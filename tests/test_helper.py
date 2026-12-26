@@ -196,7 +196,7 @@ class WebsiteTests(unittest.TestCase):
 
     def test_a_change_from_another_website(self):
         for origin, right in (("https://box.local:8443", True), ("https://BOX.local:8443", True), (None, True), ("https://bad.example", False),
-                              ("https://box.local", False), ("https://box.local:8443.bad.example", False), ("null", False), ("", False)):
+                              ("https://box.local", False), ("https://box.local:8443.bad.example", False), ("null", False), ("", False), ("https://[", False), ("https://", False)):
             headers = {"Host": "box.local:8443", **({} if origin is None else {"Origin": origin})}
             self.assertEqual(self.allowed(common.check_origin, request(**headers)), right, origin)
 
@@ -204,7 +204,7 @@ class WebsiteTests(unittest.TestCase):
         with unittest.mock.patch.object(common.socket, "gethostname", return_value="My-Box"):
             for host, right in (("my-box:8443", True), ("my-box.local:8443", True), ("MY-BOX.fritz.box", True), ("my-box-2.local", True),
                                 ("192.168.1.20:8443", True), ("[fe80::1]:8443", True), ("localhost:8443", True), ("127.0.0.1", True), ("localhost.bad.example", False),
-                                ("bad.example:8443", False), ("not-my-box.local", False), ("my-box2.local", False), ("192.168.1.20.bad.example", False),
+                                ("bad.example:8443", False), ("not-my-box.local", False), ("my-box2.local", False), ("192.168.1.20.bad.example", False), ("[", False),
                                 ("", False)):
                 self.assertEqual(self.allowed(common.check_host, request(Host=host)), right, host)
 

@@ -12,7 +12,7 @@ from ..system import ApiError
 
 ANSWER_SECONDS = 300     # the longest is a check for a new Soloist (180) or the search for a network
 CONNECT_SECONDS = 8      # the helper restarts with every update; a request in that moment waits for it
-MOST_BYTES = 256 * 1024  # of one question or answer
+MOST_BYTES = 1024 * 1024  # of one question or answer; all stations, with letters written as \u017c, must fit
 GONE = "The helper of the app does not answer. Restart the box."
 
 

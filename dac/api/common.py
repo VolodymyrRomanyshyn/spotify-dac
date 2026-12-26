@@ -9,6 +9,7 @@ from ..sources import FEATURE_KEYS, feature_on, installed  # noqa: F401  for the
 from ..system import ApiError, run  # noqa: F401
 
 MAX_BODY = 16 * 1024
+MAX_STATIONS_BODY = 256 * 1024  # 200 stations of the catalogs are about 130 KB
 
 
 def as_text(value):
@@ -18,6 +19,16 @@ def as_text(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or isinstance(value, float) and not value.is_integer():
         return ""
     return str(int(value))
+
+
+def length_of(headers, most):
+    """The length of the body of a request."""
+    text = headers.get("Content-Length") or "0"
+    if not re.fullmatch(r"[0-9]{1,12}", text) or headers.get("Transfer-Encoding"):
+        raise ApiError(400, "the length of the body must be given")
+    if int(text) > most:
+        raise ApiError(413, "request body too large")
+    return int(text)
 
 
 def host_of(address):

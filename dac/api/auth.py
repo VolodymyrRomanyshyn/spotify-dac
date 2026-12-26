@@ -17,7 +17,7 @@ AUTH_FILE = paths.PASSWORD
 COOKIE = "spotify_dac_session"
 SESSION_SECONDS = 12 * 3600
 _lock = threading.Lock()
-_sessions = {}  # token -> expiry (monotonic seconds)
+_sessions = {}  # token -> (expiry in monotonic seconds, the hash of the password it was opened with)
 
 
 def settings():
@@ -56,29 +56,27 @@ def check_password(password, stored):
     return hmac.compare_digest(digest.hex(), digest_hex)
 
 
-def _new_session():
+def _new_session(password):
     token = secrets.token_urlsafe(32)
     with _lock:
         now = time.monotonic()
-        for key in [k for k, exp in _sessions.items() if exp < now]:
+        for key in [k for k, (expiry, _) in _sessions.items() if expiry < now]:
             del _sessions[key]
-        _sessions[token] = now + SESSION_SECONDS
+        _sessions[token] = now + SESSION_SECONDS, password
     return token
 
 
-def _session_valid(token):
-    if not token:
-        return False
+def _session_valid(token, password):
+    """A new password ends every session of the old one."""
     with _lock:
-        expiry = _sessions.get(token)
-        return expiry is not None and expiry >= time.monotonic()
+        expiry, opened_with = _sessions.get(token) or (0, None)
+        return expiry >= time.monotonic() and opened_with == password
 
 
 def is_authorized(req):
     """True when no password is set, or the request carries a valid session cookie."""
-    if not settings().get("use_password"):
-        return True
-    return _session_valid(req.cookie(COOKIE))
+    current = settings()
+    return not current.get("use_password") or _session_valid(req.cookie(COOKIE), current.get("password"))
 
 
 def login(req):
@@ -91,7 +89,7 @@ def login(req):
     if not isinstance(password, str) or not check_password(password, current.get("password", "")):
         time.sleep(1)  # slows down guessing
         raise ApiError(401, "Wrong password")
-    token = _new_session()
+    token = _new_session(current["password"])
     cookie = f"{COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_SECONDS}"
     return 200, {"password": True}, {"Set-Cookie": cookie}
 

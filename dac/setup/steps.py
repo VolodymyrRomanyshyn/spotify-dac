@@ -151,7 +151,9 @@ class Settings(Step):
     def password_text(box):
         """What web.json is to be; None when it stays."""
         use, password = box.answers.get("WEB_USE_PASSWORD"), box.answers.get("WEB_PASSWORD")
-        stored = json.loads(files.read(paths.PASSWORD) or "{}")
+        stored = auth.settings() if paths.PASSWORD.exists() else {}
+        if use == "yes" and not password and stored.get("broken"):
+            raise settings.SettingError("The stored password of the app cannot be read: type a new one")
         if use == "yes" and not password and stored.get("use_password") is False:
             raise settings.SettingError("The app needs a password: set WEB_PASSWORD too")
         if use == "no":

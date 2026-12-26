@@ -521,6 +521,22 @@ class RadioTests(PlayerCase):
         self.assertEqual(self.play("http://slow", "http://ok/2")[1], "http://ok/2")
         self.assertLess(time.monotonic() - started, 2)
 
+    def test_a_state_that_cannot_be_written(self):
+        """A full /run must not end the thread of the radio."""
+        with unittest.mock.patch.object(radio.files, "write", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.play("http://ok/1")[1], "http://ok/1")
+        self.assertIn("No space left", self.out.getvalue())
+        self.assertEqual(self.play("http://ok/2")[1], "http://ok/2")
+        self.assertTrue(radio.STATE_FILE.exists())
+
+    def test_a_title_in_an_old_encoding(self):
+        self.play("http://ok/1")
+        self.mpv.tell(event="property-change", id=1, name="media-title", data="Song 1")
+        self.is_soon(lambda: self.p.radio.now()["title"] == "Song 1")
+        for link in self.mpv._links:
+            link.sendall(b'{"event": "property-change", "id": 1, "name": "media-title", "data": "Mi\xb3o\xb6\xe6"}\n')
+        self.is_soon(lambda: self.p.radio.now()["title"].startswith("Mi"))
+
     def test_no_address_answers(self):
         with self.assertRaises(ApiError) as caught:
             self.play("http://bad", "http://bad2")
@@ -897,6 +913,18 @@ class SoundTests(unittest.TestCase):
         self.assertEqual((sound.plays(), sound.plays("shairport"), sound.plays("soloist"), len(changes)), (True, True, False, 1))
         sound.set_volume("shairport", 40)
         self.assertEqual(self.calls[-1], "set-sink-input-volume 12 40%")
+
+    def test_a_box_in_another_language(self):
+        """pactl translates what it says."""
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "pactl"
+            script.write_text("#!/bin/sh\n[ \"$LC_ALL\" = C.UTF-8 ] || { echo 'Ziel-Eingabe #12'; exit; }\ncat <<'END'\n" + self.INPUTS + "END\n")
+            script.chmod(0o755)
+            sound = audio.Sound(lambda: None)
+            with unittest.mock.patch.object(audio, "in_session", lambda *command: [str(script), *command[1:]]), \
+                    unittest.mock.patch.object(audio, "run", system.run), unittest.mock.patch.dict(os.environ, {"LC_ALL": "de_DE.UTF-8"}):
+                sound.look()
+        self.assertTrue(sound.plays("shairport"))
 
     def test_the_dac_is_set_up_when_it_appears(self):
         events = ("Event 'change' on client #1", "Event 'new' on sink #50", "Event 'new' on sink-input #12")

@@ -129,6 +129,72 @@ class SaveTests(unittest.TestCase):
             svc.save("", "12345678")
 
 
+    def test_after_a_wrong_password_nothing_starts_that_should_not(self):
+        for case, change in (("the cable", {"ethernet": True}), ("nothing", {})):
+            svc = self.service(**change)
+            svc.store = FakeStore(allowed=case == "the cable")
+            result = svc.save("Home-WiFi", "wrong-password")
+            self.assertEqual((result["error"], svc.backend.hotspot), (f"Password not accepted. Still on {case}.", False))
+
+
+class Router(wifi.NmcliWifi):
+    """The real nmcli code, with an nmcli that keeps the profile of a network also when its password was wrong."""
+
+    def __init__(self, right, **profiles):
+        self.right, self.profiles, self.active = right, dict(profiles), None
+
+    def _run(self, args, timeout=60):
+        line = " ".join(args)
+        if line == f"-t -f {wifi.CONNECTION_FIELDS} connection show":
+            return 0, "".join(f"{name}:{name}:802-11-wireless:0:{'activated' if name == self.active else ''}\n" for name in self.profiles)
+        if line.startswith("-s -t -m multiline"):
+            return 0, "".join(profile_text(name, self.profiles[name], "wpa-psk") for name in args if name in self.profiles)
+        if line.startswith("-t -f SSID"):
+            return 0, "Home:80:WPA2\n"
+        if line.startswith("device wifi connect"):
+            self.profiles[args[3]] = args[5]
+            return self._join(args[3])
+        if line.startswith("connection up"):
+            return self._join(args[-1])
+        if line.startswith("connection modify"):
+            self.profiles[args[3]] = args[args.index("802-11-wireless-security.psk") + 1]
+        if line.startswith("connection delete uuid"):
+            del self.profiles[args[-1]]
+        return 0, ""
+
+    def _join(self, name):
+        good = self.profiles[name] == self.right
+        self.active = name if good else None
+        return (0, "") if good else (4, "Secrets were required, but not provided")
+
+
+class PasswordTests(unittest.TestCase):
+    def setUp(self):
+        patch = unittest.mock.patch.object(wifi, "hotspot_name", lambda: "my-box")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def service(self, **profiles):
+        return wifi.WifiService(Router("right-one", **profiles), store=FakeStore(allowed=False))
+
+    def test_the_right_password_works_after_a_wrong_one(self):
+        svc = self.service()
+        self.assertFalse(svc.save("Home", "mistyped-1")["ok"])
+        self.assertEqual(svc.backend.profiles, {})  # else the box would try it for ever, and the next try too
+        self.assertTrue(svc.save("Home", "right-one")["ok"])
+        self.assertEqual(svc.backend.profiles, {"Home": "right-one"})
+
+    def test_a_saved_network_gets_a_new_password(self):
+        svc = self.service(Home="old-password")
+        self.assertTrue(svc.save("Home", "right-one")["ok"])
+        self.assertEqual(svc.backend.profiles, {"Home": "right-one"})
+
+    def test_a_mistyped_password_does_not_replace_the_saved_one(self):
+        svc = self.service(Home="right-one")
+        self.assertFalse(svc.save("Home", "mistyped-1")["ok"])
+        self.assertEqual(svc.backend.profiles, {"Home": "right-one"})
+
+
 class ForgetAndStateTests(unittest.TestCase):
     def test_forget_removes_a_saved_network(self):
         svc = wifi.WifiService(wifi.FakeWifi(saved={"Office": "office-pass"}))
@@ -174,7 +240,7 @@ class FakeStore:
     def set_password(self, password):
         self.password = password
 
-    def request_start(self):
+    def request_start(self, chosen=True):
         self.requests += 1
 
 
@@ -589,6 +655,8 @@ class CaptiveRoutingTests(unittest.TestCase):
             # while the hotspot is on, every name leads to the box: a page that is still open on the phone could use that
             self.assertEqual(self.ask(address, "/api/network/scan", "POST", Host="bad.example", Origin="http://bad.example"), 403)
             self.assertEqual([self.ask(address, "/api/network", Host=host) for host in ("bad.example", "[")], [403, 403])
+            lengths = {length: self.ask(address, "/api/network/scan", "POST", **{"Content-Length": length}) for length in ("-1", "-5", "abc", "99999")}
+            self.assertEqual(lengths, {"-1": 400, "-5": 400, "abc": 400, "99999": 413})
         call.assert_not_called()
 
     def test_anything_else_redirects_to_the_setup_page(self):
@@ -833,6 +901,20 @@ class WatchTests(unittest.TestCase):
             self.assertFalse((self.dir / "request").exists())
             self.backend.stop_hotspot()
             self.assertTrue(fakes.until(lambda: not self.watcher.forced))
+
+    def test_a_new_password_does_not_make_the_hotspot_stay(self):
+        """One that started by itself goes on looking for a saved network."""
+        self.backend.current = None
+        self.start()
+        self.assertTrue(fakes.until(lambda: self.backend.hotspot))
+        for forced in (False, True):
+            with self.busy:
+                self.watcher.forced = forced
+                self.watcher.service.set_hotspot_password("new-password-1")
+            starts = self.backend.calls.count("start_hotspot")
+            self.assertTrue(fakes.until(lambda: self.backend.calls.count("start_hotspot") > starts or self.backend.hotspot))
+            time.sleep(0.2)
+            self.assertEqual((self.backend.hotspot, self.watcher.forced), (True, forced))
 
     def test_a_hotspot_that_is_not_allowed(self):
         self.store.allowed, self.backend.hotspot = False, True

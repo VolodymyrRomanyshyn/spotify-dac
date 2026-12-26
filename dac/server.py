@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # so that this file can be started by its name
 
 from dac.api import auth, captive, config, events, hardware, leaving, playing, soloist, status, update, wifi  # noqa: E402
-from dac.api.common import MAX_BODY, ApiError, Request, check_host, check_origin, feature_on  # noqa: E402
+from dac.api.common import MAX_BODY, MAX_STATIONS_BODY, ApiError, Request, check_host, check_origin, feature_on, length_of  # noqa: E402
 from dac.player import player  # noqa: E402
 
 STATIC = HERE.parent / "web" / "static"
@@ -110,7 +110,7 @@ class Handler(BaseHTTPRequestHandler):
         if handler is None and (method, path) != EVENTS:
             return self._json(404, {"ok": False, "error": "no such endpoint"})
         try:
-            body = self._body()
+            body = self._body(method, path)
             req = Request(method, path, self.headers, body)
             req.query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             check_host(req)
@@ -156,13 +156,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:  # the answer has begun, so there is no other one
                 traceback.print_exc()
 
-    def _body(self):
-        text = self.headers.get("Content-Length") or "0"
-        if not re.fullmatch(r"[0-9]{1,12}", text) or self.headers.get("Transfer-Encoding"):
-            raise ApiError(400, "the length of the body must be given")
-        length = int(text)
-        if length > MAX_BODY:
-            raise ApiError(413, "request body too large")
+    def _body(self, method, path):
+        length = length_of(self.headers, MAX_STATIONS_BODY if (method, path) == ("PUT", "/api/radio/stations") else MAX_BODY)
         body = self.rfile.read(length) if length else b""
         self._unread = False
         return body

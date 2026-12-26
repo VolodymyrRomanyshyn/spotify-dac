@@ -37,8 +37,12 @@ class Box:
 
     def __init__(self):
         self.now, self.device, self.box = {"volume": 25, "spotify": dict(SONG)}, {"name": "Box"}, {"dac": {}, "api": {}}
-        self.reads, self.checks = 0, 0
-        self.feed = events.Feed({"now": self.read, "device": lambda: dict(self.device), "box": lambda: dict(self.box)}, self.check)
+        self.reads, self.box_reads, self.checks = 0, 0, 0
+        self.feed = events.Feed({"now": self.read, "device": lambda: dict(self.device), "box": self.read_box}, self.check)
+
+    def read_box(self):
+        self.box_reads += 1
+        return dict(self.box)
 
     def read(self):
         self.reads += 1
@@ -259,6 +263,30 @@ class ListeningTests(StreamCase):
         self.soon(lambda: all(page.of("now")[-1]["volume"] == 61 for page in pages))
         time.sleep(0.5)
         self.assertEqual((self.box.reads - reads, self.box.checks), (2, 1))  # at once, and when the sound card has settled
+
+    def test_the_sound_card_is_read_only_after_a_change(self):
+        page = self.page()
+        self.soon(lambda: page.of("status"))
+        reads = self.box.box_reads
+        for _ in range(3):  # Soloist answers its regular question
+            self.box.feed.ring()
+            time.sleep(0.15)
+        time.sleep(0.3)
+        self.assertEqual(self.box.box_reads, reads)
+        self.box.box["dac"] = {"rate": 48000}
+        self.box.change(volume=67)
+        self.soon(lambda: page.of("box")[-1]["dac"] == {"rate": 48000}, 1)
+        self.assertEqual(self.box.box_reads, reads + 1)
+
+    def test_the_regular_look_comes_also_when_it_rings_all_the_time(self):
+        self.patch(events, "LOOK_SECONDS", 0.3)
+        page = self.page()
+        self.soon(lambda: page.of("box"))
+        self.box.box["dac"] = {"rate": 48000}
+        for _ in range(50):
+            self.box.feed.ring()
+            time.sleep(0.02)
+        self.assertEqual(page.of("box")[-1]["dac"], {"rate": 48000})
 
     def test_what_nobody_tells_is_seen_too(self):
         self.patch(events, "LOOK_SECONDS", 0.2)

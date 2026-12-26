@@ -24,7 +24,7 @@ from .common import ApiError
 MOST_LISTENERS = 8      # each one has a thread
 JOIN_SECONDS = 0.2      # fast changes (a finger on a slider) come together
 SETTLE_SECONDS = 3      # after a change, one more look: the sound card follows its source a moment later
-LOOK_SECONDS = 30       # what nobody tells: a service that was stopped by hand, settings that were changed in a terminal
+LOOK_SECONDS = 60       # what nobody tells: a service that was stopped by hand, settings that were changed in a terminal
 STATUS_SECONDS = 300    # the status runs several programs, which costs more than all the rest
 NEW_STATUS_SECONDS = 60 # for a page that opens
 PING_SECONDS = 15
@@ -33,6 +33,7 @@ LOST_SECONDS = 30       # until a phone that is gone without a word counts as go
 JUMP_MS = 1500          # the page moves the position of the song by itself; it is told only when that is wrong
 
 ORDER = ("now", "device", "status", "box")  # "box" after "status", which may be older
+QUICK = ("now", "device")  # read whenever something may have changed. The sound card takes as long as both, and only follows them
 
 
 def same(old, new, seconds):
@@ -101,7 +102,7 @@ class Feed:
     """Reads the state once for all listeners."""
 
     def __init__(self, parts, read_status, clock=time.monotonic):
-        """parts: {name: a function that returns its state}, all quick. read_status(): takes longer."""
+        """parts: {name: a function that returns its state}. read_status(): takes much longer than these."""
         self._parts, self._read_status, self._clock = parts, read_status, clock
         self._lock = threading.Lock()      # around the fields, never around reading
         self._looking = threading.Lock()   # one look at a time
@@ -176,24 +177,29 @@ class Feed:
 
     def _follow(self):
         """While somebody listens."""
-        pause = LOOK_SECONDS
+        full = time.monotonic() + LOOK_SECONDS  # when everything is read again
         while True:
-            rang = self._bell.wait(pause)
+            self._bell.wait(max(0, full - time.monotonic()))
             self._bell.clear()
             with self._lock:
                 if self.closed or not self._listeners:
                     self._thread = None
                     return
-            self._look()
+            if time.monotonic() >= full:
+                self._look()
+                full = time.monotonic() + LOOK_SECONDS
+            elif self._look(QUICK):
+                full = min(full, time.monotonic() + SETTLE_SECONDS)
             self._check_status(STATUS_SECONDS)
-            pause = SETTLE_SECONDS if rang else LOOK_SECONDS
-            if rang:
-                time.sleep(JOIN_SECONDS)
+            time.sleep(JOIN_SECONDS)
 
-    def _look(self):
+    def _look(self, names=ORDER):
+        """Reads these parts, and tells what has changed. Returns whether something has."""
         with self._looking:
             changed = False
             for name, read in self._parts.items():
+                if name not in names:
+                    continue
                 found = self._try(name, read)
                 if found is None:
                     continue
@@ -206,6 +212,7 @@ class Feed:
                         changed = True
         if changed:
             self._ring_listeners()
+        return changed
 
     def _number(self, name):
         self._count += 1

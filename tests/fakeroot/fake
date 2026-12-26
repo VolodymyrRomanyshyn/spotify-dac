@@ -19,6 +19,12 @@ if starts "$FAKE/fail"; then echo "$me: this went wrong"; exit 1; fi
 
 unit() { basename "$1" .service; }
 known() { [ -f "$SPOTIFY_DAC_ROOT/etc/systemd/system/$1.service" ] || [ "$1" = shairport-sync ]; }
+# as ExecStopPost in soloist.service: the process that ends has run since the start of the box
+ended() {
+  if [ "$1" = soloist ] && [ -f "$FAKE/active/soloist" ] && [ -f "$SPOTIFY_DAC_ROOT/var/lib/spotify-dac/soloist.trial" ]; then
+    EXIT_STATUS=0 SERVICE_RESULT=success "$SPOTIFY_DAC_ROOT/usr/local/sbin/dac-update" --expired-hook
+  fi
+}
 start() {
   broken="$SPOTIFY_DAC_ROOT/opt/spotify-dac/current/bin/BROKEN"
   if [ -f "$broken" ] && grep -qx "$1" "$broken"; then rm -f "$FAKE/active/$1"; touch "$FAKE/failing/$1"
@@ -28,14 +34,15 @@ start() {
 case "$me" in
   systemctl)
     what="$1"; shift
+    [ "$what" = show ] && { echo "ExecMainStartTimestampMonotonic=1000"; echo "ExecMainExitTimestampMonotonic=9000000000"; exit 0; }
     for name in "$@"; do
       name="$(unit "$name")"
       case "$what $name" in
         *" --now"|*" --no-block") ;;
         "enable "*) known "$name" && touch "$FAKE/enabled/$name" ;;
         "disable "*) rm -f "$FAKE/enabled/$name"; case "$*" in *--now*) rm -f "$FAKE/active/$name" ;; esac ;;
-        "start "*|"restart "*) start "$name" || exit 5 ;;
-        "stop "*) rm -f "$FAKE/active/$name" "$FAKE/failing/$name" ;;
+        "start "*|"restart "*) ended "$name"; start "$name" || exit 5 ;;
+        "stop "*) ended "$name"; rm -f "$FAKE/active/$name" "$FAKE/failing/$name" ;;
         "is-enabled "*) if [ -f "$FAKE/enabled/$name" ]; then echo enabled; elif known "$name"; then echo disabled; exit 1; else echo not-found; exit 4; fi ;;
         "is-active "*) if [ -f "$FAKE/active/$name" ]; then echo active; elif [ -f "$FAKE/failing/$name" ]; then echo activating; exit 3; else echo inactive; exit 3; fi ;;
       esac

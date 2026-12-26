@@ -347,7 +347,8 @@ Different from the plan:
 - **`web.json` and the key of the certificate** can be read by the group `soloist`. When `web.json` is damaged or cannot be read, the app
   refuses everybody; before, that meant "no password".
 - For updates from, and going back to, a version before the helper there were a `spotify-dac-netwatch.service` that did nothing, and
-  `dac/takeover.py`. Both went with phase 5: no box has such a version any more.
+  `dac/takeover.py`. Both went with phase 5: rpi-2 has no such version any more. When rpi-1 moves, its level goes once to the default,
+  as after a start of the box, and a station that plays stops.
 
 What nobody notices, but should not be undone:
 

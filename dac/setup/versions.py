@@ -64,7 +64,9 @@ def clean_up():
             shutil.rmtree(path, ignore_errors=True)
     for name in ("web", "radio", "radio.new", "radio.old"):
         shutil.rmtree(paths.OPT / name, ignore_errors=True)
-    (paths.STATE / "volume.json").unlink(missing_ok=True)  # the level is in APP_STATE
+    # the web interface from before the versions would read them again after "dac rollback": an old level, and a station to start
+    for path in (paths.STATE / "volume.json", *(paths.RUN / f"spotify-dac-{name}" for name in ("radio.json", "level.env", "volume-started"))):
+        path.unlink(missing_ok=True)
 
 
 # ---------- its system files ----------

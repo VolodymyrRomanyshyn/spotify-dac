@@ -58,6 +58,7 @@ INSTALLED = paths.STATE / "soloist.installed"    # when
 ASKED = paths.STATE / "soloist.last-check"       # when the server was asked, also in vain
 TRIAL = paths.STATE / "soloist.trial"            # there while the new build has to show that it runs: what belongs to the one before
 APT_DONE = paths.STATE / "apt.last"
+BOOT_ID = paths.real("/proc/sys/kernel/random/boot_id")
 
 trigger = "manual"
 
@@ -244,6 +245,7 @@ class Update:
         if self.is_installed(mark=mark):
             return self.unchanged()
         refused_sha, _, refused_mark = read(REFUSED).partition(" ")
+        refused_too = refused_too or not self.there  # better than none
         if not refused_too and mark and mark == refused_mark:
             return self.unchanged("The newest Soloist build did not start here before; waiting for another one")
         with tempfile.TemporaryDirectory(prefix="dac-update-") as folder:
@@ -284,7 +286,7 @@ class Update:
                 raise Failure(f"New binary failed '--version' (missing libs? run: ldd {paths.SOLOIST}); keeping current build",
                               "The new version does not run on this device.")
             if self.there:
-                self.keep_the_one_before()
+                self.keep_the_one_before(sha, mark)
             else:
                 TRIAL.unlink(missing_ok=True)
             os.replace(new, paths.SOLOIST)
@@ -295,14 +297,15 @@ class Update:
         files.write(INSTALLED, f"{int(time.time())}\n")
         files.write(CHECK, "up-to-date\n")  # otherwise the app keeps offering this build
 
-    def keep_the_one_before(self):
+    def keep_the_one_before(self, sha, mark):
         """On the disk before the new build is."""
         trial = read_trial()
-        if trial is None or seconds_run() >= TRIAL_SECONDS or not PREVIOUS.exists():
+        if trial is None or (seconds_run(trial) or 0) >= TRIAL_SECONDS or not PREVIOUS.exists():
             trial = {path.name: read(path) for path in (SHA, MARK, INSTALLED)}
             same_file(paths.SOLOIST, PREVIOUS)
         # otherwise the present one has not shown yet that it runs: the one before it stays
-        files.write(TRIAL, json.dumps({**trial, "failures": 0, "to": self.after}))
+        files.write(TRIAL, json.dumps({**trial, "failures": 0, "to": self.after, "new": f"{sha} {mark}",
+                                       "boot": read(BOOT_ID), "since": uptime()}))
 
     def start(self):
         """Restarts Soloist. When the new build does not run, the one before comes back."""
@@ -341,23 +344,29 @@ def same_file(path, other):
     new.unlink(missing_ok=True)  # still there when both were the same file already
 
 
-def put_back():
-    """The build before the one on trial comes back, and the new one is not installed by itself again. The lock is held, and
-    Soloist is started by the caller. False: there is none, or it is too old to work."""
+def can_go_back():
+    """Not when there is none, or when it is too old to work."""
+    return PREVIOUS.exists() and age_days(PREVIOUS) < EXPIRY_DAYS
+
+
+def put_back(refuse=True):
+    """The build before the one on trial comes back. refuse: the new one is not installed by itself again. The lock is held, and
+    Soloist is started by the caller. False: nothing has changed. After a power cut it can be done again: the trial goes last."""
     trial = read_trial()
-    if trial is None or not PREVIOUS.exists() or age_days(PREVIOUS) >= EXPIRY_DAYS:
+    if trial is None or not can_go_back():
         return False
-    if read(MARK):
-        files.write(REFUSED, read(MARK) + "\n")
-    same_file(PREVIOUS, paths.SOLOIST)
+    if refuse:
+        files.write(REFUSED, trial["new"] + "\n")
     for path in (SHA, MARK, INSTALLED):
         if trial.get(path.name):
             files.write(path, trial[path.name] + "\n")
         else:
             path.unlink(missing_ok=True)
     CHECK.unlink(missing_ok=True)
+    same_file(PREVIOUS, paths.SOLOIST)
+    os.sync()
     TRIAL.unlink()
-    log(f"The new Soloist did not run. Back to {version()}")
+    log(f"Back to {version()}")
     return True
 
 
@@ -383,7 +392,10 @@ def soloist_ended():
         if trial is None:
             TRIAL.unlink(missing_ok=True)
             return
-        if seconds_run() >= TRIAL_SECONDS:
+        seconds = seconds_run(trial)
+        if seconds is None:
+            return  # the one before has ended, to make room for the new one
+        if seconds >= TRIAL_SECONDS:
             TRIAL.unlink()
             return
         if os.environ.get("SERVICE_RESULT", "success") == "success":
@@ -392,6 +404,9 @@ def soloist_ended():
         if trial["failures"] < TRIAL_FAILURES:
             files.write(TRIAL, json.dumps(trial))
             return
+        if not can_go_back():
+            TRIAL.unlink()
+            return
         fetch(tries=1)  # it may be the internet that is missing: then a Failure ends this here
         if put_back():
             update = Update(None)
@@ -399,12 +414,19 @@ def soloist_ended():
             update.record("failed", reason="The new version did not start on this device. The version before is back.")
 
 
-def seconds_run():
-    """How long Soloist runs, or has run until it ended."""
+def uptime():
+    """On the clock of systemd's timestamps."""
+    return time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
+def seconds_run(trial):
+    """How long the build on trial runs, or has run until it ended. None: it has not been started yet."""
     done = run("systemctl", "show", "-p", "ExecMainStartTimestampMonotonic", "-p", "ExecMainExitTimestampMonotonic", "soloist.service",
                stdout=subprocess.PIPE)
     start, end = (int((re.search(rb"%sTimestampMonotonic=(\d+)" % part, done.stdout) or [0, 0])[1]) for part in (b"Start", b"Exit"))
-    return ((end if end > start else time.monotonic() * 1e6) - start) / 1e6 if start else 0
+    if not start or trial["boot"] == read(BOOT_ID) and start <= trial["since"] * 1e6:
+        return None
+    return ((end if end > start else uptime() * 1e6) - start) / 1e6
 
 
 def update_soloist(lock, force):

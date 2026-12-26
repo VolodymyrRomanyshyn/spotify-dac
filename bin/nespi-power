@@ -218,6 +218,7 @@ class Controller:
         outputs = {(self.led_pin, self.enable_pin): gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)}
         self.outputs = gpiod.request_lines(self.chip, consumer="nespi-outputs", config=outputs)
         self.led = Led(self.outputs, self.led_pin)
+        take_the_note_back()  # only now: until the pin is held, the case may cut the power
         log(f"Ready (update_on_poweroff={self.update_on_poweroff}, reset={self.enable_reset})")
 
     def pressed(self, pin: int) -> bool:
@@ -311,13 +312,13 @@ def hold_power_only() -> None:
         consumer="nespi-hold",
         config={enable_pin: gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)},
     )
+    take_the_note_back()
     log(f"Safe shutdown off: GPIO {enable_pin} held high, switch and buttons ignored")
     while True:
         time.sleep(3600)
 
 
 def main() -> None:
-    take_the_note_back()
     try:
         if env_str("SAFE_SHUTDOWN", "yes") == "no":
             hold_power_only()

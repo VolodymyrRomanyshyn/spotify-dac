@@ -194,8 +194,13 @@
   open()[0].onerror();
   await pass(60000);
   is("a connection that is lost is not the end", live.absence().title, "Switching off");
-  await pass(3600000);
-  is("but not for ever", live.absence().title, "Switched off");
+  await pass(90000);
+  is("but not for ever", live.absence().title, "The box does not answer");
+  browser.hide(true);
+  await pass(600000);
+  browser.hide(false);
+  await pass(1000);
+  is("also when the page was hidden", live.absence().title, "The box does not answer");
   box.gone = false;
   await pass(3000);
   await say("leaving", "switching-off");

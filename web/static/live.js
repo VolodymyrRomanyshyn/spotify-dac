@@ -5,7 +5,8 @@
 const live = (function () {
   const FAST_MS = 5000, SLOW_MS = 10000, STATUS_MS = 300000, ANSWER_MS = 20000;
   const BACK_MS = 8000;         // a question to a box that restarts: one that got lost must not hold up the next for long
-  const APP_MS = 30000, RESTART_MS = 180000, OFF_MS = 3600000;  // a restart of the app, of the box, and switching off take less than this
+  const APP_MS = 30000, RESTART_MS = 180000;  // a restart of the app, and of the box, takes less than this
+  const LOST_MS = 120000;       // after this long without a word a box that was being switched off is probably off
   const GONE_MS = 2000;         // a box that does not answer has no work with it
   const SILENCE_MS = 40000;     // the box says something every 15 seconds; after this the connection is dead
   const RETRY_MS = 60000;       // until the next try, when the box has refused the connection
@@ -284,12 +285,13 @@ const live = (function () {
   // What the user is told while the box is not there: null, or {title, text} for the whole screen, or {line, bad} above the page.
   function absence() {
     const { online, leaving } = state, since = leaving ? Date.now() - leaving.at : 0;
-    // the connection may be lost for a while: only the box knows when it is off
-    if (leaving && leaving.what === "switching-off" && (online || since < OFF_MS)) {
-      return { title: "Switching off", text: "Updates that are due are installed first. That can take a few minutes.", busy: true };
+    if (leaving && leaving.what === "switching-off") {
+      // the connection may be lost for a while, or the page was hidden: only the box knows when it is off
+      return Date.now() - heardAt < LOST_MS ? { title: "Switching off", text: "Updates that are due are installed first. That can take a few minutes.", busy: true }
+        : { title: "The box does not answer", text: "It was being switched off. It is off when its light is off. This page comes back when the box is on again." };
     }
-    if (leaving && (leaving.what === "off" || leaving.what === "switching-off")) {
-      return { title: "Switched off", text: "Wait 10 seconds before you unplug it. This page comes back when the box is on again." };
+    if (leaving && leaving.what === "off") {
+      return { title: "Switched off", text: "Before you unplug it, wait until the light of the case is off (without a case: 10 seconds). This page comes back when the box is on again." };
     }
     if (leaving && leaving.what === "restart") {
       return since < RESTART_MS ? { title: "Restarting", text: "This takes about a minute. The page comes back by itself.", busy: true }

@@ -422,9 +422,9 @@ reach the Pi". Now the box says that it goes, and why, as the last message over 
 - systemd stops the web server before the message bus and the network, because it starts after them. So the message still gets out.
 - The page goes back to where it was as soon as the box answers. A form that was open is still there, with what was typed.
 - A connection that is lost while the box is being switched off does not mean "off": the updates may still run, and nobody should pull the
-  plug then.
+  plug then. After two minutes without a word the page says that the box does not answer, and to look at its light.
 - When `nespi-power` is restarted meanwhile (an installation does that) and the switch is on again, the box stays on. So it takes the note
-  back when it starts, and the page is free again.
+  back when it starts (after it holds the pin of the power), and the page is free again.
 - The web server gets 8 seconds to end (`TimeoutStopSec`), because Soloist is stopped only after it.
 - SIGUSR1 ends a web server that has not set up its handler yet, in its first second. systemd starts it again, and it reads the note.
 - A page that was hidden meanwhile has no connection, so it is not told.

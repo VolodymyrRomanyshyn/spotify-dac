@@ -1008,6 +1008,20 @@ class PowerSwitchTests(unittest.TestCase):
             program.Controller.power_off(box)
             self.assertEqual(calls, rest)
 
+    def test_the_pin_is_held_before_anything_else_happens(self):
+        for safe in ("yes", "no"):
+            program, calls = self.load(), []
+            program.Bias = program.Direction = program.Edge = program.Value = unittest.mock.Mock()
+            program.gpiod = unittest.mock.Mock()
+            program.gpiod.request_lines = lambda chip, consumer, config: calls.append(consumer)
+            program.Led, program.log = unittest.mock.Mock(), lambda text: None
+            program.take_the_note_back = lambda: calls.append("note")
+            program.Controller.run = lambda controller: None
+            program.time = types.SimpleNamespace(sleep=unittest.mock.Mock(side_effect=KeyboardInterrupt))
+            with unittest.mock.patch.dict(os.environ, {"SAFE_SHUTDOWN": safe}), contextlib.suppress(SystemExit):
+                program.main()
+            self.assertEqual(calls, ["nespi-buttons", "nespi-outputs", "note"] if safe == "yes" else ["nespi-hold", "note"])
+
     def test_the_station_is_forgotten_before_it_is_stopped(self):
         program = self.load()
         with tempfile.TemporaryDirectory() as folder:

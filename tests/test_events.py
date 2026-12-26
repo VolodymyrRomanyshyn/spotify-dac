@@ -509,7 +509,9 @@ class LeavingTests(StreamCase):
         page = self.page()
         self.soon(lambda: page.of("now"))
         self.box.feed.close(lambda: "restart")
-        self.assertEqual((page.of("leaving"), self.listeners()), (["restart"], 0))
+        self.assertEqual(self.listeners(), 0)
+        self.soon(lambda: page.ended)  # the page here reads in a thread of its own
+        self.assertEqual(page.of("leaving"), ["restart"])
         self.assertEqual(self.page().status, 503)
         link = http.client.HTTPConnection(*self.httpd.server_address, timeout=5)
         self.addCleanup(link.close)

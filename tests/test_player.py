@@ -327,8 +327,8 @@ class LevelTests(PlayerCase):
             self.phone.refuse["set_volume"] = "not now"
             self.p.set_volume(60)
             self.phone.refuse.clear()
-            tell = self.p.spotify.tell
-            self.p.spotify.tell = lambda *args, **more: (time.sleep(0.3), tell(*args, **more))
+            ask = self.p.spotify.ask  # the wait is before ask(): in it, the reports of Soloist would wait too
+            self.p.spotify.ask = lambda *args, **more: (time.sleep(0.3), ask(*args, **more))[1]
             retry = threading.Thread(target=self.p._tell_spotify)
             retry.start()
             time.sleep(0.05)
@@ -349,8 +349,8 @@ class LevelTests(PlayerCase):
 
     def test_a_slow_soloist(self):
         """It carries a level out later than ECHO_SECONDS."""
-        tell = self.p.spotify.tell
-        self.p.spotify.tell = lambda *args, **more: (time.sleep(0.4), tell(*args, **more))
+        ask = self.p.spotify.ask  # the wait is before ask(): in it, the reports of Soloist would wait too
+        self.p.spotify.ask = lambda *args, **more: (time.sleep(0.4), ask(*args, **more))[1]
         with unittest.mock.patch.object(player, "ECHO_SECONDS", 0.2):
             first = threading.Thread(target=self.p.set_volume, args=(60,))
             first.start()

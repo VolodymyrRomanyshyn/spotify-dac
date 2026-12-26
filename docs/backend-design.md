@@ -401,3 +401,7 @@ versions has these services and programs: the installer removes them there (`FOR
 them, so that `sudo dac rollback` can bring that installation back.
 
 Going back from here to the version before works. That one has `spotify-dac-volume.service`, which then stays off; its app sets the DAC too.
+
+Tested on rpi-2 (Pi 3B+): a build that cannot start, installed as from the app, was replaced after 13 seconds; installed as at power off,
+after its third failed start (65 seconds). A repeated check takes about 2 seconds, before it was the whole download of 14 MB. The station went
+on through an update, through going back, and through an update of Soloist.

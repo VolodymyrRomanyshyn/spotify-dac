@@ -52,9 +52,9 @@ Software of the box:
 
 Soloist:
 
-- Shown when Spotify is on. The check downloads the latest archive and compares it with the installed one. Builds expire
-  after 90 days.
-- An update counts as done only when Soloist runs again. The updater records it in `/var/lib/spotify-dac/soloist.update`.
+- Shown when Spotify is on. The check asks Spotify's server for the mark of the newest build, and downloads that build only when
+  it is another one, to show its version. Builds expire after 90 days.
+- An update counts as done only when Soloist runs again. When it does not, the build before comes back. The updater records it in `/var/lib/spotify-dac/soloist.update`.
 
 **Automatic updates:** Soloist after 1-89 days (`SOLOIST_UPDATE_AFTER_DAYS`), system packages after 0-365 days
 (`APT_UPGRADE_AFTER_DAYS`). When they run (at power off, at boot, never) is chosen in the installer. Without a case

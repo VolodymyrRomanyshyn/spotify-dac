@@ -8,7 +8,7 @@ bin/                        the programs of the box; /usr/local/sbin has links t
   dac                       the command: update, rollback, settings, status, uninstall
   dac-update                updates of Soloist and of the system packages
   dac-backup                backup and restore of the whole box
-  dac-status, dac-sink-volume
+  dac-status                how the box is doing, in the terminal
   dac-helper                the service that is root for the web server
   nespi-power, nespi-fan    the case
 dac/                        the backend, one Python package
@@ -25,8 +25,8 @@ dac/                        the backend, one Python package
   helper/                   what the web server asks root to do: actions.py is the whole list, server.py answers on a socket
   network.py                Wi-Fi, the hotspot, and what watches the network; this and the next three run in the helper
   apply.py                  makes the services follow a changed setting
-  updates.py, soloist.py    updates of the app and of Soloist
-  takeover.py               files of the web server from before it had its own folders; for updates and going back
+  updates.py, soloist.py    updates of the app and of Soloist, as the app shows them
+  updater.py                the program dac-update: Soloist and the system packages
   cli.py                    the command "dac"
   setup/                    installing, updating, going back, uninstalling
     steps.py                the 11 steps

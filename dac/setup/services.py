@@ -1,7 +1,7 @@
 """Which services run on this box, when they are restarted, and whether they work."""
 import time
 
-from .. import paths, settings, takeover
+from .. import paths, settings
 from . import source
 from .engine import SetupError
 
@@ -13,16 +13,14 @@ USES = {
     "nespi-power": (("bin/nespi-power",), ("GPIO_CHIP", "POWER_PIN", "RESET_PIN", "LED_PIN", "POWER_EN_PIN", "HOLD_SECONDS", "SYNC_SECONDS",
                                           "UPDATE_TIMEOUT_MINUTES", "ENABLE_RESET", "UPDATE_TRIGGER", "SAFE_SHUTDOWN", "SOLOIST_WS_PORT")),
     "spotify-dac-helper": ((ALL,), ("HOTSPOT_FALLBACK_SECONDS",)),
-    "spotify-dac-netwatch": ((), ()),  # only of a version from before the helper
-    "spotify-dac-web": ((ALL,), ("WEB_PORT",)),
-    # Nothing of its own version, so a station goes on during an update. After the web interface: one from before this service
-    # existed has its own mpv at the same socket, and would take the level of this one (100%) for a change by the user.
+    "spotify-dac-web": ((ALL,), ("WEB_PORT", "DAC_SINK_PATTERN")),
+    # Nothing of its own version, so a station goes on during an update. After the web interface: the one from before the versions has
+    # its own mpv at the same socket, and would take the level of this one (100%) for a change by the user.
     "spotify-dac-radio": ((), ()),
 }
 # how the messages call them
 NAMES = {"soloist": "Soloist (Spotify)", "nespi-fan": "The fan of the case", "nespi-power": "The power switch of the case",
-         "spotify-dac-radio": "The internet radio", "spotify-dac-netwatch": "The network watcher", "spotify-dac-helper": "The helper of the app", "spotify-dac-web": "The app"}
-VOLUME = "spotify-dac-volume"
+         "spotify-dac-radio": "The internet radio", "spotify-dac-helper": "The helper of the app", "spotify-dac-web": "The app"}
 AIRPLAY = "spotify-dac-airplay"  # runs only when the user turned it on: then it is restarted too
 AIRPLAY_FILES = ("files/airplay",)
 SOUND_FILES = ("/etc/pipewire/", "/etc/wireplumber/")
@@ -31,27 +29,18 @@ CHECK_SECONDS = 60
 STABLE_ROUNDS = 3  # a program that stops right after its start is running for a moment too
 
 
-def has_helper():
-    """The version to go back to may be one from before the helper."""
-    return (paths.UNITS / "spotify-dac-helper.service").exists()
-
-
 def wanted(values):
     """({service: starts with the box}, the services that run now)"""
     def yes(key):
         return values[key] == "yes"
 
     at_boot = values["UPDATE_TRIGGER"] == "boot"
-    helper = has_helper()
     enabled = {
         "soloist": yes("SPOTIFY_ENABLED"),
-        # a version from before this service may be the one to go back to
-        "spotify-dac-radio": yes("RADIO_ENABLED") and (paths.UNITS / "spotify-dac-radio.service").exists(),
-        VOLUME: True,
+        "spotify-dac-radio": yes("RADIO_ENABLED"),
         "spotify-dac-web": True,
         "spotify-dac-setup": True,
-        "spotify-dac-helper": helper,
-        "spotify-dac-netwatch": yes("HOTSPOT_ENABLED") and not helper,
+        "spotify-dac-helper": True,
         "nespi-power": values["CASE"] == "nespi",
         "nespi-fan": yes("FAN_ENABLED"),
         "spotify-dac-boot-update": at_boot and yes("SPOTIFY_ENABLED"),
@@ -120,8 +109,6 @@ def to_restart(old, new, changed_files, changed_settings):
             names.add(name)
     if any(path.startswith(SOUND_FILES) for path in changed_files):
         names |= {SOUND, "soloist", "spotify-dac-radio"}
-    if (SOUND in names or f"/etc/systemd/system/{VOLUME}.service" in changed_files or "DAC_SINK_PATTERN" in changed_settings):
-        names.add(VOLUME)
     if f"/etc/systemd/system/{AIRPLAY}.service" in changed_files or old and source.digest(old, AIRPLAY_FILES) != source.digest(new, AIRPLAY_FILES):
         names.add(AIRPLAY)
     return names
@@ -141,9 +128,6 @@ def apply(box, restart):
             run("systemctl", action, f"{name}.service")
             if action == "stop":  # one that did not end nicely is "failed" for systemd, until the box restarts
                 run("systemctl", "reset-failed", f"{name}.service")
-    if not has_helper() and takeover.MARK.exists():
-        run("systemctl", "stop", "spotify-dac-web.service")
-        takeover.give_back()
     running = wanted(values)[1]
     start = {name for name, action in todo if action == "start"}
     for name in USES:  # in this order
@@ -152,19 +136,26 @@ def apply(box, restart):
             run("systemctl", "restart", f"{name}.service")
     if AIRPLAY in restart:
         run("systemctl", "try-restart", f"{AIRPLAY}.service")
-    if VOLUME in restart and not box.reboot:
-        # a USB DAC that is switched off lets it wait for a minute: that is no reason to wait here
-        run("systemctl", "restart", "--no-block", f"{VOLUME}.service")
+
+
+def in_session(box, *command):
+    return ("runuser", "-u", paths.SOLOIST_USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{box.uid()}", *command)
 
 
 def restart_sound(box):
-    uid = box.uid()
-    session = ("runuser", "-u", paths.SOLOIST_USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "systemctl", "--user")
+    session = in_session(box, "systemctl", "--user")
     box.commands.run(*session, "enable", "pipewire.socket", "pipewire-pulse.socket", "wireplumber.service")
     box.commands.run(*session, "restart", "pipewire.service", "pipewire-pulse.service", "wireplumber.service")
 
 
 # ---------- does it work? ----------
+
+def sees_the_dac(box):
+    """Whether PipeWire has the DAC. The app sets it up (dac/audio.py), also when it is switched on later."""
+    pattern = settings.current()["DAC_SINK_PATTERN"]
+    sinks = box.commands.run(*in_session(box, "pactl", "list", "short", "sinks"), timeout=20)[1]
+    return any(line.split("\t")[1:2] and line.split("\t")[1].startswith(pattern) for line in sinks.splitlines())
+
 
 def working(box):
     return [name for name in USES if state(box, name, "is-active") == "active"]

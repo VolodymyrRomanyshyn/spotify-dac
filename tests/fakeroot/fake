@@ -51,6 +51,7 @@ case "$me" in
   userdel) rm -f "$FAKE/user" ;;
   loginctl) mkdir -p "$SPOTIFY_DAC_ROOT/var/lib/systemd/linger"
     case "$1" in enable-linger) touch "$SPOTIFY_DAC_ROOT/var/lib/systemd/linger/$2" ;; *) rm -f "$SPOTIFY_DAC_ROOT/var/lib/systemd/linger/$2" ;; esac ;;
+  runuser) case "$call" in *"pactl list short sinks"*) [ -f "$FAKE/no-dac" ] || printf '55\talsa_output.usb-Topping_E30-00.analog-stereo\tPipeWire\n56\talsa_output.platform-soc_sound.stereo\tPipeWire\n' ;; esac ;;
   uname) echo aarch64 ;;
   curl) case "$call" in *http_code*) if [ ! -f "$FAKE/active/spotify-dac-web" ]; then printf 000
       else case "$call" in */api/*) printf 401 ;; *) printf 200 ;; esac; fi ;; esac ;;

@@ -68,7 +68,7 @@ def main():
     if sys.argv[1:] == ["--check"]:  # every module is loaded by now: this version can start (the installer asks)
         return
     signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))  # so that "finally" runs
-    try:  # a version from before the helper writes them for root alone, also when it switches back to this one
+    try:  # the installation from before the versions has written them for root alone
         settings.open_to_the_app()
     except OSError as err:
         print(f"helper: the app may not be able to read its password: {err}", flush=True)

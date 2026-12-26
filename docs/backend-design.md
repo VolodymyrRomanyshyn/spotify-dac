@@ -1,7 +1,7 @@
 # The new backend and installer
 
-Status: **approved** (2026-12-24, all recommendations of section 11). Phases 0, 1, 2 and 3 are done. The rest is not
-built yet, and the structure below is the goal: today `files/` and `bin/` are still there. What there was before, and what is weak:
+Status: **approved** (2026-12-24, all recommendations of section 11). Phases 0 to 5 are done; rpi-1 has not
+moved yet (phase 6). How the folders really became is in [structure.md](structure.md): `files/` and `bin/` kept their names. What there was before, and what is weak:
 [backend-features.md](backend-features.md) (the numbers in brackets, like (5), are from its list).
 
 "Installation progress" is read in both ways: a new installation **process**, and a clear display of its **progress**.
@@ -259,8 +259,7 @@ What phase 1 does differently from the text above:
 What phase 3 does differently from the text above:
 
 - The remote control of `mpv` is the only way to change the radio: its level in PipeWire stays at 100%, and nothing reads it back.
-- `spotify-dac-volume.service` stays until phase 5, although the app now also sets the DAC to 100% when it appears. So going back to a
-  version before phase 3 needs nothing special.
+- `spotify-dac-volume.service` stayed until phase 5, although the app also sets the DAC to 100% when it appears.
 - The stations stay in `/etc/spotify-dac/radio.json`, see section 15.
 - The routes stay in `dac/api/`; `api/playing.py` has those of the player.
 - For 3 seconds after Spotify starts here, its own level is still answered with the saved one: Soloist reports that level like any other.
@@ -347,8 +346,8 @@ Different from the plan:
 - **The setup page of the hotspot is in the web server**, not in the helper: a page that strangers can reach should not be root.
 - **`web.json` and the key of the certificate** can be read by the group `soloist`. When `web.json` is damaged or cannot be read, the app
   refuses everybody; before, that meant "no password".
-- **`spotify-dac-netwatch.service` stays as a file that does nothing**, and `dac/takeover.py` moves the files of the web server between their
-  old and new places. Both are for updates from, and going back to, a version before the helper. They go when no box has one.
+- For updates from, and going back to, a version before the helper there were a `spotify-dac-netwatch.service` that did nothing, and
+  `dac/takeover.py`. Both went with phase 5: no box has such a version any more.
 
 What nobody notices, but should not be undone:
 
@@ -360,8 +359,8 @@ What nobody notices, but should not be undone:
   Its own are the name of the box with any ending, `localhost`, and addresses in numbers.
 - The network is asked for with one `nmcli` for the list and one for the names, instead of up to 15. The first look of the Wi-Fi page does not
   wait for a new scan; the page starts one after that.
-- `dac-update` runs as root in `soloist.service`, but with the home folder of the user `soloist`. It sets its own, because `curl` takes orders
-  from a `.curlrc` there. The files of locks can be read by root only: who can read one can hold it.
+- `dac-update` runs as root in `soloist.service`, but with the home folder of the user `soloist`. So it must be started with
+  `python3 -I`: otherwise Python loads what that user has put there. The files of locks can be read by root only: who can read one can hold it.
 - A backup is made by root from folders of the user `soloist`, so no link in them is followed, and a backup with a file "in" a link is refused.
 
 Accepted: right after the update to this version, "previous" is one whose web server is root, and the button in the app can go back to
@@ -377,3 +376,26 @@ Measured on rpi-2 (Pi 3B+), before and after phase 4:
 | NetworkManager | 2.0% | 0.06% |
 
 The iPhone does not save a password without a username. The sign-in page has one that nobody sees: the name of the box. The server ignores it.
+
+## 16. Phase 5: updates in Python, and cleaning up
+
+`dac/updater.py` is the program `dac-update`, with the same options, files and answers for the app as the Bash program before.
+
+- **A check is one small request.** Spotify's server tells the mark of its file (the `ETag`). The box saves the mark of the installed build
+  in `soloist.mark`, and downloads only a file with another mark. The first check after this update downloads once, because the mark is not
+  known yet. A build that is new is downloaded too, but once: only the program itself can tell its version.
+- **A new build is on trial until it has run for a minute** (`soloist.trial`). When it does not run after "Update" in the app, or stops three
+  times in its first minute after a start of the box, the build before comes back. The new one is remembered in `soloist.refused`: it is
+  not installed by itself again, but the next build is, and "Update" in the app may try it again. Without the internet nothing is judged,
+  and a build that is too old to work (90 days) does not come back.
+- **The age of a build is counted from the day it was built**, which its version tells, and no longer from the day it was installed: the
+  90 days count from there.
+- Starting and stopping Soloist does not start the updater any more, only the two cases that need it do.
+- The system packages wait up to 10 minutes for another `apt`, instead of failing.
+
+Gone: `dac-sink-volume` and `spotify-dac-volume.service` (the app sets the DAC), `dac/takeover.py` and the rest of
+`spotify-dac-netwatch.service`, and the rules for the reset button in `dac/api/`, which nothing used. An installation from before the
+versions has these services and programs: the installer removes them there (`FORMER` in `dac/setup/versions.py`). `dac-backup` still knows
+them, so that `sudo dac rollback` can bring that installation back.
+
+Going back from here to the version before works. That one has `spotify-dac-volume.service`, which then stays off; its app sets the DAC too.

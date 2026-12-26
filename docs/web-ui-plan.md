@@ -119,7 +119,7 @@ shows the command to run.
     (`sudo bash install.sh --config ...`) instead of changing them directly.
 
 ### 5. Status
-- Services: `soloist`, `nespi-power`, `nespi-fan`, `spotify-dac-volume`, `spotify-dac-web`.
+- Services: `soloist`, `nespi-power`, `nespi-fan`, `spotify-dac-web`.
 - Soloist: version, build age, "client expires in N days", login state.
 - DAC: card name, sink state, sample rate and format, sink volume.
 - Power and heat: throttling flags from `vcgencmd get_throttled`, CPU temperature.

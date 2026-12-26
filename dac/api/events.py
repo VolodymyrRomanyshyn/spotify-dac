@@ -5,6 +5,7 @@ The first message has the whole state. After it come only the parts that have re
     now       the answer of /api/now       status   the answer of /api/status, every 5 minutes
     device    the answer of /api/device    card     its part about the sound card
     soloist   its part about Soloist's connection
+    leaving   the box is about to be gone, and why: see leaving.py. null: it stays after all
     ping      nothing new for 15 seconds: the page knows by it that the box is still there
 
 The id of a message is the time of the box in milliseconds when this was read: a page sees by it that a message comes late.
@@ -34,10 +35,11 @@ NEW_STATUS_SECONDS = 60 # for a page that opens
 BAD_STATUS_SECONDS = 60 # while something is wrong, or the status could not be read
 PING_SECONDS = 15
 WRITE_SECONDS = 20      # for a page that does not read what it gets
+GOODBYE_SECONDS = 1     # for the last message; a page that does not take it is left
 LOST_SECONDS = 30       # until a phone that is gone without a word counts as gone
 JUMP_MS = 1500          # the page moves the position of the song by itself; it is told only when that is wrong
 
-ORDER = ("now", "device", "status", "soloist", "card")
+ORDER = ("leaving", "now", "device", "status", "soloist", "card")
 QUICK = ("now", "device", "soloist")  # read whenever something may have changed. The sound card takes as long as these, and follows them
 
 
@@ -80,13 +82,20 @@ class Listener:
             if not news and time.monotonic() >= ping:
                 news = [("ping", None, time.monotonic())]
             if news:
-                send("".join(f"id: {int(at * 1000)}\nevent: {name}\ndata: {json.dumps(value)}\n\n" for name, value, at in news).encode("utf-8"))
+                send(as_text(news))
                 ping = time.monotonic() + PING_SECONDS
             ready = select.select([connection, self._bell], [], [], max(0, ping - time.monotonic()))[0]
             if connection in ready and has_left(connection):
                 return
             if self._bell in ready:
                 self._bell.recv(4096)
+        goodbye = [part for part in self._feed.news(self._seen) if part[0] == "leaving"]
+        if goodbye and allowed():
+            send(as_text(goodbye))
+
+
+def as_text(news):
+    return "".join(f"id: {int(at * 1000)}\nevent: {name}\ndata: {json.dumps(value)}\n\n" for name, value, at in news).encode("utf-8")
 
 
 def has_left(connection):
@@ -141,11 +150,25 @@ class Feed:
             for listener in self._listeners:
                 listener.ring()
 
-    def close(self):
-        """The end of the web interface: every page is let go."""
+    def tell(self, name, value):
+        """Something that is not read, but known. A page that opens later gets it too. None: it is over."""
+        with self._lock:
+            if self._values.get(name, (None,))[0] == value:
+                return
+            self._values[name] = (value, time.monotonic())
+            self._number(name)
+        self._ring_listeners()
+
+    def close(self, why=None):
+        """The end of the web interface: every page is let go. why(): what they are told; asked only when there is a page."""
+        if why and self._listeners:
+            self.tell("leaving", why())
         self.closed = True
         self._bell.set()
         self._ring_listeners()
+        end = time.monotonic() + GOODBYE_SECONDS
+        while why and self._listeners and time.monotonic() < end:  # their threads end with the process
+            time.sleep(0.02)
 
     # ---------- the pages ----------
 

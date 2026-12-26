@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """RetroFlag NESPi Case+ power/reset/LED controller (libgpiod v2 API).
 
-Power switch OFF  -> LED blinks, run dac-update (when UPDATE_TRIGGER=poweroff), stop soloist, sync, remount all
+Power switch OFF  -> LED blinks, tell the app, run dac-update (when UPDATE_TRIGGER=poweroff), stop the services, sync, remount all
                      filesystems read-only, then drive POWER_EN low -> case cuts power.
 Reset button      -> quick press (released before 5s): LED blinks, then reboot.
                      Hold for 5s: LED goes solid and the device hotspot is requested
@@ -24,6 +24,8 @@ LOG_PREFIX = "[nespi-power]"
 UPDATER = "/usr/local/sbin/dac-update"
 SOLOIST_CTL = ["soloist", "ctl", "-w", "127.0.0.1:" + (os.environ.get("SOLOIST_WS_PORT") or "9090")]
 RADIO_STATE = "/run/spotify-dac/radio.json"
+LEAVING_FILE = "/run/spotify-dac-leaving"  # dac/paths.py: LEAVING
+WEB = "spotify-dac-web.service"
 SETUP_LOCK = "/run/spotify-dac-setup.lock"  # held while a version is installed
 
 
@@ -40,6 +42,31 @@ def env_str(name: str, default: str) -> str:
 
 def log(message: str) -> None:
     print(f"{LOG_PREFIX} {message}", flush=True)
+
+
+def note_for_the_app(text: str) -> bool:
+    """What the open pages say while the box is being switched off (dac/api/leaving.py). Nothing here may keep it from doing that."""
+    try:
+        with open(LEAVING_FILE, "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+        return True
+    except OSError as exc:
+        log(f"Cannot tell the app: {exc}")
+        return False
+
+
+def tell_the_app() -> None:
+    """There is a note, or no note any more."""
+    run_cmd(["systemctl", "kill", "--signal=SIGUSR1", "--kill-whom=main", WEB], timeout=5)
+
+
+def take_the_note_back() -> None:
+    """This program was restarted while it was switching the box off. If the switch is still off, it begins again."""
+    try:
+        os.remove(LEAVING_FILE)
+    except OSError:
+        return  # there is none, as nearly always
+    tell_the_app()
 
 
 def stop_playback() -> None:
@@ -191,6 +218,7 @@ class Controller:
         outputs = {(self.led_pin, self.enable_pin): gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)}
         self.outputs = gpiod.request_lines(self.chip, consumer="nespi-outputs", config=outputs)
         self.led = Led(self.outputs, self.led_pin)
+        take_the_note_back()  # only now: until the pin is held, the case may cut the power
         log(f"Ready (update_on_poweroff={self.update_on_poweroff}, reset={self.enable_reset})")
 
     def pressed(self, pin: int) -> bool:
@@ -198,6 +226,8 @@ class Controller:
 
     def power_off(self) -> None:
         self.led.blink(0.5)
+        if note_for_the_app("switching-off"):
+            tell_the_app()
         stop_playback()  # only once the switch has been held long enough to mean a real power off
         log("Waiting for an installation, if one is running")
         if not wait_for_setup(self.update_timeout):
@@ -208,8 +238,11 @@ class Controller:
         else:
             log("Updates on power off disabled")
 
-        log("Stopping soloist and syncing")
+        log("Stopping the services and syncing")
         self.led.blink(0.15)
+        # the end of the web server is what the open pages see as "switched off"
+        note_for_the_app("off")
+        run_cmd(["systemctl", "stop", WEB], timeout=12)  # its unit gives it 8 seconds
         run_cmd(["systemctl", "stop", "soloist.service"], timeout=20)
         run_cmd(["sync"], timeout=60)
         log("Remounting filesystems read-only, then cutting power")
@@ -279,6 +312,7 @@ def hold_power_only() -> None:
         consumer="nespi-hold",
         config={enable_pin: gpiod.LineSettings(direction=Direction.OUTPUT, output_value=Value.ACTIVE)},
     )
+    take_the_note_back()
     log(f"Safe shutdown off: GPIO {enable_pin} held high, switch and buttons ignored")
     while True:
         time.sleep(3600)

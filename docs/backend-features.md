@@ -139,7 +139,7 @@ A source that is not installed is not offered.
   `POWER_EN_PIN`, `HOLD_SECONDS`, `SYNC_SECONDS`, `ENABLE_RESET`, `FAN_*`, `GPIO_CHIP`, `POWEROFF_MODE`, `UPDATE_TIMEOUT_MINUTES`.
 - **Screen:** Settings > Case and pins.
 - **Special cases**
-  - Switch off, held for 1 s: LED blinks, only the source that plays is stopped, updates run (30 minutes at most), Soloist stops,
+  - Switch off, held for 1 s: LED blinks, only the source that plays is stopped, updates run (30 minutes at most), the app and Soloist stop,
     files are written, the card becomes read-only, power is cut. A short tap does nothing.
   - If the power is not cut, the box reboots.
   - Reset: a short press reboots; 5 s asks for the hotspot.

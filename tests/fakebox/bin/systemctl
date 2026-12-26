@@ -6,6 +6,7 @@ case "$*" in
   "stop spotify-dac-airplay"*) rm -f "$events" ;;
   *"show -p Id,UnitFileState,ActiveState"*)
     for unit in "$@"; do case $unit in *.service) printf 'Id=%s\nActiveState=active\nUnitFileState=enabled\n\n' "$unit" ;; esac; done ;;
+  "list-jobs"*) cat "$FAKEBOX/jobs" 2>/dev/null ;;
   *is-enabled*) echo enabled ;;
   *is-active*soloist-update*) echo inactive; exit 3 ;;
   *is-active*) echo active ;;

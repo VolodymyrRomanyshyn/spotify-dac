@@ -315,7 +315,7 @@ every 60. Now it opens one connection, `GET /api/events` (Server-Sent Events, `d
 | nothing changes | a short sign of life every 15 seconds. When it is missing for 40, the page knows that the box is gone |
 | the status | read every 5 minutes for all pages together, and every minute while something is wrong. So a warning may come up to 5 minutes late. The line of the sound card follows the music within 3 seconds. The Status page still asks every 10 seconds while it is open |
 | the session ends, or a password is set | the connection ends: at once after a sign-out, else within 15 seconds |
-| the server ends | it does not wait for the pages. They come back by themselves |
+| the server ends | it says why, and waits a second at most for the pages to take it (section 17). They come back by themselves |
 | the connection is refused (an older version, more than 8 pages) | the page asks every 5 or 10 seconds, and tries again once in a minute |
 
 `/api/now`, `/api/status` and `/api/device` stay: for the page after an action of the user, for the slow way, and for a page of
@@ -405,3 +405,30 @@ Going back from here to the version before works. That one has `spotify-dac-volu
 Tested on rpi-2 (Pi 3B+): a build that cannot start, installed as from the app, was replaced after 13 seconds; installed as at power off,
 after its third failed start (65 seconds). A repeated check takes about 2 seconds, before it was the whole download of 14 MB. The service of
 the station was not restarted by an update of the app, by going back, or by the broken builds.
+
+## 17. The box says goodbye
+
+Asked for after phase 5. When the box was switched off, an open page kept its buttons, and said "Spotify is not answering" and "Cannot
+reach the Pi". Now the box says that it goes, and why, as the last message over the connection of section 14 (`leaving`,
+`dac/api/leaving.py`).
+
+| | how the web server knows it | what the page shows |
+|---|---|---|
+| the switch of the case | `nespi-power` stops nothing until the power is cut, so it leaves a note (`/run/spotify-dac-leaving`) and sends SIGUSR1. Just before the end it writes "off" and stops the web server | the whole screen: "Switching off", and at the end "Switched off" |
+| a restart (the reset button, `reboot`), `poweroff` in a terminal | it is being stopped, and systemd tells what for (`systemctl list-jobs`) | the whole screen: "Restarting", and after 3 minutes that the box is not back yet; or "Switched off" |
+| only the app restarts (an update, a setting) | it is being stopped, and nothing else is | one calm line above the page, for 30 seconds |
+| the plug is pulled, the Wi-Fi is gone | nobody can tell it | "Cannot reach the Pi" as before |
+
+- systemd stops the web server before the message bus and the network, because it starts after them. So the message still gets out.
+- The page goes back to where it was as soon as the box answers. A form that was open is still there, with what was typed.
+- A connection that is lost while the box is being switched off does not mean "off": the updates may still run, and nobody should pull the
+  plug then. After two minutes without a word the page says that the box does not answer, and to look at its light.
+- When `nespi-power` is restarted meanwhile (an installation does that) and the switch is on again, the box stays on. So it takes the note
+  back when it starts (after it holds the pin of the power), and the page is free again.
+- The web server gets 8 seconds to end (`TimeoutStopSec`), because Soloist is stopped only after it.
+- SIGUSR1 ends a web server that has not set up its handler yet, in its first second. systemd starts it again, and it reads the note.
+- A page that was hidden meanwhile has no connection, so it is not told.
+
+Tested on rpi-2 with the user, who saw the right screens with the reset button and with the switch of the case. Switching off with no
+update due: the page was told 1 second after the switch, the web server ended in 0.2 seconds and Soloist in 0.15, and the card was read-only
+2.4 seconds after the switch. The sign-in worked after both starts.

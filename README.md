@@ -85,8 +85,8 @@ The case keeps the Pi powered until GPIO4 goes low. RetroFlag's own script is un
 after a normal shutdown the case's buttons end up in the wrong state, and their fix
 (`shutdown -r`) reboots and loses power during boot. Instead, `nespi-power` does:
 
-1. Switch **off** -> LED blinks slowly -> `dac-update` runs
-2. Soloist is stopped, `sync`, then all filesystems are remounted **read-only** (sysrq `u`)
+1. Switch **off** -> LED blinks slowly, an open app says so -> `dac-update` runs
+2. The app and Soloist are stopped, `sync`, then all filesystems are remounted **read-only** (sysrq `u`)
 3. GPIO4 is pulled low -> the case cuts power. The SD card is read-only by then, so it can't be corrupted.
 
 Reset button: the LED blinks fast for 5 s, then the Pi reboots.

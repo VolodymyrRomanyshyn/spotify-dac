@@ -4,6 +4,9 @@
 // every 5 seconds on the Playing screen and every 10 on the others.
 const live = (function () {
   const FAST_MS = 5000, SLOW_MS = 10000, STATUS_MS = 300000, ANSWER_MS = 20000;
+  const BACK_MS = 8000;         // a question to a box that restarts: one that got lost must not hold up the next for long
+  const APP_MS = 30000, RESTART_MS = 180000;  // a restart of the app, and of the box, takes less than this
+  const LOST_MS = 120000;       // after this long without a word a box that was being switched off is probably off
   const GONE_MS = 2000;         // a box that does not answer has no work with it
   const SILENCE_MS = 40000;     // the box says something every 15 seconds; after this the connection is dead
   const RETRY_MS = 60000;       // until the next try, when the box has refused the connection
@@ -19,6 +22,7 @@ const live = (function () {
     source: null,       // what the Playing screen shows; the user changes it, and it is what plays when the screen opens
     lastActive: null,   // the source that played last while the app was open
     status: null,       // the last answer of /api/status
+    leaving: null,      // {what, at}: the box has said that it goes (dac/api/leaving.py), and is not back yet
   };
   const listeners = [];
   let spotifyAt = 0;            // when the track position was read; it moves on by itself between answers
@@ -28,6 +32,7 @@ const live = (function () {
   let volumeTimer = null, volumeHeld = false;
   let lastStation = store.get("lastStation");
   let statusAt = 0, wasPlaying = null;
+  let leavingBy = null;         // the connection that said it
   let stream = null, told = false;  // the open connection, and whether it has said something
   let silence = null, retryAt = 0;
   let openedAt = 0, heardAt = -Infinity;
@@ -40,6 +45,7 @@ const live = (function () {
   // late: how long a message was on its way
   function take(now, late) {
     state.online = true;
+    if (stream === null || stream !== leavingBy) state.leaving = leavingBy = null;  // it is back
     state.features = now.features;
     state.spotify = now.spotify;
     state.radio = now.radio;
@@ -70,7 +76,12 @@ const live = (function () {
       const now = Date.now();
       retryAt = told && now - openedAt > 5000 ? 0 : now + (now - heardAt < RETRY_MS ? GONE_MS : RETRY_MS);
       hangUp();
-      refresh();
+      if (!state.leaving) return refresh();
+      retryAt = 0;
+      turn++;  // an answer that is still on its way does not mean that it is back
+      state.online = false;
+      changed();
+      schedule(GONE_MS);
     }
     function hear(name, use) {
       mine.addEventListener(name, function (event) {
@@ -92,6 +103,10 @@ const live = (function () {
     silence = setTimeout(lost, ANSWER_MS);
     mine.onerror = lost;
     hear("ping");
+    hear("leaving", function (what) {
+      state.leaving = what && { what, at: Date.now() };  // null: it stays after all
+      leavingBy = what && mine;
+    });
     hear("now", function (now, late) {
       // the user has just changed something: the page shows that already, and asks when it is done
       if (busy || timer !== null) return;
@@ -126,7 +141,7 @@ const live = (function () {
     timer = null;
     const asked = changes, mine = ++turn, start = Date.now();
     try {
-      const now = await api("/api/now", { timeout: ANSWER_MS });
+      const now = await api("/api/now", { timeout: state.leaving ? BACK_MS : ANSWER_MS });
       if (mine !== turn) return;
       state.online = true;
       if (busy || asked !== changes) { schedule(500); changed(); return; }
@@ -267,6 +282,25 @@ const live = (function () {
     return Math.min(now.duration_ms, (now.position_ms || 0) + moved);
   }
 
+  // What the user is told while the box is not there: null, or {title, text} for the whole screen, or {line, bad} above the page.
+  function absence() {
+    const { online, leaving } = state, since = leaving ? Date.now() - leaving.at : 0;
+    if (leaving && leaving.what === "switching-off") {
+      // the connection may be lost for a while, or the page was hidden: only the box knows when it is off
+      return Date.now() - heardAt < LOST_MS ? { title: "Switching off", text: "Updates that are due are installed first. That can take a few minutes.", busy: true }
+        : { title: "The box does not answer", text: "It was being switched off. It is off when its light is off. This page comes back when the box is on again." };
+    }
+    if (leaving && leaving.what === "off") {
+      return { title: "Switched off", text: "Before you unplug it, wait until the light of the case is off (without a case: 10 seconds). This page comes back when the box is on again." };
+    }
+    if (leaving && leaving.what === "restart") {
+      return since < RESTART_MS ? { title: "Restarting", text: "This takes about a minute. The page comes back by itself.", busy: true }
+        : { title: "The box is not back yet", text: "Look whether it has power and a network. This page keeps trying." };
+    }
+    if (online) return null;
+    return leaving && since < APP_MS ? { line: "The app is restarting..." } : { line: "Cannot reach the Pi. Trying again...", bad: true };
+  }
+
   // ---- actions ----
   // the page shows the new state at once; the box is asked again a moment after it has done the work
   async function act(work) {
@@ -363,12 +397,12 @@ const live = (function () {
   window.addEventListener("pageshow", function (event) { if (event.persisted && !stopped && !document.hidden) { showWhatPlays(); start(); } });
 
   return {
-    state, start, refresh, refreshStatus, loadStations, saveStations, playingSource, enabledSources, setSource, showWhatPlays, describe, position,
+    state, start, refresh, refreshStatus, loadStations, saveStations, playingSource, enabledSources, setSource, showWhatPlays, describe, position, absence,
     spotifyControl, playFromQueue, playStation, stopRadio, mainAction, setVolume,
     onChange(listener) { listeners.push(listener); },
     onDevice(listener) { deviceListeners.push(listener); },
     listening() { return !!stream; },
     setFast(on) { const was = fast; fast = on; if (on && !was && !stream) refresh(); },
-    stop() { stopped = true; hide(); },
+    stop() { stopped = true; state.leaving = leavingBy = null; hide(); },  // the box answers: it wants a password
   };
 })();

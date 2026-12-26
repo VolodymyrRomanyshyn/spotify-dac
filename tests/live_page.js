@@ -157,6 +157,78 @@
   is("and it is back", [live.state.online, open().length], [true, 1]);
   await say("now", now({}));
 
+  // the box restarts, and says so
+  await say("leaving", "restart");
+  is("a restart is told", live.absence().title, "Restarting");
+  browser.slow = 500;
+  live.refresh();  // an answer that is still on its way when the connection ends
+  open()[0].onerror();
+  nothing();
+  await pass(1500);
+  is("the page waits a moment", [browser.asked, live.absence().title], [[], "Restarting"]);
+  box.gone = true;
+  await pass(60000);
+  is("still away", [live.state.online, live.absence().title], [false, "Restarting"]);
+  await pass(150000);
+  is("too long", live.absence().title, "The box is not back yet");
+  box.gone = false;
+  await pass(3000);
+  is("back", [live.absence(), live.state.leaving, open().length], [null, null, 1]);
+  await say("now", now({}));
+
+  // the switch of the case: the box is still there for a while
+  await say("leaving", "switching-off");
+  await say("now", now({ volume: 20 }));
+  live.refresh();
+  await settle();
+  is("it is being switched off", [live.state.online, live.absence().title], [true, "Switching off"]);
+  browser.hide(true);
+  browser.hide(false);
+  await say("leaving", "switching-off");
+  await say("now", now({}));
+  is("also for a page that comes back", live.absence().title, "Switching off");
+  await say("leaving", null);
+  is("it stays after all", [live.absence(), live.state.leaving], [null, null]);
+  await say("leaving", "switching-off");
+  box.gone = true;
+  open()[0].onerror();
+  await pass(60000);
+  is("a connection that is lost is not the end", live.absence().title, "Switching off");
+  await pass(90000);
+  is("but not for ever", live.absence().title, "The box does not answer");
+  browser.hide(true);
+  await pass(600000);
+  browser.hide(false);
+  await pass(1000);
+  is("also when the page was hidden", live.absence().title, "The box does not answer");
+  box.gone = false;
+  await pass(3000);
+  await say("leaving", "switching-off");
+  await say("now", now({}));
+  await say("leaving", "off");
+  box.gone = true;
+  open()[0].onerror();
+  is("off", live.absence().title, "Switched off");
+  await pass(3600000);
+  is("an hour later", live.absence().title, "Switched off");
+  box.gone = false;
+  await pass(3000);
+  await say("now", now({}));
+  is("on again", [live.absence(), open().length], [null, 1]);
+
+  // only the app restarts
+  await say("leaving", "app");
+  is("nothing to see yet", live.absence(), null);
+  box.gone = true;
+  open()[0].onerror();
+  is("one calm line", live.absence(), { line: "The app is restarting..." });
+  await pass(31000);
+  is("too long for that", live.absence(), { line: "Cannot reach the Pi. Trying again...", bad: true });
+  box.gone = false;
+  await pass(3000);
+  await say("now", now({}));
+  is("and back", live.absence(), null);
+
   // another version on the box, which does not know the connection
   box.refuses = true;
   open()[0].onerror();
@@ -178,10 +250,12 @@
   await say("now", now({}));
 
   // the sign-in ends: the stream is closed, the question says 401, and the page stops
+  await say("leaving", "restart");
   box.locked = true;
   open()[0].onerror();
-  await settle();
+  await pass(3000);
   live.stop();
+  is("the sign-in form is not covered", [live.state.leaving, !!live.absence().title], [null, false]);
   nothing();
   await pass(100000);
   is("nothing without a sign-in", [browser.asked, open().length], [[], 0]);

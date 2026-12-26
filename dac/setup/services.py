@@ -139,6 +139,8 @@ def apply(box, restart):
         if action in ("enable", "disable", "stop"):
             box.screen.doing(f"{action} {name}")
             run("systemctl", action, f"{name}.service")
+            if action == "stop":  # one that did not end nicely is "failed" for systemd, until the box restarts
+                run("systemctl", "reset-failed", f"{name}.service")
     if not has_helper() and takeover.MARK.exists():
         run("systemctl", "stop", "spotify-dac-web.service")
         takeover.give_back()

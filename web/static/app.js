@@ -120,11 +120,17 @@
     document.querySelectorAll("dialog[open]").forEach(function (dialog) { dialog.close(); });
     const form = el("form", "signin");
     const password = field("Password", { type: "password", autocomplete: "current-password", required: "" });
+    // The box has only a password, but an iPhone does not save one without a username, and asks for it. Not "display: none":
+    // Safari does not look at a field that is not there.
+    const username = el("input", "for-passwords");
+    Object.entries({ type: "text", name: "username", autocomplete: "username", readonly: "", tabindex: "-1", "aria-hidden": "true" })
+      .forEach(function (pair) { username.setAttribute(pair[0], pair[1]); });
+    username.value = location.hostname.replace(/\.local$/, "");
     const error = el("p", "form-error");
     error.setAttribute("role", "alert");
     const submit = el("button", "btn main wide", "Sign in");
     submit.type = "submit";
-    form.append(icon("lock", 40), el("h1", "", store.get("deviceName") || "DAC"), password, showPassword([password]), submit, error);
+    form.append(icon("lock", 40), el("h1", "", store.get("deviceName") || "DAC"), username, password, showPassword([password]), submit, error);
     form.addEventListener("submit", async function (event) {
       event.preventDefault();
       if (submit.disabled) return;

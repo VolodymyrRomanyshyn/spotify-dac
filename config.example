@@ -12,8 +12,9 @@ RADIO_ENABLED="yes"
 AIRPLAY_ENABLED="no"
 
 # Wi-Fi hotspot with the name of the box: starts when there is no network, or by holding reset 5 s.
-# Off by default. The password is set in the installer or on the Wi-Fi page (never stored here).
+# Off by default. "yes" needs the password: 8-63 characters, no double quotes.
 HOTSPOT_ENABLED="no"
+HOTSPOT_PASSWORD=""                 # read from this file only; it can be changed on the Wi-Fi page
 HOTSPOT_FALLBACK_SECONDS="60"        # 60-300: seconds without any network before the hotspot starts
 
 # Sound card: usb = USB DAC (Topping E30 ...), hat = I2S/S-PDIF HAT (set the overlay)

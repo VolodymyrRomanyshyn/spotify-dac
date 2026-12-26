@@ -1009,10 +1009,11 @@ class PowerSwitchTests(unittest.TestCase):
         box = types.SimpleNamespace(led=unittest.mock.Mock(), outputs=unittest.mock.Mock(), update_on_poweroff=True,
                                     update_timeout=60, sync_seconds=3, enable_pin=4)
         program.log, program.sysrq = lambda text: None, lambda key: calls.append("sysrq " + key)
-        program.stop_playback, program.wait_for_setup = lambda: calls.append("silence"), lambda seconds: True
-        program.time, program.Value = types.SimpleNamespace(sleep=lambda seconds: None), types.SimpleNamespace(INACTIVE=0)
+        program.stop_playback, program.wait_for_setup = lambda: calls.append("silence"), lambda seconds, lock: calls.append("wait " + lock) or True
+        program.time, program.Value = types.SimpleNamespace(sleep=lambda seconds: None, monotonic=lambda: 0), types.SimpleNamespace(INACTIVE=0)
         tell = "systemctl kill --signal=SIGUSR1 --kill-whom=main spotify-dac-web.service"
-        rest = ["silence", "/usr/local/sbin/dac-update --trigger poweroff", "systemctl stop spotify-dac-web.service",
+        waits = ["wait /run/spotify-dac-setup.lock", "wait /run/spotify-dac-update.lock"]
+        rest = ["silence", *waits, "/usr/local/sbin/dac-update --trigger poweroff", "systemctl stop spotify-dac-web.service",
                 "systemctl stop soloist.service", "sync", "sysrq s", "sysrq u", "sysrq b"]
         with tempfile.TemporaryDirectory() as folder:
             note, notes = Path(folder) / "leaving", {}
@@ -1024,7 +1025,7 @@ class PowerSwitchTests(unittest.TestCase):
             program.run_cmd = run_cmd
             program.Controller.power_off(box)
             self.assertEqual(calls, [tell, *rest])
-            self.assertEqual((notes[tell], notes[rest[2]]), ("switching-off\n", "off\n"))
+            self.assertEqual((notes[tell], notes["systemctl stop spotify-dac-web.service"]), ("switching-off\n", "off\n"))
 
             calls.clear()
             program.take_the_note_back()
@@ -1035,6 +1036,11 @@ class PowerSwitchTests(unittest.TestCase):
             program.LEAVING_FILE = folder  # it cannot be written: the box is switched off all the same
             program.Controller.power_off(box)
             self.assertEqual(calls, rest)
+
+            calls.clear()  # updates at the start of the box: they may still run
+            box.update_on_poweroff = False
+            program.Controller.power_off(box)
+            self.assertEqual(calls[:4], ["silence", *waits, "systemctl stop spotify-dac-web.service"])
 
     def test_the_pin_is_held_before_anything_else_happens(self):
         for safe in ("yes", "no"):

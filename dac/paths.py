@@ -22,6 +22,7 @@ RECORD = STATE / "code.update"            # the last installation, update or goi
 CHECKED = STATE / "code.check"            # when GitHub last answered
 SWITCHING = real("/var/lib/spotify-dac-setup/switching.json")  # there only while a version is being switched; not in STATE, which a restore replaces
 UNDO = SWITCHING.with_name("undo.json")   # there only between the first change of a run and its switch: what was before
+DOWNLOADING = SWITCHING.with_name("downloading")  # there only while git changes the project folder, which had no changes of its own
 RESTORING = real("/var/backups/spotify-dac/.restoring")  # there only while dac-backup puts a backup back
 RUN = real("/run")
 # what the web interface writes, as the user "soloist". Root must never write here, nor trust what is in it.

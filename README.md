@@ -87,7 +87,7 @@ after a normal shutdown the case's buttons end up in the wrong state, and their 
 2. The app and Soloist are stopped, `sync`, then all filesystems are remounted **read-only** (sysrq `u`)
 3. GPIO4 is pulled low -> the case cuts power. The SD card is read-only by then, so it can't be corrupted.
 
-Reset button: the LED blinks fast for 5 s, then the Pi reboots.
+Reset button: a short press restarts the Pi. Held for 5 seconds, it starts the hotspot instead (when that is allowed), and the LED stays on.
 
 ### GPIO pins (BCM)
 

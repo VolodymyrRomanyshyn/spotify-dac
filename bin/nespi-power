@@ -27,6 +27,7 @@ RADIO_STATE = "/run/spotify-dac/radio.json"
 LEAVING_FILE = "/run/spotify-dac-leaving"  # dac/paths.py: LEAVING
 WEB = "spotify-dac-web.service"
 SETUP_LOCK = "/run/spotify-dac-setup.lock"  # held while a version is installed
+UPDATE_LOCK = "/run/spotify-dac-update.lock"  # held while Soloist or the system packages are updated, also at the start of the box
 
 
 def env_int(name: str, default: int) -> int:
@@ -229,9 +230,11 @@ class Controller:
         if note_for_the_app("switching-off"):
             tell_the_app()
         stop_playback()  # only once the switch has been held long enough to mean a real power off
-        log("Waiting for an installation, if one is running")
-        if not wait_for_setup(self.update_timeout):
-            log("The installation still runs; going on without it")
+        log("Waiting for an installation or an update, if one is running")
+        end = time.monotonic() + self.update_timeout
+        for lock in (SETUP_LOCK, UPDATE_LOCK):
+            if not wait_for_setup(end - time.monotonic(), lock):
+                log("It still runs; going on without it")
         if self.update_on_poweroff:
             log("Running updates before power off")
             run_cmd([UPDATER, "--trigger", "poweroff"], timeout=self.update_timeout)

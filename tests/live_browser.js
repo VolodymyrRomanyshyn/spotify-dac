@@ -26,6 +26,7 @@ const browser = (function () {
   globalThis.addEventListener = listenTo;
   globalThis.store = { get() { return null; }, set() {} };
   globalThis.toast = function () {};
+  globalThis.performance = { now() { return time - 990000; } };  // another clock than the one of the box
   globalThis.api = async function (path) {
     api.asked.push(path);
     await null;
@@ -41,7 +42,8 @@ const browser = (function () {
       if (api.box.refuses || api.box.gone || api.box.locked) Promise.resolve().then(function () { if (!mine.closed) mine.onerror(); });
     }
     addEventListener(name, handler) { this.heard[name] = handler; }
-    say(name, data) { if (!this.closed && this.heard[name]) this.heard[name]({ data: JSON.stringify(data) }); }
+    // late: how long it was on its way
+    say(name, data, late) { if (!this.closed && this.heard[name]) this.heard[name]({ data: JSON.stringify(data), lastEventId: String(time + 5000000 - (late || 0)) }); }
     close() { this.closed = true; }
   };
   return api;

@@ -61,6 +61,7 @@ ROUTES = {
     ("POST", "/api/config"): config.post_config,
 }
 EVENTS = ("GET", "/api/events")  # the only answer that does not end: see events.py
+STARTS_SERVICES = {"/api/config", "/api/hardware"}
 PUBLIC = {("POST", "/api/login")}
 # the pages of the interface before it became one app: old bookmarks, and an update that started from the old
 # Settings page. The browser keeps the part after "#"; app.js turns both into a screen.
@@ -116,9 +117,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(404, f"{label} is turned off on this device")
             if (method, path) == EVENTS:
                 return self._events(req)
-            result = handler(req)
-            if method != "GET":
-                events.feed.ring_all()
+            try:
+                result = handler(req)
+            finally:
+                if method != "GET":  # also after an error: a part of it may be done
+                    events.feed.ring_all(status=path in STARTS_SERVICES)
             status_code, data = result[0], result[1]
             extra = result[2] if len(result) > 2 else {}
             self._json(status_code, {"ok": True, "data": data}, extra)
@@ -130,10 +133,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def _events(self, req):
         """Tells an open page the changes, until it leaves."""
-        def send(data):
-            self.wfile.write(data)
-            self.wfile.flush()
-
         with events.feed.listener() as listener:
             self.send_response(200)
             self._common_headers()
@@ -142,7 +141,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")  # the answer has no length: it ends with the connection
             self.end_headers()
             try:
-                listener.serve(self.connection, send, lambda: auth.is_authorized(req))
+                self.wfile.flush()
+                listener.serve(self.connection, self.connection.sendall, lambda: auth.is_authorized(req))
             except OSError:
                 pass  # the page is gone
             except Exception:  # the answer has begun, so there is no other one

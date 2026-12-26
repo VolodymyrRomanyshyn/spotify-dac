@@ -36,13 +36,14 @@ class Box:
     """The state of a box, and how often it was read."""
 
     def __init__(self):
-        self.now, self.device, self.box = {"volume": 25, "spotify": dict(SONG)}, {"name": "Box"}, {"dac": {}, "api": {}}
-        self.reads, self.box_reads, self.checks = 0, 0, 0
-        self.feed = events.Feed({"now": self.read, "device": lambda: dict(self.device), "box": self.read_box}, self.check)
+        self.now, self.device, self.soloist, self.card = {"volume": 25, "spotify": dict(SONG)}, {"name": "Box"}, {"reachable": True}, {"rate": 0}
+        self.reads, self.card_reads, self.checks, self.status = 0, 0, 0, {"overall": "ok"}
+        self.feed = events.Feed({"now": self.read, "device": lambda: dict(self.device), "soloist": lambda: dict(self.soloist),
+                                 "card": self.read_card}, self.check)
 
-    def read_box(self):
-        self.box_reads += 1
-        return dict(self.box)
+    def read_card(self):
+        self.card_reads += 1
+        return dict(self.card)
 
     def read(self):
         self.reads += 1
@@ -50,7 +51,9 @@ class Box:
 
     def check(self):
         self.checks += 1
-        return {"overall": "ok"}
+        if self.status is None:
+            raise ValueError("systemctl did not answer")
+        return dict(self.status)
 
     def change(self, **values):
         self.now.update(values)
@@ -221,7 +224,8 @@ class ListeningTests(StreamCase):
         self.assertEqual((page.answer.getheader("Content-Type"), page.answer.getheader("Cache-Control")),
                          ("text/event-stream; charset=utf-8", "no-store"))
         self.soon(lambda: page.of("status"))
-        self.soon(lambda: page.of("box"))
+        self.soon(lambda: page.of("card"))
+        time.sleep(0.3)
         self.assertEqual((page.messages[0][0], page.of("device")), ("now", [{"name": "Box"}]))
         page.messages.clear()
         for _ in range(5):  # Soloist says something, and nothing is new
@@ -247,6 +251,7 @@ class ListeningTests(StreamCase):
     def test_a_finger_on_a_slider_makes_few_messages_and_the_last_level_counts(self):
         page = self.page()
         self.soon(lambda: page.of("status"))
+        time.sleep(0.3)
         page.messages.clear()
         for level in range(100):
             self.box.change(volume=level)
@@ -267,26 +272,68 @@ class ListeningTests(StreamCase):
     def test_the_sound_card_is_read_only_after_a_change(self):
         page = self.page()
         self.soon(lambda: page.of("status"))
-        reads = self.box.box_reads
+        time.sleep(0.5)
+        reads = self.box.card_reads
         for _ in range(3):  # Soloist answers its regular question
             self.box.feed.ring()
             time.sleep(0.15)
         time.sleep(0.3)
-        self.assertEqual(self.box.box_reads, reads)
-        self.box.box["dac"] = {"rate": 48000}
+        self.assertEqual(self.box.card_reads, reads)
+        self.box.card["rate"] = 48000
         self.box.change(volume=67)
-        self.soon(lambda: page.of("box")[-1]["dac"] == {"rate": 48000}, 1)
-        self.assertEqual(self.box.box_reads, reads + 1)
+        self.soon(lambda: page.of("card")[-1] == {"rate": 48000}, 1)
+        self.assertEqual(self.box.card_reads, reads + 1)
+
+    def test_a_sound_card_that_follows_late(self):
+        """Whoever has seen the change: the regular look, or the one for a page that opens."""
+        self.patch(events, "SETTLE_SECONDS", 0.5)
+        first = self.page()
+        self.soon(lambda: first.of("card"))  # the music has started just before this page came
+        self.box.card["rate"] = 44100
+        self.soon(lambda: first.of("card")[-1] == {"rate": 44100}, 1.5)
+        time.sleep(0.6)
+        self.box.now["volume"] = 70  # nothing rings: the next page sees it first
+        second = self.page()
+        self.soon(lambda: second.of("card"))
+        self.box.card["rate"] = 48000
+        self.soon(lambda: first.of("card")[-1] == second.of("card")[-1] == {"rate": 48000}, 1.5)
+        time.sleep(0.6)
+        self.box.now["volume"] = 71
+        self.box.feed._full = 0.0  # the regular look sees it
+        self.box.feed._bell.set()
+        self.soon(lambda: first.of("now")[-1]["volume"] == 71)
+        self.box.card["rate"] = 96000
+        self.soon(lambda: first.of("card")[-1] == {"rate": 96000}, 1.5)
+
+    def test_soloist_comes_back_and_nobody_is_signed_in(self):
+        self.box.now["spotify"], self.box.soloist = None, {"reachable": False}
+        page = self.page()
+        self.soon(lambda: page.of("soloist"))
+        time.sleep(0.4)
+        self.box.soloist = {"reachable": True}
+        self.box.feed.ring()
+        self.soon(lambda: page.of("soloist")[-1] == {"reachable": True}, 0.5)
+
+    def test_a_status_is_never_followed_by_an_older_part(self):
+        self.box.status = {"overall": "error"}
+        self.patch(events, "BAD_STATUS_SECONDS", 0.2)
+        page = self.page()
+        self.soon(lambda: page.of("status"))
+        self.box.card["rate"], self.box.soloist = 48000, {"reachable": False}  # nothing rings, but the status sees it
+        page.messages.clear()
+        self.soon(lambda: page.of("status") and page.of("card"))
+        at = [name for name, _ in page.messages].index("status")
+        self.assertEqual(page.messages[at + 1:at + 3], [("soloist", {"reachable": False}), ("card", {"rate": 48000})])
 
     def test_the_regular_look_comes_also_when_it_rings_all_the_time(self):
         self.patch(events, "LOOK_SECONDS", 0.3)
         page = self.page()
-        self.soon(lambda: page.of("box"))
-        self.box.box["dac"] = {"rate": 48000}
+        self.soon(lambda: page.of("card"))
+        self.box.card["rate"] = 48000
         for _ in range(50):
             self.box.feed.ring()
             time.sleep(0.02)
-        self.assertEqual(page.of("box")[-1]["dac"], {"rate": 48000})
+        self.assertEqual(page.of("card")[-1], {"rate": 48000})
 
     def test_what_nobody_tells_is_seen_too(self):
         self.patch(events, "LOOK_SECONDS", 0.2)
@@ -302,6 +349,33 @@ class ListeningTests(StreamCase):
         self.soon(lambda: len(page.of("status")) >= 3)
         self.assertLess(self.box.checks, 10)
 
+    def test_a_status_that_is_not_good_is_read_again_soon(self):
+        self.patch(events, "BAD_STATUS_SECONDS", 0.2)
+        for bad in (None, {"overall": "error"}):
+            with self.subTest(bad), unittest.mock.patch("builtins.print"):
+                self.box.status, checks = bad, self.box.checks
+                self.box.feed.ring_all(status=True)
+                self.box.feed._status_due = 0.0
+                page = self.page()
+                self.soon(lambda: self.box.checks > checks)
+                self.box.status = {"overall": "ok"}
+                self.soon(lambda: page.of("status") and page.of("status")[-1] == {"overall": "ok"}, 1)
+                time.sleep(0.2)
+                checks = self.box.checks
+                time.sleep(0.5)
+                self.assertEqual(self.box.checks, checks)
+                page.leave()
+
+    def test_a_saved_setting_brings_a_new_status(self):
+        page = self.page()
+        self.soon(lambda: page.of("status"))
+        self.box.status = {"overall": "error"}
+        connection = http.client.HTTPConnection(*self.httpd.server_address, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("POST", "/api/config", b"{}")  # refused, but it might have done a part
+        self.assertEqual(connection.getresponse().status, 400)
+        self.soon(lambda: page.of("status")[-1] == {"overall": "error"}, 1)
+
     def test_a_page_that_comes_back_soon_does_not_run_the_status_again(self):
         for _ in range(3):
             page = self.page()
@@ -313,14 +387,14 @@ class ListeningTests(StreamCase):
     def test_a_part_that_cannot_be_read_does_not_end_it(self):
         def broken():
             raise ValueError("broken")
-        self.box.feed._parts["box"] = broken
+        self.box.feed._parts["card"] = broken
         with unittest.mock.patch("builtins.print") as printed:
             page = self.page()
             self.soon(lambda: page.of("now"))
             self.box.change(volume=63)
             self.soon(lambda: page.of("now")[-1]["volume"] == 63)
             time.sleep(0.4)
-        self.assertEqual(sum("cannot read box" in str(call) for call in printed.call_args_list), 1)
+        self.assertEqual(sum("cannot read card" in str(call) for call in printed.call_args_list), 1)
 
     def test_a_change_in_the_app_is_told_to_the_others(self):
         page = self.page()
@@ -340,7 +414,30 @@ class LeavingTests(StreamCase):
         page.leave()
         self.soon(lambda: self.listeners() == 0, 0.5)
 
+    def test_without_a_free_thread_no_place_is_lost(self):
+        def refuse(thread):
+            raise RuntimeError("can't start new thread")
+        with unittest.mock.patch.object(events.threading.Thread, "start", refuse), self.assertRaises(RuntimeError):
+            with self.box.feed.listener():
+                pass
+        self.assertEqual((self.listeners(), self.box.feed._thread), (0, None))
+        page = self.page()
+        self.soon(lambda: page.of("now"))
+        self.box.change(volume=68)
+        self.soon(lambda: page.of("now")[-1]["volume"] == 68)
+
+    def test_an_unexpected_error_does_not_end_the_changes(self):
+        page = self.page()
+        self.soon(lambda: page.of("status"))
+        time.sleep(0.4)
+        with unittest.mock.patch.object(events, "same", side_effect=KeyError("x")), unittest.mock.patch.object(events.traceback, "print_exc") as told:
+            self.box.change(volume=69)
+            self.soon(lambda: told.called)
+        self.box.feed.ring()
+        self.soon(lambda: page.of("now")[-1]["volume"] == 69, 4)
+
     def test_a_page_that_reads_nothing_is_dropped(self):
+        served = threading.active_count()
         self.patch(events, "WRITE_SECONDS", 0.3)
         self.box.now["text"] = "x" * 1000000
         with socket.create_connection(self.httpd.server_address, timeout=5) as link:
@@ -351,6 +448,7 @@ class LeavingTests(StreamCase):
                 self.box.change(text=str(number) * 1000000)
                 time.sleep(0.11)
             self.soon(lambda: self.listeners() == 0)
+            self.soon(lambda: threading.active_count() <= served, 2)  # its thread is free too
 
     def test_there_is_room_for_a_few_only_and_a_place_is_free_again(self):
         self.patch(events, "MOST_LISTENERS", 2)
@@ -488,10 +586,11 @@ class WholeBoxTests(unittest.TestCase):
         self.assertEqual(status, 200, answer)
 
     def test_a_page_gets_what_the_routes_answer_and_every_change(self):
-        self.soon(lambda: self.page.of("status") and self.page.of("box"))
+        self.soon(lambda: self.page.of("status") and self.page.of("card") and self.page.of("soloist"))
         for name, path in (("now", "/api/now"), ("device", "/api/device"), ("status", "/api/status")):
             self.assertEqual(contract.differences(self.page.of(name)[0], contract.GET[path]), [])
-        self.assertEqual(contract.differences(self.page.of("box")[0], contract.BOX), [])
+        self.assertEqual(contract.differences(self.page.of("card")[0], contract.CARD), [])
+        self.assertEqual(contract.differences(self.page.of("soloist")[0], contract.SOLOIST_API), [])
         self.post("/api/volume", {"percent": 33})
         self.soon(lambda: self.page.of("now")[-1]["volume"] == 33, 1)
         self.post("/api/radio/play", {"id": "rock"})

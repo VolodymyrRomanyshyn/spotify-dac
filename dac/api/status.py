@@ -58,7 +58,7 @@ def _soloist_version():
     return _VERSION[changed]
 
 
-def _soloist_api():
+def soloist_api():
     spotify = player.spotify
     reachable = spotify.reachable
     return {"reachable": reachable, "websocket": "127.0.0.1:" + settings.current()["SOLOIST_WS_PORT"] if reachable else None,
@@ -66,10 +66,10 @@ def _soloist_api():
 
 
 def _soloist():
-    return {"version": _soloist_version(), "api": _soloist_api()}
+    return {"version": _soloist_version(), "api": soloist_api()}
 
 
-def _dac():
+def card():
     """Sound cards (index, name, driver) and the playback streams that are open."""
     cards = []
     try:
@@ -194,11 +194,6 @@ def _last_update():
     return lines[-3:]
 
 
-def box():
-    """What is quick to read and changes with the music: a part of the status that open pages are told at once, see events.py."""
-    return {"dac": _dac(), "api": _soloist_api()}
-
-
 def get_status(req):
     # each of these waits for a program; together they take as long as the slowest one
     with ThreadPoolExecutor(max_workers=5) as pool:
@@ -223,7 +218,7 @@ def get_status(req):
         "warnings": warnings,
         "services": services,
         "soloist": soloist,
-        "dac": _dac(),
+        "dac": card(),
         "power": power,
         "system": system,
         "last_update": _last_update(),

@@ -311,10 +311,10 @@ every 60. Now it opens one connection, `GET /api/events` (Server-Sent Events, `d
 |---|---|
 | nobody has the page open | nothing is read, nothing is sent, and no thread waits. A page that is hidden (another tab, a locked phone) has no connection either |
 | a page opens | it gets the whole state |
-| something changes | the state is read once for all pages, and only the part that really changed is sent. Fast changes are joined: 5 messages in a second at most |
+| something changes | the state is read once for all pages, and only the part that really changed is sent. Fast changes are joined: 5 messages in a second at most. Each has the time of the box, so the position is right also when one comes late |
 | the song plays on | nothing: the page moves the position by itself. A jump in the song is told |
 | nothing changes | a short sign of life every 15 seconds. When it is missing for 40, the page knows that the box is gone |
-| the status | read every 5 minutes for all pages together. The line of the sound card comes at once, a warning up to 5 minutes later. The Status page still asks every 10 seconds while it is open |
+| the status | read every 5 minutes for all pages together, and every minute while something is wrong. So a warning may come up to 5 minutes late. The line of the sound card follows the music within 3 seconds. The Status page still asks every 10 seconds while it is open |
 | the session ends, or a password is set | the connection ends: at once after a sign-out, else within 15 seconds |
 | the server ends | it does not wait for the pages. They come back by themselves |
 | the connection is refused (an older version, more than 8 pages) | the page asks every 5 or 10 seconds, and tries again once in a minute |

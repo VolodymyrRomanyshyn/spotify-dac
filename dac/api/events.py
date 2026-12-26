@@ -2,9 +2,12 @@
 
 The first message has the whole state. After it come only the parts that have really changed:
 
-    now      the answer of /api/now       box      the sound card and Soloist's connection, as in /api/status
-    device   the answer of /api/device    status   the answer of /api/status, every 5 minutes
-    ping     nothing new for 15 seconds: the page knows by it that the box is still there
+    now       the answer of /api/now       status   the answer of /api/status, every 5 minutes
+    device    the answer of /api/device    card     its part about the sound card
+    soloist   its part about Soloist's connection
+    ping      nothing new for 15 seconds: the page knows by it that the box is still there
+
+The id of a message is the time of the box in milliseconds: a page sees by it that a message comes late.
 
 Without an open page nothing of this happens: no state is read, nothing is sent, and the two threads that do it do not exist. The
 first page starts them, and the last one that leaves ends them.
@@ -16,6 +19,7 @@ import socket
 import ssl
 import threading
 import time
+import traceback
 
 from ..player import player
 from . import config, status
@@ -27,13 +31,14 @@ SETTLE_SECONDS = 3      # after a change, one more look: the sound card follows 
 LOOK_SECONDS = 60       # what nobody tells: a service that was stopped by hand, settings that were changed in a terminal
 STATUS_SECONDS = 300    # the status runs several programs, which costs more than all the rest
 NEW_STATUS_SECONDS = 60 # for a page that opens
+BAD_STATUS_SECONDS = 60 # while something is wrong, or the status could not be read
 PING_SECONDS = 15
 WRITE_SECONDS = 20      # for a page that does not read what it gets
 LOST_SECONDS = 30       # until a phone that is gone without a word counts as gone
 JUMP_MS = 1500          # the page moves the position of the song by itself; it is told only when that is wrong
 
-ORDER = ("now", "device", "status", "box")  # "box" after "status", which may be older
-QUICK = ("now", "device")  # read whenever something may have changed. The sound card takes as long as both, and only follows them
+ORDER = ("now", "device", "status", "soloist", "card")
+QUICK = ("now", "device", "soloist")  # read whenever something may have changed. The sound card takes as long as these, and follows them
 
 
 def same(old, new, seconds):
@@ -75,7 +80,8 @@ class Listener:
             if not news and time.monotonic() >= ping:
                 news = [("ping", None)]
             if news:
-                send("".join(f"event: {name}\ndata: {json.dumps(value)}\n\n" for name, value in news).encode("utf-8"))
+                at = int(time.monotonic() * 1000)
+                send("".join(f"id: {at}\nevent: {name}\ndata: {json.dumps(value)}\n\n" for name, value in news).encode("utf-8"))
                 ping = time.monotonic() + PING_SECONDS
             ready = select.select([connection, self._bell], [], [], max(0, ping - time.monotonic()))[0]
             if connection in ready and has_left(connection):
@@ -90,7 +96,7 @@ def has_left(connection):
     try:
         connection.recv(1)
         return True
-    except (BlockingIOError, ssl.SSLWantReadError):
+    except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
         return False
     except OSError:
         return True
@@ -101,9 +107,9 @@ def has_left(connection):
 class Feed:
     """Reads the state once for all listeners."""
 
-    def __init__(self, parts, read_status, clock=time.monotonic):
+    def __init__(self, parts, read_status):
         """parts: {name: a function that returns its state}. read_status(): takes much longer than these."""
-        self._parts, self._read_status, self._clock = parts, read_status, clock
+        self._parts, self._read_status = parts, read_status
         self._lock = threading.Lock()      # around the fields, never around reading
         self._looking = threading.Lock()   # one look at a time
         self._bell = threading.Event()
@@ -111,7 +117,8 @@ class Feed:
         self._thread = None
         self._values, self._told = {}, {}  # the state now; and what was told last, with its time
         self._numbers, self._count = {}, 0 # each change of a part gets the next number
-        self._status_at, self._checking = None, False
+        self._full = 0.0                   # when everything is read again
+        self._status_at, self._status_due, self._checking = None, 0.0, False
         self._errors = {}
         self.closed = False
 
@@ -122,8 +129,11 @@ class Feed:
         if self._listeners:
             self._bell.set()
 
-    def ring_all(self):
-        """The app has changed something: also whether a page may still listen (it signed out)."""
+    def ring_all(self, status=False):
+        """The app has changed something: also whether a page may still listen (it signed out). status: services were started or stopped."""
+        if status:
+            with self._lock:
+                self._status_due = min(self._status_due, time.monotonic() + SETTLE_SECONDS)
         self.ring()
         self._ring_listeners()
 
@@ -142,18 +152,24 @@ class Feed:
 
     @contextlib.contextmanager
     def listener(self):
-        with self._lock:
-            if self.closed or len(self._listeners) >= MOST_LISTENERS:
-                raise ApiError(503, "too many open pages listen already")
-            listener = Listener(self)
-            self._listeners.add(listener)
-            if self._thread is None:
-                self._bell.clear()
-                self._thread = threading.Thread(target=self._follow, daemon=True)
-                self._thread.start()
+        listener = Listener(self)
         try:
+            with self._lock:
+                if self.closed or len(self._listeners) >= MOST_LISTENERS:
+                    raise ApiError(503, "too many open pages listen already")
+                self._listeners.add(listener)
+                if self._thread is None:
+                    self._bell.clear()
+                    self._full = time.monotonic() + LOOK_SECONDS
+                    thread = threading.Thread(target=self._follow, daemon=True)
+                    thread.start()
+                    self._thread = thread
             self._look()
-            self._check_status(NEW_STATUS_SECONDS)
+            with self._lock:
+                self._full = min(self._full, time.monotonic() + SETTLE_SECONDS)  # the music may have started just before
+                if self._status_at is None or time.monotonic() - self._status_at >= NEW_STATUS_SECONDS:
+                    self._status_due = 0.0
+            self._bell.set()
             yield listener
         finally:
             with self._lock:
@@ -165,11 +181,11 @@ class Feed:
     def news(self, seen):
         """[(name, state)] of the parts that this listener has not seen. seen: {name: number}, brought up to date."""
         with self._lock:
-            if self._status_at is None or self._clock() - self._status_at > 2 * STATUS_SECONDS:
+            if self._status_at is None or time.monotonic() - self._status_at > 2 * STATUS_SECONDS:
                 self._numbers.pop("status", None)  # from an earlier visit; a new one is on its way
             fresh = [name for name in ORDER if name in self._numbers and seen.get(name) != self._numbers[name]]
-            if "status" in fresh and "box" in self._numbers and "box" not in fresh:
-                fresh.append("box")
+            if "status" in fresh:  # it has these two as well, but may be older
+                fresh = [name for name in ORDER if name in self._numbers and (name in fresh or name in ("soloist", "card"))]
             seen.update((name, self._numbers[name]) for name in fresh)
             return [(name, self._values[name]) for name in fresh]
 
@@ -177,42 +193,44 @@ class Feed:
 
     def _follow(self):
         """While somebody listens."""
-        full = time.monotonic() + LOOK_SECONDS  # when everything is read again
         while True:
-            self._bell.wait(max(0, full - time.monotonic()))
+            self._bell.wait(max(0, min(self._full, self._status_due) - time.monotonic()))
             self._bell.clear()
             with self._lock:
                 if self.closed or not self._listeners:
                     self._thread = None
                     return
-            if time.monotonic() >= full:
-                self._look()
-                full = time.monotonic() + LOOK_SECONDS
-            elif self._look(QUICK):
-                full = min(full, time.monotonic() + SETTLE_SECONDS)
-            self._check_status(STATUS_SECONDS)
+                full = time.monotonic() >= self._full
+                if full:
+                    self._full = time.monotonic() + LOOK_SECONDS
+            try:
+                self._look(ORDER if full else QUICK)
+                self._check_status()
+            except Exception:  # it must go on: the pages wait for it
+                traceback.print_exc()
+                time.sleep(2)
             time.sleep(JOIN_SECONDS)
 
     def _look(self, names=ORDER):
-        """Reads these parts, and tells what has changed. Returns whether something has."""
+        """Reads these parts, and tells what has changed."""
         with self._looking:
-            changed = False
+            changed = set()
             for name, read in self._parts.items():
-                if name not in names:
-                    continue
-                found = self._try(name, read)
+                found = self._try(name, read) if name in names else None
                 if found is None:
                     continue
                 with self._lock:
-                    at, told = self._clock(), self._told.get(name)
+                    at, told = time.monotonic(), self._told.get(name)
                     self._values[name] = found
                     if told is None or not same(told[0], found, at - told[1]):
                         self._told[name] = (found, at)
                         self._number(name)
-                        changed = True
+                        changed.add(name)
+            if "now" in changed:
+                with self._lock:
+                    self._full = min(self._full, time.monotonic() + SETTLE_SECONDS)
         if changed:
             self._ring_listeners()
-        return changed
 
     def _number(self, name):
         self._count += 1
@@ -229,24 +247,29 @@ class Feed:
         self._errors[name] = error
         return found
 
-    def _check_status(self, seconds):
-        """Reads the status in a thread of its own, when the last one is older than this."""
+    def _check_status(self):
+        """Reads the status when it is time, in a thread of its own: a program that does not answer must not hold up the rest."""
         with self._lock:
-            if self._checking or self._status_at is not None and self._clock() - self._status_at < seconds:
+            if self._checking or time.monotonic() < self._status_due:
                 return
+            self._status_due = time.monotonic() + STATUS_SECONDS
+            threading.Thread(target=self._new_status, daemon=True).start()
             self._checking = True
 
-        def check():
-            found = self._try("status", self._read_status)
-            with self._lock:
-                self._checking, self._status_at = False, self._clock()
-                if found is not None:
-                    self._values["status"] = found
-                    self._number("status")
-            self._ring_listeners()
+    def _new_status(self):
+        found = self._try("status", self._read_status)
+        self._look()  # what is sent together with it is not older than it
+        with self._lock:
+            now, self._checking = time.monotonic(), False
+            if found is not None:
+                self._status_at, self._values["status"] = now, found
+                self._number("status")
+            if found is None or found["overall"] != "ok":  # soon again: a problem that is solved must not stay on the page
+                self._status_due = min(self._status_due, now + BAD_STATUS_SECONDS)
+        self._bell.set()
+        self._ring_listeners()
 
-        threading.Thread(target=check, daemon=True).start()
 
-
-feed = Feed({"now": player.now, "device": lambda: config.get_device(None)[1], "box": status.box}, lambda: status.get_status(None)[1])
+feed = Feed({"now": player.now, "device": lambda: config.get_device(None)[1], "soloist": status.soloist_api, "card": status.card},
+            lambda: status.get_status(None)[1])
 player.changed = feed.ring

@@ -13,7 +13,7 @@
   async function pass(ms) {  // in small steps, so that answers arrive in between
     for (let left = ms; left > 0; left -= 100) { browser.pass(Math.min(100, left)); await settle(); }
   }
-  async function say(name, data) { open().forEach(function (s) { s.say(name, data); }); await settle(); }
+  async function say(name, data, late) { open().forEach(function (s) { s.say(name, data, late); }); await settle(); }
   const now = function (change) { return Object.assign(JSON.parse(JSON.stringify(box.now)), change); };
   const nothing = function () { browser.asked.length = 0; };
 
@@ -34,13 +34,21 @@
   // a change on the box
   await say("now", now({ volume: 40 }));
   is("the level", live.state.volume, 40);
-  await say("box", { dac: { cards: [], streams: ["new"] }, api: { reachable: false } });
+  await say("card", { cards: [], streams: ["new"] });
+  await say("soloist", { reachable: false });
   is("the sound card, and the rest of the status stays", [live.state.status.dac.streams, live.state.status.soloist, live.state.status.overall],
     [["new"], { version: "1", api: { reachable: false } }, "ok"]);
   let told = null;
   live.onDevice(function (device) { told = device.name; });
   await say("device", { name: "Box" });
   is("the device", told, "Box");
+
+  // a message that comes late: the position is right all the same
+  const song = function (at) { const n = now({}); n.spotify.position_ms = at; return n; };
+  await say("now", song(0), 8000);
+  is("8 seconds late", live.position(), 8000);
+  await pass(10000);
+  is("and it goes on", live.position(), 18000);
 
   // the user pauses: a message from before does not undo it, and the page asks once when it is done
   nothing();
@@ -98,6 +106,30 @@
   is("it is back by itself", [live.state.online, live.state.volume, open().length], [true, 33, 1]);
   await say("now", now({}));
 
+  // it stops: for a moment it still answers questions, but takes no new connection
+  await pass(10000);
+  box.refuses = true;
+  open()[0].onerror();
+  await pass(300);
+  box.gone = true;
+  await pass(6000);
+  box.gone = box.refuses = false;
+  await pass(3000);
+  is("it listens again soon after a restart", [live.state.online, open().length], [true, 1]);
+  box.now.spotify.status = "playing";
+  await say("now", now({}), 6000);  // the first message is late
+  const first = live.position();
+  await say("ping", null);
+  is("the next one shows it", live.position() - first, 6000);
+  await pass(10000);
+  box.refuses = true;
+  open()[0].onerror();
+  await pass(4000);
+  box.refuses = false;
+  await pass(6000);
+  is("also when it was never seen gone", open().length, 1);
+  await say("now", now({}));
+
   // the box loses its power: nothing ends the connection
   box.gone = true;
   await pass(41000);
@@ -110,7 +142,7 @@
   // another version on the box, which does not know the connection
   box.refuses = true;
   open()[0].onerror();
-  await pass(3000);
+  await pass(70000);
   is("refused", open().length, 0);
   nothing();
   const before = streams.length;

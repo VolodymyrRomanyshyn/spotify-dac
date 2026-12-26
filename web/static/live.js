@@ -30,18 +30,22 @@ const live = (function () {
   let statusAt = 0, wasPlaying = null;
   let stream = null, told = false;  // the open connection, and whether it has said something
   let silence = null, retryAt = 0;
+  let openedAt = 0, heardAt = -Infinity;
+  let least = null, byStream = false;  // see hear(): the clocks of box and page, and whether the position came over the connection
   const deviceListeners = [];
 
   function changed() { listeners.forEach(function (listener) { listener(state); }); }
 
   // ---- what the box says ----
-  function take(now) {
+  // late: how long a message was on its way
+  function take(now, late) {
     state.online = true;
     state.features = now.features;
     state.spotify = now.spotify;
     state.radio = now.radio;
     state.airplay = now.airplay;
-    spotifyAt = Date.now();
+    spotifyAt = Date.now() - (late || 0);
+    byStream = late !== undefined;
     if (!volumeHeld) state.volume = now.volume;
     const playing = playingSource();
     if (playing !== wasPlaying) statusAt = Math.min(statusAt, Date.now() - STATUS_MS + 3000);  // the sound card changes too
@@ -57,10 +61,14 @@ const live = (function () {
     if (stream || stopped || document.hidden || !window.EventSource) return;
     const mine = stream = new EventSource("/api/events");
     told = false;
+    least = null;
+    openedAt = Date.now();
     // the browser would try again by itself, but not after a refusal, and it does not notice a box without power
     function lost() {
       if (stream !== mine) return;
-      retryAt = told ? 0 : Date.now() + RETRY_MS;
+      // it is tried again at once when it worked, soon when it did a moment ago (the box restarts), and else it is refused
+      const now = Date.now();
+      retryAt = told && now - openedAt > 5000 ? 0 : now + (now - heardAt < RETRY_MS ? GONE_MS : RETRY_MS);
       hangUp();
       refresh();
     }
@@ -68,24 +76,35 @@ const live = (function () {
       mine.addEventListener(name, function (event) {
         if (stream !== mine) return;
         told = true;
+        heardAt = Date.now();
         clearTimeout(silence);
         silence = setTimeout(lost, SILENCE_MS);
-        if (use) { use(JSON.parse(event.data)); changed(); }
+        // The id is the time of the box. The message that came fastest shows how the clocks differ, and every other one how late it is.
+        const apart = performance.now() - Number(event.lastEventId);
+        if (least === null) least = apart;
+        if (apart < least) {
+          if (byStream) spotifyAt -= least - apart;  // the position came later than it seemed
+          least = apart;
+        }
+        if (use) use(JSON.parse(event.data), apart - least);
+        if (use) changed();
       });
     }
     silence = setTimeout(lost, ANSWER_MS);
     mine.onerror = lost;
     hear("ping");
-    hear("now", function (now) {
+    hear("now", function (now, late) {
       // the user has just changed something: the page shows that already, and asks when it is done
       if (busy || timer !== null) return;
       turn++;  // an answer that is still on its way is older
-      take(now);
+      take(now, late);
     });
     hear("device", function (device) { deviceListeners.forEach(function (listener) { listener(device); }); });
     hear("status", function (status) { state.status = status; statusAt = Date.now(); });
-    hear("box", function (box) {
-      if (state.status) state.status = Object.assign({}, state.status, { dac: box.dac, soloist: Object.assign({}, state.status.soloist, { api: box.api }) });
+    // parts of the status, which comes before them
+    hear("card", function (dac) { if (state.status) state.status = Object.assign({}, state.status, { dac }); });
+    hear("soloist", function (api) {
+      if (state.status) state.status = Object.assign({}, state.status, { soloist: Object.assign({}, state.status.soloist, { api }) });
     });
   }
   function hangUp() {
@@ -118,6 +137,7 @@ const live = (function () {
       if (err.status === 401) return;  // the sign-in screen is shown; the app starts again after it
       if (mine !== turn) return;
       state.online = false;
+      retryAt = 0;  // it may be another version when it is back
       changed();
       return schedule(GONE_MS);
     }
@@ -261,14 +281,15 @@ const live = (function () {
       schedule(600);
     }
   }
+  function hereNow() { spotifyAt = Date.now(); byStream = false; }
   function spotifyControl(action, positionMs) {
     if (state.spotify && (action === "play" || action === "pause")) {
       state.spotify = Object.assign({}, state.spotify, { position_ms: position(), status: action === "play" ? "playing" : "paused" });
-      spotifyAt = Date.now();
+      hereNow();
     }
     if (state.spotify && action === "seek") {
       state.spotify = Object.assign({}, state.spotify, { position_ms: positionMs });
-      spotifyAt = Date.now();
+      hereNow();
     }
     return act(function () {
       return api("/api/spotify/control", { body: action === "seek" ? { action, position_ms: positionMs } : { action } });
@@ -278,7 +299,7 @@ const live = (function () {
   function playFromQueue(song) {
     const { uid, ...shown } = song;
     state.spotify = Object.assign({}, state.spotify, shown, { position_ms: 0, status: "playing" });
-    spotifyAt = Date.now();
+    hereNow();
     return act(function () { return api("/api/spotify/jump", { body: { uid } }); });
   }
   async function playStation(id) {

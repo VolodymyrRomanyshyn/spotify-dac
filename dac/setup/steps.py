@@ -1,6 +1,5 @@
 """The 11 steps of an installation or update. Nothing of the version in use is touched before the step "switch"."""
 import json
-import re
 import shutil
 import sys
 import time
@@ -43,11 +42,7 @@ class Backup(Step):
         return ["save the present state"] if box.was_installed and box.changes_something(without=self) else []
 
     def do(self, box):
-        output = box.commands.must("The backup could not be made.", sys.executable, "-B", box.origin / "bin/dac-backup", timeout=900)
-        saved = re.search(r"Saved: .*/(\S+\.tar\.gz)", output)
-        if not saved:
-            raise SetupError("The backup could not be made.")
-        box.backup = saved.group(1)
+        box.commands.must("The backup could not be made.", sys.executable, "-B", box.origin / "bin/dac-backup", timeout=900)
 
 
 class Packages(Step):
@@ -346,8 +341,6 @@ class Switch(Step):
         before = versions.linked(paths.CURRENT)
         restart = self.restart(box, versions.changed_files(versions.saved_system_files(box.version.id)))
         previous = versions.linked(paths.PREVIOUS) if before == box.version.id else before
-        if before is None and box.backup:
-            files.write(paths.PREVIOUS_BACKUP, box.backup + "\n")
         plan = box.start_switch(box.version.id, restart, previous, undo=box.undo, old_files=box.old_files)
         versions.switch(box, plan)
         if before != box.version.id:

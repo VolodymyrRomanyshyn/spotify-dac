@@ -9,10 +9,7 @@ After=network-online.target soloist.service spotify-dac-web.service
 
 [Service]
 Type=oneshot
-# dac-backup must not remove this file then: systemd would forget the time limit and stop the program
-Environment=SPOTIFY_DAC_AT_BOOT=1
-# after a restore there may be no "dac" any more
-ExecStart=/bin/sh -c 'if [ -e /var/backups/spotify-dac/.restoring ]; then /usr/local/sbin/dac-backup --finish; fi; if [ -e /usr/local/sbin/dac ]; then exec /usr/local/sbin/dac finish; fi'
+ExecStart=/bin/sh -c 'if [ -e /var/backups/spotify-dac/.restoring ]; then /usr/local/sbin/dac-backup --finish; fi; exec /usr/local/sbin/dac finish'
 TimeoutStartSec=30min
 
 [Install]

@@ -202,6 +202,8 @@ The order is chosen for safety: versions and going back come first, so each late
 
 ## 10. Moving the two boxes
 
+(The plan of then. rpi-1 was installed from nothing instead, see section 18, and the way back in step 5 is gone, see section 19.)
+
 **What stays without any conversion:** settings, API key, password, certificate and address of the app, hotspot password, Wi-Fi
 networks (NetworkManager has them; the installer does not touch them), Spotify login (`/var/lib/soloist`). Stations and volume are copied; the
 old files stay.
@@ -252,8 +254,8 @@ What phase 1 does differently from the text above:
 - Settings are written in step 5, and boot settings in step 8. When a later step fails, or the box does not work with them, they go back.
 - The web interface and the network watcher restart at every update, because they read files of their version while they run.
 - The cleanup of services from before Soloist (raspotify, librespot) is gone: neither box has them.
-- The box as it was before it had versions comes back only with `sudo dac rollback` in a terminal, not with the button, because its
-  settings and stations go back too.
+- The box as it was before it had versions came back only with `sudo dac rollback` in a terminal, not with the button, because its
+  settings and stations went back too. (Gone since section 19.)
 
 What phase 3 does differently from the text above:
 
@@ -395,9 +397,7 @@ The iPhone does not save a password without a username. The sign-in page has one
 - The system packages wait up to 10 minutes for another `apt`, instead of failing.
 
 Gone: `dac-sink-volume` and `spotify-dac-volume.service` (the app sets the DAC), `dac/takeover.py` and the rest of
-`spotify-dac-netwatch.service`, and the rules for the reset button in `dac/api/`, which nothing used. An installation from before the
-versions has these services and programs: the installer removes them there (`FORMER` in `dac/setup/versions.py`). `dac-backup` still knows
-them, so that `sudo dac rollback` can bring that installation back.
+`spotify-dac-netwatch.service`, and the rules for the reset button in `dac/api/`, which nothing used.
 
 Going back from here to the version before works. That one has `spotify-dac-volume.service`, which then stays off; its app sets the DAC too.
 
@@ -448,4 +448,16 @@ Spotify app. rpi-2 had moved from its old installation in phase 1.
 - The stations came from rpi-2.
 - The voltage was too low for 4 seconds in two starts out of two that were looked at, never while music played.
 
-Nobody has an installation from before the versions any more.
+Nobody has an installation from before the versions any more, so section 19 was possible.
+
+## 19. The old installation is forgotten
+
+Asked for by the user on 2026-12-26, when both boxes had the new one. Gone is everything that only knew the installation from before the
+versions: the move from it, `sudo dac rollback` back to it (with `/opt/spotify-dac/previous-backup`), its services and programs in
+`dac-backup`, its keys `WEB_UI` and `POWEROFF_MODE`, and the tests of the move. Going back to the version before is as it was.
+
+- **A backup that has `dac-netwatch` or `dac-sink-volume` in it (made before phase 5 was installed) cannot be put back any more.**
+  `dac-backup --restore` says so and changes nothing. A box keeps only its newest 5 backups (and 2 from before a restore), so these go with time.
+- A power cut while a backup is put back: the next start of the box still goes on with it, now also when only the services were
+  left to do. This was tested only with the way back to the old installation, so it has tests of its own now.
+- The two old keys may still be in `/etc/spotify-dac/config` of rpi-2. Nothing reads them.

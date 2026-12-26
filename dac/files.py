@@ -69,5 +69,4 @@ def remove(path):
 
 
 def is_installed():
-    """Whether this box has an installation, with versions or from before them."""
-    return paths.CONFIG.exists() and (paths.CURRENT.exists() or (paths.OPT / "web").exists() or (paths.UNITS / "soloist.service").exists())
+    return paths.CONFIG.exists() and paths.CURRENT.exists()

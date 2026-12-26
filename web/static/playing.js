@@ -11,7 +11,7 @@ const playingScreen = (function () {
   const backdrop = el("div", "backdrop");
   backdrop.setAttribute("aria-hidden", "true");
   const deviceName = el("p", "device-name");
-  const warning = el("a", "warning");
+  const warning = el("a", "trouble");
   warning.href = "#/settings/status";
   warning.hidden = true;
 

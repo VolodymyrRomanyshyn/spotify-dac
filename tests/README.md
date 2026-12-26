@@ -21,8 +21,7 @@ JavaScript engine of macOS or Node; without one of them it is skipped.
 stands for the socket; the fake box has the real one.
 
 `test_setup.py` runs the real installer into a temporary folder, with the system programs of `fakeroot/`: first and second
-installation, update, errors in each step, power cuts, going back, uninstalling, and the move from the installation before
-there were versions. It takes some minutes; one part alone: `-p test_setup.py -k PowerCut`.
+installation, update, errors in each step, power cuts, going back, putting a backup back, and uninstalling. It takes some minutes; one part alone: `-p test_setup.py -k PowerCut`.
 
 **Checks on a Pi** (changes the device name and volume briefly, and puts them back; needs the Pi's sudo password once):
 

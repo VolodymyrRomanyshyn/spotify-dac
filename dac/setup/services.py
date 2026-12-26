@@ -14,8 +14,7 @@ USES = {
                                           "UPDATE_TIMEOUT_MINUTES", "ENABLE_RESET", "UPDATE_TRIGGER", "SAFE_SHUTDOWN", "SOLOIST_WS_PORT")),
     "spotify-dac-helper": ((ALL,), ("HOTSPOT_FALLBACK_SECONDS",)),
     "spotify-dac-web": ((ALL,), ("WEB_PORT", "DAC_SINK_PATTERN")),
-    # Nothing of its own version, so a station goes on during an update. After the web interface: the one from before the versions has
-    # its own mpv at the same socket, and would take the level of this one (100%) for a change by the user.
+    # nothing of its own version, so a station goes on during an update
     "spotify-dac-radio": ((), ()),
 }
 # how the messages call them

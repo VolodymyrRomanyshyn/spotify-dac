@@ -121,7 +121,7 @@ class ProgramTests(unittest.TestCase):
             root = Path(folder)
             (root / "etc/spotify-dac").mkdir(parents=True)
             (root / "etc/spotify-dac/config").write_text('DEVICE_NAME="Box"\nHOTSPOT_ENABLED="yes"\n')
-            for name in ("web.json", "web/key.pem"):  # as a version from before the helper writes them
+            for name in ("web.json", "web/key.pem"):  # for root alone
                 path = root / "etc/spotify-dac" / name
                 path.parent.mkdir(exist_ok=True)
                 path.touch(0o600)

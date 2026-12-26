@@ -131,7 +131,6 @@ def update():
 
 
 def rollback():
-    """Back to the version before. The box as it was before it had versions comes back only with: sudo dac rollback"""
     version = source.read_version(paths.PREVIOUS) if versions.linked(paths.PREVIOUS) else None
     if version is None:
         raise ApiError(409, "There is no version to go back to")

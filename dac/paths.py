@@ -36,7 +36,6 @@ LOG = real("/var/log/spotify-dac-install.log")
 OPT = real("/opt/spotify-dac")
 VERSIONS = OPT / "versions"
 CURRENT, PREVIOUS = OPT / "current", OPT / "previous"
-PREVIOUS_BACKUP = OPT / "previous-backup"  # the box before it had versions: the name of its backup
 SBIN = real("/usr/local/sbin")
 UNITS = real("/etc/systemd/system")
 SOLOIST = real("/usr/local/bin/soloist")

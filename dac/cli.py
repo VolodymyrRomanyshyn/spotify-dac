@@ -100,10 +100,8 @@ def install(args):
             record.write({"from": None, "to": None, **(record.read() or {}), "state": "failed", "stage": None,
                           "reason": f"{err}.".replace("..", "."), "at": int(time.time())})
         raise
-    for key in sorted(set(given) - set(settings.SETTINGS) - settings.ANSWERS - settings.NOT_USED_ANY_MORE):
+    for key in sorted(set(given) - set(settings.SETTINGS) - settings.ANSWERS):
         box.warn(f"The answers file has {key}, which is not a setting.")
-    if given.get("WEB_UI") == "no":
-        box.warn("WEB_UI is not used any more: the app is always installed.")
     ask = terminal() and not config and not getattr(args, "update", False)
     if not ask and not box.was_installed and not given:
         sys.exit("The first installation asks some questions: run it in a terminal, or with --config FILE.")
@@ -158,14 +156,10 @@ def report(box, done, ask):
 
 
 def rollback(args):
-    kind = setup.can_go_back()
-    if kind is None:
+    before = versions.linked(paths.PREVIOUS)
+    if before is None:
         raise SetupError("There is no version to go back to.")
-    if kind == "version":
-        print(f"Going back to {versions.linked(paths.PREVIOUS)}. The settings stay.")
-    else:
-        print("Going back to the installation from before the versions, from its backup.\n"
-              "The settings and stations are then as they were at that time.")
+    print(f"Going back to {before}. The settings stay.")
     if not args.yes and input("Type yes: ").strip() != "yes":
         sys.exit("Nothing was changed.")
     with record.take():

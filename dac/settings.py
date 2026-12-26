@@ -110,7 +110,6 @@ SETTINGS = {
 FOLLOW = ("UPDATE_TRIGGER", "DAC_SINK_PATTERN")  # complete() may change these because of others
 # only in an answers file or an answer; stored elsewhere, never in the config
 ANSWERS = {"SOLOIST_API_KEY", "HOTSPOT_PASSWORD", "WEB_PASSWORD", "WEB_USE_PASSWORD"}
-NOT_USED_ANY_MORE = {"WEB_UI", "POWEROFF_MODE"}  # may still be in the file of a box, or in an answers file
 
 
 # ---------- the values ----------
@@ -307,7 +306,7 @@ FOR_THE_APP = 0o640  # root writes, and the user that runs Soloist and the web i
 
 
 def closed_to_the_app():
-    """The files that only root can read, from a version whose web interface was root."""
+    """Those of its files that it cannot read: a new key of the certificate is for root alone."""
     return [path for path in (paths.PASSWORD, paths.CERTIFICATE_KEY) if path.exists() and path.stat().st_mode & 0o777 != FOR_THE_APP]
 
 

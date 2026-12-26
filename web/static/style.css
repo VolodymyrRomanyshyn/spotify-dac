@@ -135,12 +135,14 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 .console .segment:focus-visible { outline-color: var(--text); }  /* the accent colour does not show on keys that have it */
 .console .segment svg { transition: filter 0.25s; }
 .console .segment.live svg { filter: drop-shadow(0 0 1px rgba(20, 30, 45, 0.55)) drop-shadow(0 0 4px rgba(255, 255, 255, 0.9)); }
-/* the dark theme: every key is dark, and the one that is shown is raised */
+/* the dark theme: the same keys in dark grey, always without the accent colour */
 :root[data-theme="dark"] .console { background: #0c0e10; box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 255, 255, 0.12); }
-:root[data-theme="dark"] .console .segment { background: #16191d; color: #858e98; box-shadow: none; }
+:root[data-theme="dark"] .console .segment {
+  background: linear-gradient(#3a4048, #272c32); color: #b4bbc3;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.5);
+}
 :root[data-theme="dark"] .console .segment[aria-pressed="true"] {
-  background: linear-gradient(#343a41, #1d2126); color: #b4bbc3;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  background: linear-gradient(#14171a, #1b1f23); box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.75), 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 :root[data-theme="dark"] .console .segment.live { color: #fff; text-shadow: 0 0 1px rgba(255, 255, 255, 0.9), 0 0 6px rgba(225, 240, 255, 0.85), 0 0 14px rgba(170, 210, 255, 0.6); }
 :root[data-theme="dark"] .console .segment.live svg { filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.8)) drop-shadow(0 0 4px rgba(200, 225, 255, 0.8)); }
@@ -190,7 +192,7 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 :root[data-theme="dark"] .backdrop { opacity: 0.4; }
 .backdrop.plain { background: var(--accent); }
 .device-name { padding: 12px 0 10px; text-align: center; font-size: 14px; font-weight: 600; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.warning { display: block; margin-top: 10px; padding: 10px 14px; border-radius: 12px; background: var(--surface); color: var(--warn); font-size: 15px; font-weight: 500; }
+.trouble { display: block; margin-top: 10px; padding: 10px 14px; border-radius: 12px; background: var(--surface); color: var(--warn); font-size: 15px; font-weight: 500; }
 #view-playing > .player { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 18px 8px 0; }
 .art-box { flex: 0 1 420px; min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
 .art {
@@ -468,7 +470,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
 @media (orientation: landscape) and (max-height: 520px) {
   .device-name, .readout, .shelf { display: none; }  /* the stations are behind the button beside the title */
   #view-playing > .segments { margin-top: 8px; }
-  #view-playing > .warning { margin-top: 6px; padding-block: 4px; }
+  #view-playing > .trouble { margin-top: 6px; padding-block: 4px; }
   #view-playing > .player { padding: 8px 8px; gap: 32px; }
   .art-box { flex-basis: 34vw; }
   .player-side { gap: 0; }
@@ -478,7 +480,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
   .progress .slider { height: 24px; }
   .controls .icon-btn { width: 52px; height: 52px; }
   .main-control { width: 56px; height: 56px; }
-  .warning { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trouble { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 /* a phone: closer together, so that the cover keeps a good size */
 @media (orientation: portrait) and (max-height: 900px) {
@@ -497,7 +499,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.5); animation: fade 0.2s; }
 }
 @media (orientation: portrait) and (max-height: 600px) {
   .shelf { display: none; }
-  .warning { padding-block: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trouble { padding-block: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (min-width: 1000px) {
   :root { --side: calc(210px + var(--notch)); }

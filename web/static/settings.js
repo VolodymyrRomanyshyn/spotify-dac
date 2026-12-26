@@ -80,7 +80,7 @@ const settingsScreen = (function () {
   sources.show = function (box) {
     api("/api/features").then(function (f) { installed = f.installed; if (config) sources.drawConfig(config); }).catch(function () { /* all are shown */ });
     showSources(box);
-    function ask() { if (!document.hidden) live.refreshStatus().then(function () { if (config && config.values.SPOTIFY_ENABLED !== "no") setText(spotifySub, spotifyState()); }); }
+    function ask() { if (!document.hidden && !live.listening()) live.refreshStatus(); }
     ask();
     statusTimer = setInterval(ask, 15000);
   };
@@ -295,13 +295,13 @@ const settingsScreen = (function () {
       if (key === name) links[key].setAttribute("aria-current", "page"); else links[key].removeAttribute("aria-current");
     });
     if (name) openPart(name); else closePart();
-    if (!live.state.status) live.refreshStatus();
     draw(live.state);
   }
   wide.addEventListener("change", function () { if (shown) show(address); });
   function draw(state) {
     setText(statusSub, statusScreen.summary(state.status).title);
     statusSub.className = "row-sub tone-" + (state.status ? state.status.overall : "");
+    if (config && config.values.SPOTIFY_ENABLED !== "no") setText(spotifySub, spotifyState());
     signOutGroup.hidden = !(app.device && app.device.password);
   }
 

@@ -1,8 +1,12 @@
 // What the box is doing now: one shared state for every screen, and the actions that change it.
-// One request (/api/now) is asked every 2 seconds on the Playing screen, every 5 seconds on the others,
-// and not at all while the page is hidden.
+// The box tells every change over one open connection (/api/events). While the page is hidden there is none, so the box has nobody
+// to tell. When there is no such connection (another version on the box, too many open pages, the box restarts), the page asks:
+// every 5 seconds on the Playing screen and every 10 on the others.
 const live = (function () {
-  const FAST_MS = 2000, SLOW_MS = 5000, STATUS_MS = 30000, ANSWER_MS = 20000;
+  const FAST_MS = 5000, SLOW_MS = 10000, STATUS_MS = 300000, ANSWER_MS = 20000;
+  const GONE_MS = 2000;         // a box that does not answer has no work with it
+  const SILENCE_MS = 40000;     // the box says something every 15 seconds; after this the connection is dead
+  const RETRY_MS = 60000;       // until the next try, when the box has refused the connection
   const SOURCES = ["spotify", "radio", "airplay"];
   const state = {
     ready: false,       // the first answer has arrived
@@ -24,45 +28,108 @@ const live = (function () {
   let volumeTimer = null, volumeHeld = false;
   let lastStation = store.get("lastStation");
   let statusAt = 0, wasPlaying = null;
+  let stream = null, told = false;  // the open connection, and whether it has said something
+  let silence = null, retryAt = 0;
+  const deviceListeners = [];
 
   function changed() { listeners.forEach(function (listener) { listener(state); }); }
 
+  // ---- what the box says ----
+  function take(now) {
+    state.online = true;
+    state.features = now.features;
+    state.spotify = now.spotify;
+    state.radio = now.radio;
+    state.airplay = now.airplay;
+    spotifyAt = Date.now();
+    if (!volumeHeld) state.volume = now.volume;
+    const playing = playingSource();
+    if (playing !== wasPlaying) statusAt = Math.min(statusAt, Date.now() - STATUS_MS + 3000);  // the sound card changes too
+    wasPlaying = playing;
+    state.lastActive = playing || state.lastActive;
+    if (state.source === null || !state.features[state.source]) state.source = firstSource();
+    if (follow) followPlayer();
+    follow = false;
+    state.ready = true;
+    checkStations();
+  }
+  function listen() {
+    if (stream || stopped || document.hidden || !window.EventSource) return;
+    const mine = stream = new EventSource("/api/events");
+    told = false;
+    // the browser would try again by itself, but not after a refusal, and it does not notice a box without power
+    function lost() {
+      if (stream !== mine) return;
+      retryAt = told ? 0 : Date.now() + RETRY_MS;
+      hangUp();
+      refresh();
+    }
+    function hear(name, use) {
+      mine.addEventListener(name, function (event) {
+        if (stream !== mine) return;
+        told = true;
+        clearTimeout(silence);
+        silence = setTimeout(lost, SILENCE_MS);
+        if (use) { use(JSON.parse(event.data)); changed(); }
+      });
+    }
+    silence = setTimeout(lost, ANSWER_MS);
+    mine.onerror = lost;
+    hear("ping");
+    hear("now", function (now) {
+      // the user has just changed something: the page shows that already, and asks when it is done
+      if (busy || timer !== null) return;
+      turn++;  // an answer that is still on its way is older
+      take(now);
+    });
+    hear("device", function (device) { deviceListeners.forEach(function (listener) { listener(device); }); });
+    hear("status", function (status) { state.status = status; statusAt = Date.now(); });
+    hear("box", function (box) {
+      if (state.status) state.status = Object.assign({}, state.status, { dac: box.dac, soloist: Object.assign({}, state.status.soloist, { api: box.api }) });
+    });
+  }
+  function hangUp() {
+    clearTimeout(silence);
+    if (stream) stream.close();
+    stream = null;
+    told = false;
+  }
+
   // ---- asking ----
+  // without a time: the next regular question, which is not needed while there is a connection for the changes
   function schedule(ms) {
     clearTimeout(timer);
-    if (!stopped && !document.hidden) timer = setTimeout(refresh, ms === undefined ? (fast ? FAST_MS : SLOW_MS) : ms);
+    timer = null;
+    if (stopped || document.hidden || (stream && ms === undefined)) return;
+    timer = setTimeout(refresh, ms === undefined ? (fast ? FAST_MS : SLOW_MS) : ms);
   }
   async function refresh() {
     clearTimeout(timer);
+    timer = null;
     const asked = changes, mine = ++turn;
     try {
       const now = await api("/api/now", { timeout: ANSWER_MS });
       if (mine !== turn) return;
       state.online = true;
       if (busy || asked !== changes) { schedule(500); changed(); return; }
-      state.features = now.features;
-      state.spotify = now.spotify;
-      state.radio = now.radio;
-      state.airplay = now.airplay;
-      spotifyAt = Date.now();
-      if (!volumeHeld) state.volume = now.volume;
-      const playing = playingSource();
-      if (playing !== wasPlaying) statusAt = Math.min(statusAt, Date.now() - STATUS_MS + 3000);  // the sound card changes too
-      wasPlaying = playing;
-      state.lastActive = playing || state.lastActive;
-      if (state.source === null || !state.features[state.source]) state.source = firstSource();
-      if (follow) followPlayer();
-      follow = false;
-      state.ready = true;
-      checkStations();
+      take(now);
+      if (Date.now() >= retryAt) listen();
     } catch (err) {
       if (err.status === 401) return;  // the sign-in screen is shown; the app starts again after it
       if (mine !== turn) return;
       state.online = false;
+      changed();
+      return schedule(GONE_MS);
     }
     changed();
-    if (fast && state.ready && Date.now() - statusAt > STATUS_MS) refreshStatus();
+    if (!stream && (fast || !state.status) && Date.now() - statusAt > STATUS_MS) refreshStatus();
     schedule();
+  }
+  // the page opens, or is shown again
+  function start() {
+    retryAt = 0;
+    listen();
+    if (!stream) refresh();
   }
   // the status runs many commands on the Pi, so it is asked rarely
   async function refreshStatus() {
@@ -118,7 +185,7 @@ const live = (function () {
     if (name && state.features[name]) state.source = name;
   }
   function showWhatPlays() {
-    follow = true;
+    follow = !told;  // what the box tells is never old
     followPlayer();
     changed();
   }
@@ -258,17 +325,28 @@ const live = (function () {
       const sent = state.volume;
       try { await api("/api/volume", { body: { percent: sent } }); } catch (err) { toast(err.message, "bad"); }
       changes++;
-      if (sent === state.volume) volumeHeld = false;
+      if (sent !== state.volume) return;
+      volumeHeld = false;
+      schedule(600);
     }, 300);
   }
 
-  document.addEventListener("visibilitychange", function () { if (!document.hidden && !stopped) { showWhatPlays(); refresh(); } });
+  // a page that nobody sees does not listen
+  function hide() { hangUp(); clearTimeout(timer); timer = null; turn++; }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) hide();
+    else if (!stopped) { showWhatPlays(); start(); }
+  });
+  window.addEventListener("pagehide", hide);
+  window.addEventListener("pageshow", function (event) { if (event.persisted && !stopped && !document.hidden) { showWhatPlays(); start(); } });
 
   return {
-    state, refresh, refreshStatus, loadStations, saveStations, playingSource, enabledSources, setSource, showWhatPlays, describe, position,
+    state, start, refresh, refreshStatus, loadStations, saveStations, playingSource, enabledSources, setSource, showWhatPlays, describe, position,
     spotifyControl, playFromQueue, playStation, stopRadio, mainAction, setVolume,
     onChange(listener) { listeners.push(listener); },
-    setFast(on) { const was = fast; fast = on; if (on && !was) refresh(); },
-    stop() { stopped = true; clearTimeout(timer); },
+    onDevice(listener) { deviceListeners.push(listener); },
+    listening() { return !!stream; },
+    setFast(on) { const was = fast; fast = on; if (on && !was && !stream) refresh(); },
+    stop() { stopped = true; hide(); },
   };
 })();

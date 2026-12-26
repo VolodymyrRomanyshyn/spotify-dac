@@ -58,12 +58,15 @@ def _soloist_version():
     return _VERSION[changed]
 
 
-def _soloist():
+def _soloist_api():
     spotify = player.spotify
     reachable = spotify.reachable
-    return {"version": _soloist_version(), "api": {
-        "reachable": reachable, "websocket": "127.0.0.1:" + settings.current()["SOLOIST_WS_PORT"] if reachable else None,
-        "logged_in": spotify.logged_in, "active_device": spotify.active}}
+    return {"reachable": reachable, "websocket": "127.0.0.1:" + settings.current()["SOLOIST_WS_PORT"] if reachable else None,
+            "logged_in": spotify.logged_in, "active_device": spotify.active}
+
+
+def _soloist():
+    return {"version": _soloist_version(), "api": _soloist_api()}
 
 
 def _dac():
@@ -189,6 +192,11 @@ def _last_update():
     except OSError:
         return []
     return lines[-3:]
+
+
+def box():
+    """What is quick to read and changes with the music: a part of the status that open pages are told at once, see events.py."""
+    return {"dac": _dac(), "api": _soloist_api()}
 
 
 def get_status(req):

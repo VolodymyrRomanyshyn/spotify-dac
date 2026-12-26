@@ -47,6 +47,11 @@ STATUS = {
     "airplay": AIRPLAY,
 }
 
+# GET /api/events does not end, so it is not in the lists below. It tells "now", "device" and "status" (the answers of these
+# routes), and "box", a part of the status. See test_events.py
+EVENTS = "/api/events"
+BOX = {"dac": STATUS["dac"], "api": STATUS["soloist"]["api"]}
+
 GET = {
     "/api/now": {"features": SOURCES, "volume": int, "airplay": OrNone(dict(AIRPLAY, name=str)),
                  "spotify": OrNone(dict(SONG, status=TEXT_OR_NONE, position_ms=INT_OR_NONE)),

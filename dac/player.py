@@ -32,11 +32,12 @@ APPLY_SECONDS = 2     # between two of them
 
 class Player:
     def __init__(self):
+        self.changed = lambda: None  # called after each change that the app shows, also when it may be none: it must not wait
         self.level = Level()
         self.guard = StartGuard()
         self.sound = Sound(self._wake)
         self.spotify = Spotify(self._spotify_event, self._spotify_gone)
-        self.radio = Radio(self._radio_may_play)
+        self.radio = Radio(self._radio_may_play, changed=lambda: self.changed())
         self.airplay = AirPlay(self.sound, lambda: self.level.percent, self._level_of_airplay, self._wake)
         self._lock = threading.RLock()   # around a decision, never around waiting
         self._bells = [threading.Event() for _ in range(4)]  # one for each work()
@@ -145,6 +146,7 @@ class Player:
     def _wake(self):
         for bell in self._bells:
             bell.set()
+        self.changed()
 
     def work(self, step, bell):
         """Until close(). step() does what is to be done, and returns the seconds until its next time, unless the bell rings before."""

@@ -5,7 +5,7 @@ import shutil
 import sys
 import time
 
-from .. import files, paths, settings
+from .. import files, paths, settings, updater
 from ..api import auth
 from . import record, services, source, versions
 from .engine import SetupError, Step
@@ -299,14 +299,7 @@ class Soloist(Step):
             return []
         if not paths.SOLOIST.exists():
             return ["download Soloist"]
-        built = re.search(r"\d{4}-\d{2}-\d{2}", box.commands.run(paths.SOLOIST, "--version")[1])  # the same rule as in dac-update
-        try:
-            asked = int(files.read(paths.STATE / "soloist.last-check") or 0)
-            since = time.mktime(time.strptime(built.group(), "%Y-%m-%d")) if built else int(files.read(paths.STATE / "soloist.installed") or 0)
-        except ValueError:
-            return []
-        age = (time.time() - since) / 86400
-        old = age >= int(box.values["SOLOIST_UPDATE_AFTER_DAYS"]) and time.time() - asked > 86400
+        old = updater.age_days() >= int(box.values["SOLOIST_UPDATE_AFTER_DAYS"]) and time.time() - updater.read_number(updater.ASKED) > updater.DAY
         return ["look for a newer Soloist"] if old else []
 
     def do(self, box):
@@ -321,7 +314,7 @@ class Soloist(Step):
         if paths.SOLOIST.read_bytes() == before:
             return "ok, no newer one"
         box.new_soloist = True
-        box.undo["soloist"] = before is not None  # dac-update keeps the one before
+        box.undo["soloist"] = before is not None  # the updater keeps the one before
         box.changed.append("Soloist: " + (version or ["new"])[0])
 
 
@@ -346,7 +339,7 @@ class Switch(Step):
         if box.new_soloist:
             names.add("soloist")
         if box.new_session or box.new_packages:
-            names |= {services.SOUND, services.VOLUME, "soloist", "spotify-dac-radio"}
+            names |= {services.SOUND, "soloist", "spotify-dac-radio"}
         return names
 
     def do(self, box):
@@ -367,8 +360,8 @@ class Check(Step):
     def do(self, box):
         names = box.must_work()
         services.check(box, names, after_change=box.switching)
-        if not box.reboot and services.state(box, services.VOLUME, "is-active") == "failed":
-            box.warn("The DAC was not found. Is it switched on? See: sudo journalctl -b -u spotify-dac-volume")
+        if not box.reboot and not services.sees_the_dac(box):
+            box.warn("The DAC was not found. Is it switched on? It is used as soon as it is there.")
 
 
 STEPS = (System, Backup, Packages, User, Settings, NewVersion, SystemFiles, BootConfig, Soloist, Switch, Check)

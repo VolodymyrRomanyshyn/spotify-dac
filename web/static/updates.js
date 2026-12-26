@@ -93,7 +93,7 @@ const updatesScreen = (function () {
     }
   }
   async function checkSoloist() {
-    soloist.draw({ text: "Checking for a newer Soloist...", tone: "", busy: true, update: null, detail: "This can take a minute." });
+    soloist.draw({ text: "Checking for a newer Soloist...", tone: "", busy: true, update: null, detail: "When there is one, it is downloaded to see its version. That can take a minute." });
     try {
       showSoloist(await api("/api/soloist/check", { body: {} }));
     } catch (err) {

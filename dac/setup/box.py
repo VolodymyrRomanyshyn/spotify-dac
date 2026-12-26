@@ -8,7 +8,7 @@ import sys
 import time
 import traceback
 
-from .. import files, paths, settings
+from .. import files, paths, settings, updater
 from . import record, services, source, versions
 from .engine import Commands, Log, Screen, SetupError, Step, run_steps
 from .steps import STEPS, BootConfig, Check, Packages, Soloist, check_free_space
@@ -287,10 +287,9 @@ def go_back(box, plan, reason):
     if old == bad:
         versions.save_system_files(old, versions.system_files(versions.folder(old), box.uid(), settings.current()))
     restart = restarts_for(old, changed_settings)
-    kept = paths.SOLOIST.with_name("soloist.prev")
-    if undo.get("soloist") and kept.exists():
-        # soloist.sha256 stays that of the build that does not work: dac-update waits for another one then
-        files.write(paths.SOLOIST, kept.read_bytes(), 0o755)
+    if undo.get("soloist"):
+        fault = services.state(box, "soloist", "is-active") != "active"  # not when something else does not work
+        updater.attempt(updater.with_lock, lambda lock: updater.put_back(refuse=fault))
         restart.add("soloist")
     # whatever does not run now gets a new try
     restart |= set(services.USES) - set(services.working(box))

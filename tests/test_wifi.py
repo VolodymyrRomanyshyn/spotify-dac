@@ -533,26 +533,6 @@ class NmcliOutputTests(unittest.TestCase):
         self.assertEqual(wifi.captive_dns_conf().strip(), "address=/#/10.42.0.1")
 
 
-class ResetButtonTests(unittest.TestCase):
-    def setUp(self):
-        from dac.api import resetbutton
-        self.rb = resetbutton
-
-    def test_quick_press_reboots_on_release(self):
-        self.assertEqual(self.rb.reset_action(0.3, still_held=False), "reboot")
-        self.assertEqual(self.rb.reset_action(4.9, still_held=False), "reboot")
-
-    def test_hold_is_waiting_until_five_seconds_then_starts_the_hotspot(self):
-        self.assertEqual(self.rb.reset_action(4.9, still_held=True), "wait")
-        self.assertEqual(self.rb.reset_action(5.0, still_held=True), "hotspot")
-
-    def test_releasing_after_five_seconds_does_not_reboot(self):
-        self.assertEqual(self.rb.reset_action(6.0, still_held=False), "none")
-
-    def test_hotspot_led_is_two_flashes_and_a_pause(self):
-        self.assertEqual(self.rb.LED_HOTSPOT_ON, [(0.1, 0.1), (0.1, 0.7)])
-
-
 class CaptiveRoutingTests(unittest.TestCase):
     def setUp(self):
         from dac.api import captive

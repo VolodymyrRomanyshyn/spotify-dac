@@ -43,7 +43,8 @@ UNFINISHED = ".unfinished"
 RESTORING = ".restoring"  # the backup that is being put back; after a power cut the next start of the box goes on with it
 
 # put back as a whole: files that came later are gone after a restore
-RECORD = "var/lib/spotify-dac/code.update"  # of the update that makes the backup: not saved
+# not saved: of the update that makes the backup, and of a Soloist that has to show that it runs (the one before it is not saved either)
+NOT_SAVED = ("var/lib/spotify-dac/code.update", "var/lib/spotify-dac/soloist.trial")
 FOLDERS = ["etc/spotify-dac", "var/lib/spotify-dac", "var/lib/soloist", "opt/spotify-dac"]
 # only with --wifi, and only added or replaced: a network that was saved later stays.
 # Raspberry Pi OS keeps most networks in netplan, not in NetworkManager's own folder.
@@ -93,7 +94,7 @@ def add_folder(tar, top):
             continue  # it was no folder when it was its turn, and is one now
         for leaf in sorted(folders) + sorted(names):
             name = f"{base}/{leaf}"
-            if name == RECORD:
+            if name in NOT_SAVED:
                 continue
             if len(os.fsencode(name)) > MAX_NAME:
                 say(f"The name is too long, left out: {name[:100]}...")

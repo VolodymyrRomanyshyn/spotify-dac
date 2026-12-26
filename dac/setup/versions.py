@@ -11,12 +11,15 @@ import json
 import os
 import shutil
 
-from .. import files, paths, takeover
+from .. import files, paths
 from . import services, source
 from .engine import SetupError
 
-PROGRAMS = ("dac", "dac-update", "dac-status", "dac-sink-volume", "dac-helper", "dac-backup", "nespi-power", "nespi-fan")
+PROGRAMS = ("dac", "dac-update", "dac-status", "dac-helper", "dac-backup", "nespi-power", "nespi-fan")
 SYSTEM_FILE = "system.json"
+# of the installation from before the versions, which has no list of its files; no version has these any more
+FORMER = ("/etc/systemd/system/spotify-dac-netwatch.service", "/etc/systemd/system/spotify-dac-volume.service",
+          "/usr/local/sbin/dac-netwatch", "/usr/local/sbin/dac-sink-volume")
 FINISHER = "spotify-dac-setup"
 
 
@@ -61,7 +64,9 @@ def clean_up():
             shutil.rmtree(path, ignore_errors=True)
     for name in ("web", "radio", "radio.new", "radio.old"):
         shutil.rmtree(paths.OPT / name, ignore_errors=True)
-    takeover.forget()
+    # the web interface from before the versions would read them again after "dac rollback": an old level, and a station to start
+    for path in (paths.STATE / "volume.json", *(paths.RUN / f"spotify-dac-{name}" for name in ("radio.json", "level.env", "volume-started"))):
+        path.unlink(missing_ok=True)
 
 
 # ---------- its system files ----------
@@ -116,8 +121,9 @@ def prepare_switch(target, restart, previous, undo=None, back=None, old_files=()
     if not wanted or not source.read_version(folder(target)):
         raise SetupError(f"The version {target} is not complete.")
     now = linked(paths.CURRENT)
+    former = [path for path in FORMER if os.path.lexists(paths.real(path))]
     plan = {"to": target, "from": now, "restart": sorted(restart), "before": linked(paths.PREVIOUS), "previous": previous,
-            "undo": undo or {}, "back": back, "remove": sorted((set(saved_system_files(now)) | set(old_files)) - set(wanted))}
+            "undo": undo or {}, "back": back, "remove": sorted((set(saved_system_files(now)) | set(old_files) | set(former)) - set(wanted))}
     os.sync()  # the version itself first
     files.write(paths.SWITCHING, json.dumps(plan), 0o600)
     paths.UNDO.unlink(missing_ok=True)  # it is in the plan now

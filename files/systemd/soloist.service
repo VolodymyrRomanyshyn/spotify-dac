@@ -20,7 +20,8 @@ Environment=XDG_RUNTIME_DIR=/run/user/@UID@
 # sets $STATE_DIRECTORY / $CACHE_DIRECTORY, which soloist uses for session + cache
 StateDirectory=soloist
 CacheDirectory=soloist
-ExecStartPre=+/usr/local/sbin/dac-update --if-missing
+# only when there is no Soloist: this start is the time that a person waits
+ExecStartPre=+/bin/sh -c '[ -x /usr/local/bin/soloist ] || exec /usr/local/sbin/dac-update --if-missing'
 # The level Soloist starts at (its own default is 40): the one in use now, which the web interface writes (/run is empty after a
 # boot), or the default from the settings. One that is not 0-100 (a config edited by hand) would not let it start: 25 then.
 # The API key goes in through a pipe, because every user of the box can read the command line of a program.
@@ -28,8 +29,9 @@ ExecStart=/bin/sh -c '[ -r /run/spotify-dac/level ] && read -r level < /run/spot
   case "$$DEFAULT_VOLUME" in [0-9]|[1-9][0-9]|100) ;; *) DEFAULT_VOLUME=25 ;; esac; \
   echo "$$SOLOIST_API_KEY" | /usr/local/bin/soloist setup-api-key || echo "The API key could not be saved. Soloist uses the one from before."; unset SOLOIST_API_KEY; \
   exec /usr/local/bin/soloist --device-name "$$DEVICE_NAME" --ws "127.0.0.1:$$SOLOIST_WS_PORT" --initial-volume "$$DEFAULT_VOLUME"'
-# exit code 10 = build expired -> fetch a new build, then Restart= brings it back
-ExecStopPost=+/usr/local/sbin/dac-update --expired-hook
+# Exit code 10: the build is too old, so fetch a new one; then Restart= brings it back. With soloist.trial there is a new build that
+# has to show that it runs: when it does not, the one before comes back.
+ExecStopPost=+/bin/sh -c 'if [ "$$EXIT_STATUS" = 10 ] || [ -e /var/lib/spotify-dac/soloist.trial ]; then exec /usr/local/sbin/dac-update --expired-hook; fi'
 # the name in the log; without it the lines are from "sh"
 SyslogIdentifier=soloist
 Restart=always

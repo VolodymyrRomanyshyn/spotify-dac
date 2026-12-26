@@ -7,7 +7,8 @@ An inventory of every feature and behaviour of the backend and the installer, ta
 "Special case" means: it was fixed or chosen on purpose, and a new backend must do the same.
 
 The paths are those of that time: `web/server.py` and `web/api/` are now `dac/server.py` and `dac/api/`, and `install.sh` and `lib/`
-became `dac/setup/`, see [structure.md](structure.md). `dac-netwatch` is now a part of `dac-helper`.
+became `dac/setup/`, see [structure.md](structure.md). `dac-netwatch` is now a part of `dac-helper`, `dac-sink-volume` is in
+`dac/audio.py`, and `dac-update` is `dac/updater.py`.
 
 ## 1. The parts
 

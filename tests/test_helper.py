@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
-from dac import files, helper, paths, settings, system, takeover  # noqa: E402
+from dac import files, helper, paths, settings, system  # noqa: E402
 from dac.api import auth, common  # noqa: E402
 from dac.helper import actions  # noqa: E402
 from dac.helper import server  # noqa: E402
@@ -246,10 +246,20 @@ class RootTests(unittest.TestCase):
                 self.assertTrue(path.startswith("/etc/spotify-dac/"), f"{name}: {path}")
 
     def test_an_update_of_soloist_takes_no_orders_from_its_user(self):
-        """systemd starts it as root, with the home folder of the user "soloist"."""
+        """systemd starts it as root, with the home folder of the user "soloist": Python would load what that user has put there."""
         text = (ROOT / "bin/dac-update").read_text()
-        self.assertLess(text.index("export HOME=/root"), text.index("CONFIG="))
-        self.assertEqual(re.findall(r"\bcurl (\S+)", re.sub(r"(?m)^\s*#.*", "", text)), ["--disable"])  # it must be the first option
+        self.assertEqual(text.splitlines()[0], "#!/usr/bin/python3 -I")
+        with tempfile.TemporaryDirectory() as home:
+            env = {"HOME": home, "PYTHONPATH": home, "PATH": os.environ["PATH"], "SPOTIFY_DAC_ROOT": home}
+            site = subprocess.run(["/usr/bin/python3", "-c", "import site; print(site.getusersitepackages())"], env=env, capture_output=True, text=True, check=True)
+            for folder in (home, site.stdout.strip()):
+                Path(folder).mkdir(parents=True, exist_ok=True)
+                (Path(folder) / "usercustomize.py").write_text(f"open({home + '/taken'!r}, 'w')")
+            subprocess.run(["/usr/bin/python3", "-c", "pass"], env=env, check=True)
+            self.assertTrue((Path(home) / "taken").exists())  # this is what "-I" is for
+            (Path(home) / "taken").unlink()
+            subprocess.run([*text.splitlines()[0][2:].split(), ROOT / "bin/dac-update", "--help"], env=env, capture_output=True, check=True)
+            self.assertFalse((Path(home) / "taken").exists())
 
     def test_nobody_else_can_hold_a_lock(self):
         with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(paths, "LOCK", Path(folder) / "lock"), \
@@ -277,59 +287,6 @@ class RootTests(unittest.TestCase):
             for uid, start in ((0, ["runuser", "-u", "soloist", "--", "env"]), (999, ["env"])):
                 with unittest.mock.patch.object(system.os, "geteuid", return_value=uid):
                     self.assertEqual(system.in_session("pactl"), [*start, "XDG_RUNTIME_DIR=/run/user/999", "pactl"])
-
-
-class TakeoverTests(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.dir = Path(folder.name)
-        self.old, self.new = {}, {}
-        for name in ("volume", "radio", "mark"):
-            self.old[name], self.new[name] = self.dir / f"old-{name}", self.dir / f"new/{name}"
-        for name, value in (("MOVED", tuple((self.old[n], self.new[n]) for n in self.old)), ("OLD_MARK", self.old["mark"]), ("MARK", self.new["mark"]),
-                            ("OLD_LEVEL", self.dir / "old-level")):
-            patch = unittest.mock.patch.object(takeover, name, value)
-            patch.start()
-            self.addCleanup(patch.stop)
-        self.old["volume"].write_text('{"percent": 40}')
-        self.old["radio"].write_text('{"station": "rock"}')
-
-    def taken(self):
-        return {name for name, path in self.new.items() if path.exists()}
-
-    def test_after_an_update_the_level_and_the_station_stay(self):
-        self.old["mark"].touch()
-        takeover.take()
-        self.assertEqual(self.taken(), {"volume", "radio", "mark"})
-        self.new["radio"].unlink()  # the user stops it, and the web interface starts again
-        takeover.take()
-        self.assertNotIn("radio", self.taken())
-
-    def test_the_version_before_ran_again(self):
-        """It came back without give_back(), for example from a backup."""
-        self.old["mark"].touch()
-        takeover.take()
-        self.old["volume"].write_text('{"percent": 55}')
-        self.old["radio"].unlink()
-        later = time.time() + 5
-        os.utime(self.old["volume"], (later, later))
-        takeover.take()
-        self.assertEqual((self.new["volume"].read_text(), self.taken()), ('{"percent": 55}', {"volume", "mark"}))
-
-    def test_what_the_web_interface_wrote_can_be_anything(self):
-        self.new["radio"].parent.mkdir()
-        for radio in ("[" * 60000, '{"station": "x"}', '{"station": "x", "url": "u", "addresses": [1]}', "5"):
-            self.new["radio"].write_text(radio)
-            takeover.give_back()
-            self.assertFalse(self.old["radio"].exists(), radio[:50])
-        self.new["radio"].write_text('{"station": "x", "url": "u", "addresses": ["u"], "more": 1}')
-        takeover.give_back()
-        self.assertEqual(json.loads(self.old["radio"].read_text()), {"station": "x", "url": "u", "addresses": ["u"]})
-
-    def test_files_of_another_time_are_left_alone(self):
-        takeover.take()  # the version before has not run since the start of the box
-        self.assertEqual(self.taken(), set())
 
 
 if __name__ == "__main__":

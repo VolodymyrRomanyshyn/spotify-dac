@@ -11,7 +11,7 @@ from .. import helper, paths, settings
 from ..player import player
 from ..system import ApiError, in_session, run
 
-SERVICES = ["soloist", "spotify-dac-radio", "nespi-power", "nespi-fan", "spotify-dac-volume", "spotify-dac-web", "spotify-dac-helper"]
+SERVICES = ["soloist", "spotify-dac-radio", "nespi-power", "nespi-fan", "spotify-dac-web", "spotify-dac-helper"]
 UPDATE_LOG = Path("/var/log/spotify-dac-update.log")
 THERMAL = Path("/sys/class/thermal/thermal_zone0/temp")
 

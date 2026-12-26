@@ -25,7 +25,6 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # so that this file can be started by its name
 
-from dac import takeover  # noqa: E402
 from dac.api import auth, captive, config, events, hardware, playing, soloist, status, update, wifi  # noqa: E402
 from dac.api.common import MAX_BODY, ApiError, Request, check_host, check_origin, feature_on  # noqa: E402
 from dac.player import player  # noqa: E402
@@ -238,7 +237,6 @@ class WebServer(ThreadingHTTPServer):
 def serve(httpd):
     """Until systemd stops the service."""
     signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))  # so that "finally" runs
-    takeover.take()
     player.start()
     try:
         httpd.serve_forever()

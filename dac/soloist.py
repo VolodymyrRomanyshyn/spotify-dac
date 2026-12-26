@@ -1,7 +1,7 @@
 """Soloist on the Settings page: the installed build, whether a newer one exists, and updating it.
 
-The updater (bin/dac-update) does the work. check() and update() run in the helper, as root, and start it, so the web page never waits for a
-download. A check downloads the archive and compares it with the installed one, without installing.
+The updater (dac/updater.py) does the work. check() and update() run in the helper, as root, and start it, so the web page never waits for a
+download. A check asks Spotify's server for the mark of its file. Only a file with another mark is downloaded, to tell which version it is.
 The updater records each install run in RESULT_FILE, so the page can show the progress and the result.
 """
 import re

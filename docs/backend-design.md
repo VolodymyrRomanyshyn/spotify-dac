@@ -366,3 +366,14 @@ What nobody notices, but should not be undone:
 
 Accepted: right after the update to this version, "previous" is one whose web server is root, and the button in the app can go back to
 it. That ends with the next update.
+
+Measured on rpi-2 (Pi 3B+), before and after phase 4:
+
+| | before | after |
+|---|---|---|
+| `/api/network`, the first time | 5.0 s | 0.28 s |
+| `/api/network`, after that | 1.4 s | 0.28 s |
+| what watches the network | 9.5% of one core | 0.2%; 1.8% while the hotspot is on |
+| NetworkManager | 2.0% | 0.06% |
+
+The iPhone does not save a password without a username. The sign-in page has one that nobody sees: the name of the box. The server ignores it.

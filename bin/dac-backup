@@ -49,16 +49,15 @@ FOLDERS = ["etc/spotify-dac", "var/lib/spotify-dac", "var/lib/soloist", "opt/spo
 # only with --wifi, and only added or replaced: a network that was saved later stays.
 # Raspberry Pi OS keeps most networks in netplan, not in NetworkManager's own folder.
 WIFI = ["etc/netplan", "etc/NetworkManager/system-connections"]
-UNITS = ["soloist", "spotify-dac-radio", "spotify-dac-web", "spotify-dac-volume", "spotify-dac-boot-update", "spotify-dac-boot-apt",
-         "spotify-dac-airplay", "spotify-dac-helper", "spotify-dac-netwatch", "spotify-dac-setup", "nespi-power", "nespi-fan"]
+UNITS = ["soloist", "spotify-dac-radio", "spotify-dac-web", "spotify-dac-boot-update", "spotify-dac-boot-apt",
+         "spotify-dac-airplay", "spotify-dac-helper", "spotify-dac-setup", "nespi-power", "nespi-fan"]
 # put back one by one: a file that was not there is removed again
 FILES = ["usr/local/bin/soloist", "boot/firmware/config.txt",
-         *(f"usr/local/sbin/{name}" for name in ("dac", "dac-update", "dac-status", "dac-sink-volume", "dac-helper", "dac-netwatch", "dac-backup",
-                                                 "nespi-power", "nespi-fan")),
+         *(f"usr/local/sbin/{name}" for name in ("dac", "dac-update", "dac-status", "dac-helper", "dac-backup", "nespi-power", "nespi-fan")),
          *(f"etc/systemd/system/{unit}.service" for unit in UNITS),
          "etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "etc/wireplumber/wireplumber.conf.d/50-spotify-dac.conf",
          "etc/NetworkManager/conf.d/99-spotify-dac-wifi.conf", "etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf"]
-# what goes on after a power cut in a restore: put back at the very end. The first backups do not know "dac" and its service.
+# what goes on after a power cut in a restore: put back at the very end, and never removed
 LAST = ("usr/local/sbin/dac-backup", "usr/local/sbin/dac", "etc/systemd/system/spotify-dac-setup.service")
 SETUP = "var/lib/spotify-dac-setup"  # an installation that was cut off; see SWITCHING and UNDO in dac/paths.py
 # read only when the box or its sound starts
@@ -202,10 +201,6 @@ def unfinished():
 def remove_old(*needed):
     """The needed ones stay in any case: after a wrong clock the newest backup may have the oldest name."""
     needed += (unfinished(),)
-    try:  # what "sudo dac rollback" needs, see dac/setup/box.py
-        needed += (ROOT / STORE / (ROOT / "opt/spotify-dac/previous-backup").read_text(encoding="utf-8").strip(),)
-    except OSError:
-        pass
     for old in backups()[KEEP:] + backups(before_restore=True)[KEEP_BEFORE_RESTORE:]:
         if old not in needed:
             old.unlink()
@@ -334,11 +329,9 @@ def put_back_file(stage, manifest, name):
         put = put_boot_file if name.startswith("boot/") else put_file
         return [name] if put(stage / name, ROOT / name) else []
     newer = name.endswith(".service") and Path(name).stem not in manifest["units"]  # a service that the box of the backup did not know
-    if (name in manifest["absent"] or name in LAST or newer) and there(name):
+    if (name in manifest["absent"] or newer) and name not in LAST and there(name):
         if name.endswith(".service"):
             run("systemctl", "disable", Path(name).stem)
-            if name in LAST and os.environ.get("SPOTIFY_DAC_AT_BOOT"):
-                return []  # this program runs in it, see the file
         (ROOT / name).unlink()
         return [name]
     return []
@@ -423,7 +416,7 @@ def main():
         if args.finish:
             (ROOT / STORE / RESTORING).unlink(missing_ok=True)  # it will not work at the next start either
         raise
-    if chosen and not os.environ.get("SPOTIFY_DAC_SETUP"):  # the setup holds its lock itself, and makes backups: so its lock is the first
+    if chosen:  # not for a backup: the setup makes one while it holds its lock. So that lock is the first.
         setup_lock = take_lock("spotify-dac-setup.lock", "An installation is running, waiting for its end")
     else:
         setup_lock = contextlib.nullcontext()

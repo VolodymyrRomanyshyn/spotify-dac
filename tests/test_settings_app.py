@@ -405,7 +405,7 @@ class OneListTests(unittest.TestCase):
         self.assertGreater(len(found), 15)
 
     def test_the_backend_and_the_app_use_only_keys_of_the_list(self):
-        known = set(settings.SETTINGS) | settings.ANSWERS | settings.NOT_USED_ANY_MORE
+        known = set(settings.SETTINGS) | settings.ANSWERS
         for path in [*(ROOT / "dac").rglob("*.py"), *(ROOT / "web/static").glob("*.js"), ROOT / "bin/dac-helper"]:
             used = set(re.findall(r"""["']([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["']|values\.([A-Z]+_[A-Z_]+)""", path.read_text(encoding="utf-8")))
             used = {name for pair in used for name in pair if name}

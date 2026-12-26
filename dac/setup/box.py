@@ -35,11 +35,10 @@ class Box:
         self._uid = None
         self.active_before = set()
         # what the steps have done
-        self.backup = None
         self.undo = {}       # what the steps before the switch have changed, as it was before; see undo_settings()
         self.old_files = ()  # the system files that this version had until now
         self.new_packages = self.new_session = self.new_version = self.new_soloist = False
-        self.reboot = self.switching = self.restoring = False
+        self.reboot = self.switching = False
         self.changed_settings = set()
 
     def set_answers(self, given):
@@ -228,8 +227,6 @@ def failed(box, run, err):
 
 
 def after_going_back(plan):
-    if plan["from"] is None:
-        return "The installation from before is back, from its backup."
     return ("The box went back to the settings before, and everything works again." if plan["to"] == plan["from"]
             else "The box went back to the version before, and everything works again.")
 
@@ -247,9 +244,7 @@ def failed_early(box, run, reason):
                 versions.save_system_files(box.version.id, box.old_files)
         except OSError as err:
             box.log.line(f"not everything was put back: {err}")
-    run.write(state="failed", works=box.was_installed and not box.restoring, reason=reason)
-    if box.restoring:
-        return
+    run.write(state="failed", works=box.was_installed, reason=reason)
     box.screen.say("\nThe box still runs the version it had." if box.was_installed
                    else "\nThe box is not installed yet. The next try goes on from here.")
 
@@ -274,14 +269,9 @@ def settings_in(undo):
 def go_back(box, plan, reason):
     """After a switch that does not work: to the version and the settings before. False when there is nothing before."""
     bad, old, undo = plan["to"], plan["from"], plan["undo"]
-    if old is None:
-        saved = files.read(paths.PREVIOUS_BACKUP)
-        if saved:
-            restore_backup(box, saved.strip())
-        return bool(saved)
-    changed_settings = settings_in(undo)
-    if old == bad and not undo:
+    if old is None or old == bad and not undo:
         return False
+    changed_settings = settings_in(undo)
     undo_settings(box, undo)
     old_files = versions.saved_system_files(old)
     if old == bad:
@@ -306,13 +296,6 @@ def restarts_for(target, changed_settings=frozenset()):
                                versions.changed_files(versions.saved_system_files(target)), changed_settings)
 
 
-def restore_backup(box, name):
-    """Back to the state before the box had versions: settings, programs and services from the backup."""
-    program = versions.folder(versions.linked(paths.CURRENT)) / "bin/dac-backup"
-    box.commands.must("The backup could not be put back.", sys.executable, "-B", program, "--restore", name, "--yes",
-                      timeout=1800, env={"SPOTIFY_DAC_SETUP": "1"}, hint=f"Try: sudo dac-backup --restore {name}")
-
-
 # ---------- going back by hand ----------
 
 class Back(Step):
@@ -320,37 +303,22 @@ class Back(Step):
 
     def do(self, box):
         target = versions.linked(paths.PREVIOUS)
-        if target:
-            versions.switch(box, box.start_switch(target, restarts_for(target), versions.linked(paths.CURRENT)))
-            box.changed.append(f"version {target}")
-            return f"ok, {target}"
-        box.restoring = True
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-        restore_backup(box, files.read(paths.PREVIOUS_BACKUP).strip())
-        return "ok, the installation from before the versions"
-
-
-def can_go_back():
-    """"version", "backup" (the box had no versions before), or None."""
-    if versions.linked(paths.PREVIOUS):
-        return "version"
-    saved = files.read(paths.PREVIOUS_BACKUP)
-    return "backup" if saved and paths.real("/var/backups/spotify-dac").joinpath(saved.strip()).exists() else None
+        versions.switch(box, box.start_switch(target, restarts_for(target), versions.linked(paths.CURRENT)))
+        box.changed.append(f"version {target}")
+        return f"ok, {target}"
 
 
 def rollback(box):
     old, new = source.installed(), source.read_version(paths.PREVIOUS)
     box.note_active()
-    to_version = can_go_back() == "version"
     run = Run(box, old.commit if old else None, new.commit if new else None, "back")
     try:
-        run_steps(box, [Back(), Check()] if to_version else [Back()], run.step)
+        run_steps(box, [Back(), Check()], run.step)
     except (Exception, KeyboardInterrupt) as err:
         failed(box, run, err)
         return False
     run.write(state="installed", stage=None)
-    if to_version:
-        versions.settled()
+    versions.settled()
     return True
 
 

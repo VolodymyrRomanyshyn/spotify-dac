@@ -56,8 +56,6 @@ sudo dac settings     # answer the questions of the installer again
 Each version is in its own folder in `/opt/spotify-dac/versions`. Until everything is downloaded, installed and tested, the
 box goes on with the version it has. Then it switches, and checks that everything runs. When that does not work within a
 minute, it goes back by itself and says why. After a power cut in the middle, the next start finishes the switch.
-On a box that was installed before there were versions, `sudo dac rollback` puts the old installation back from the backup
-that the installer made, with the settings and stations of that time.
 
 ## How it works
 

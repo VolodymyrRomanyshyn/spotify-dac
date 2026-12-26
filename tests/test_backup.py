@@ -250,16 +250,16 @@ class BackupTests(unittest.TestCase):
 
     def test_after_an_error_a_newer_service_runs_again(self):
         (self.tools / "systemctl").write_text(
-            SYSTEMCTL.replace('"is-enabled nespi-fan"', '"is-enabled nespi-fan"|"is-enabled spotify-dac-netwatch"'))
+            SYSTEMCTL.replace('"is-enabled nespi-fan"', '"is-enabled nespi-fan"|"is-enabled spotify-dac-helper"'))
         self.tool()
         (self.tools / "systemctl").write_text(SYSTEMCTL)
-        self.write("etc/systemd/system/spotify-dac-netwatch.service", "newer than the backup")
+        self.write("etc/systemd/system/spotify-dac-helper.service", "newer than the backup")
         self.break_the_boot_partition()
         self.log.write_text("")
         self.tool("--restore", "latest", "--yes", code=1)
         calls = self.log.read_text().splitlines()
-        self.assertIn("enable spotify-dac-netwatch", calls)
-        self.assertIn("restart spotify-dac-netwatch", calls)
+        self.assertIn("enable spotify-dac-helper", calls)
+        self.assertIn("restart spotify-dac-helper", calls)
 
     def test_a_soloist_that_waits_for_its_next_try_is_started_and_an_update_is_not(self):
         self.write("etc/systemd/system/spotify-dac-boot-update.service", "u")
@@ -322,13 +322,32 @@ class BackupTests(unittest.TestCase):
     def test_the_tool_itself_and_a_service_that_came_later(self):
         self.tool()
         self.write("usr/local/sbin/dac-backup", "the tool")
-        self.write("etc/systemd/system/spotify-dac-netwatch.service", "later")
+        self.write("etc/systemd/system/spotify-dac-helper.service", "later")
         self.write("etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "later")
         self.assertIn("sudo reboot", self.tool("--restore", "latest", "--yes"))
         # the program that runs: it goes on after a power cut, and can undo this
         self.assertIn('RESTORING = ".restoring"', self.read("usr/local/sbin/dac-backup"))
-        self.assertFalse((self.root / "etc/systemd/system/spotify-dac-netwatch.service").exists())
-        self.assertIn("disable spotify-dac-netwatch", self.log.read_text().splitlines())
+        self.assertFalse((self.root / "etc/systemd/system/spotify-dac-helper.service").exists())
+        self.assertIn("disable spotify-dac-helper", self.log.read_text().splitlines())
+
+    def test_what_goes_on_after_a_power_cut_is_never_removed(self):
+        self.tool()
+        for name in ("usr/local/sbin/dac", "etc/systemd/system/spotify-dac-setup.service"):
+            self.write(name, "later")
+        self.tool("--restore", "latest", "--yes")
+        self.assertEqual([self.read(name) for name in ("usr/local/sbin/dac", "etc/systemd/system/spotify-dac-setup.service")], ["later"] * 2)
+        self.assertNotIn("disable spotify-dac-setup", self.log.read_text().splitlines())
+
+    def test_a_backup_of_the_old_installation_is_refused(self):
+        old = self.root / "old-dac-backup"
+        text = TOOL.read_text()
+        self.assertIn('"dac-status", ', text)
+        old.write_text(text.replace('"dac-status", ', '"dac-status", "dac-netwatch", '))
+        self.write("usr/local/sbin/dac-netwatch", "x")
+        subprocess.run([sys.executable, str(old)], env=self.env, capture_output=True, check=True)
+        self.write("etc/spotify-dac/config", "new")
+        self.assertIn("nothing was changed", self.tool("--restore", "latest", "--yes", code=1))
+        self.assertEqual(self.read("etc/spotify-dac/config"), "new")
 
     def test_a_clock_that_went_back_does_not_delete_the_new_backup(self):
         store = self.root / "var/backups/spotify-dac"

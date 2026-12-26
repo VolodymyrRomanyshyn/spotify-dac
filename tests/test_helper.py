@@ -121,10 +121,6 @@ class ProgramTests(unittest.TestCase):
             root = Path(folder)
             (root / "etc/spotify-dac").mkdir(parents=True)
             (root / "etc/spotify-dac/config").write_text('DEVICE_NAME="Box"\nHOTSPOT_ENABLED="yes"\n')
-            for name in ("web.json", "web/key.pem"):  # as a version from before the helper writes them
-                path = root / "etc/spotify-dac" / name
-                path.parent.mkdir(exist_ok=True)
-                path.touch(0o600)
             env = {**os.environ, "SPOTIFY_DAC_ROOT": folder, "PATH": f"{ROOT / 'tests/fakebox/bin'}{os.pathsep}{os.environ['PATH']}"}
             process = subprocess.Popen([sys.executable, "-B", str(ROOT / "bin/dac-helper")], env=env)
             try:
@@ -132,7 +128,6 @@ class ProgramTests(unittest.TestCase):
                     network = helper.call("network")
                     self.assertEqual((network["mode"], network["current"], network["hotspot"]["allowed"]), ("wifi", "Home", True))
                     self.assertEqual(len(network["nearby"]), 3)
-                    self.assertEqual([stat.S_IMODE((root / "etc/spotify-dac" / name).stat().st_mode) for name in ("web.json", "web/key.pem")], [0o640] * 2)
                 process.terminate()
                 self.assertEqual(process.wait(5), 0)
             finally:

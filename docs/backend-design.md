@@ -428,3 +428,7 @@ reach the Pi". Now the box says that it goes, and why, as the last message over 
 - The web server gets 8 seconds to end (`TimeoutStopSec`), because Soloist is stopped only after it.
 - SIGUSR1 ends a web server that has not set up its handler yet, in its first second. systemd starts it again, and it reads the note.
 - A page that was hidden meanwhile has no connection, so it is not told.
+
+Tested on rpi-2 with the user, who saw the right screens with the reset button and with the switch of the case. Switching off with no
+update due: the page was told 1 second after the switch, the web server ended in 0.2 seconds and Soloist in 0.15, and the card was read-only
+2.4 seconds after the switch. The sign-in worked after both starts.

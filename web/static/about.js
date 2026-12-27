@@ -4,7 +4,7 @@ const aboutScreen = (function () {
   let soundBox = null, output = null;  // output: which kind of sound card the installer has set up, "usb" or "hat"
 
   function fact(title, value, tone) {
-    const row = el("div", "row");
+    const row = el("div", "row fact-row");
     row.append(rowText(title), el("span", "row-value copy" + (tone ? " tone-" + tone : ""), value));
     return row;
   }

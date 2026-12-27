@@ -66,11 +66,15 @@ leads() { curl -s --max-time 5 -o /dev/null -w '%{redirect_url}' -H "Host: $1" "
 [ "$(ss -Hltn 'sport = :80' | awk '{print $4}' | sort | tr '\n' ' ')" = "0.0.0.0:80 10.42.0.1:80 " ] \
   && ok "both servers of port 80 listen" || bad "port 80: $(ss -Hltn 'sport = :80')"
 if ! ip -4 address show | grep -q 'inet 10\.42\.0\.1/'; then  # the hotspot is off: the box gets its address for a moment, seen by nobody else
+  trap 'ip address del 10.42.0.1/32 dev lo 2>/dev/null' EXIT  # also when somebody stops this script
+  trap 'exit 1' INT TERM HUP
   ip address add 10.42.0.1/32 dev lo
   [ "$(curl -s --max-time 5 -o /dev/null -w '%{redirect_url}' http://10.42.0.1/)" = "http://10.42.0.1/network.html" ] \
     && ok "the hotspot's address has its own server" || bad "the hotspot's address does not lead to the setup page"
   [ "$(leads "$box.local" /network.html)" = "https://$box.local:$port/" ] && ok "the setup page is only there" || bad "the setup page is at other addresses too"
   ip address del 10.42.0.1/32 dev lo
+else
+  echo "   the hotspot is on: which server answers at its address was not checked"
 fi
 grep -q ': ready$' /run/issue.d/spotify-dac.issue && grep -qi "https://$box.local:$port" /run/issue.d/spotify-dac.issue \
   && ok "a connected screen shows the address" || bad "the text for a screen: $(cat /run/issue.d/spotify-dac.issue 2>&1)"

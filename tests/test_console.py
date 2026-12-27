@@ -104,6 +104,8 @@ class Screen(unittest.TestCase):
         with unittest.mock.patch.object(console.files, "write", side_effect=OSError(28, "No space left")), unittest.mock.patch("builtins.print") as told:
             console.look_again()
         told.assert_called_once()
+        with unittest.mock.patch.object(console.files, "remove", side_effect=OSError(39, "Directory not empty")), unittest.mock.patch("builtins.print"):
+            console.remove()
 
     def test_every_line_fits(self):
         self.name, SETTINGS["WEB_PORT"] = "a" * 40, "65535"

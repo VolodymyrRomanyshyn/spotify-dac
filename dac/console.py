@@ -42,9 +42,12 @@ def look_again():
 
 
 def remove():
-    """For uninstalling."""
-    for path in (ISSUE, STATE):
-        files.remove(path)
+    """For uninstalling, and for a version without it."""
+    try:
+        for path in (ISSUE, STATE):
+            files.remove(path)
+    except OSError as err:  # dac-console may run at this moment
+        print(f"the text for a connected screen was not removed: {err}", flush=True)
     _reload()
 
 

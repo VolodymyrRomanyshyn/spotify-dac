@@ -347,8 +347,9 @@ def write_from_version():
 
 def put_back_file(stage, manifest, name):
     """[name] when it was another one."""
-    # This program stays as it is, unless it is the link of a version: an older one could not undo the restore.
-    if name.endswith("/dac-backup") and not (stage / name).is_symlink():
+    # This program stays as it is, unless it is the link of a version that can undo the restore: an older one could not, or would
+    # leave out FROM_VERSION, which is in its place by now.
+    if name.endswith("/dac-backup") and not ((stage / name).is_symlink() and there(SCREEN)):
         return []
     if os.path.lexists(stage / name):
         put = put_boot_file if name.startswith("boot/") else put_file

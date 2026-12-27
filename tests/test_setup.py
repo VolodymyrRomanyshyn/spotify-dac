@@ -816,6 +816,10 @@ class Restoring(FakeBox):
         # the version in the backup, as if it did not know them
         listed = self.root / f"opt/spotify-dac/versions/{self.first}/system.json"
         listed.write_text(json.dumps({path: entry for path, entry in json.loads(listed.read_text()).items() if self.root / path[1:] not in screen}))
+        program = self.root / f"opt/spotify-dac/versions/{self.first}/bin/dac-backup"
+        text = program.read_text()
+        self.assertEqual(text.count("    write_from_version()\n"), 1)
+        program.write_text(text.replace("    write_from_version()\n", ""))
         self.dac("rollback", "--yes")
         self.assertEqual([path.exists() for path in screen], [False, False])
         self.backup()
@@ -825,8 +829,13 @@ class Restoring(FakeBox):
         issue = self.root / "run/issue.d/spotify-dac.issue"
         issue.parent.mkdir(exist_ok=True)
         issue.write_text("old")
-        self.backup("--restore", "latest", "--yes")
+        new = self.version()
+        output = self.backup("--restore", "latest", "--yes")
         self.assertEqual([path.exists() for path in [*screen, issue]], [False] * 3)
+        self.assertEqual(self.version(), self.first)
+        self.backup("--restore", re.search(r"To undo it: sudo dac-backup --restore (\S+)", output).group(1), "--yes")
+        self.assertEqual([self.version()] + [path.exists() for path in screen], [new, True, True])
+        self.assertTrue((self.root / "usr/local/sbin/dac-backup").is_symlink())
 
     def test_after_a_power_cut_the_next_start_goes_on_with_it(self):
         # among the first files, after the last folder, and when only the services are left

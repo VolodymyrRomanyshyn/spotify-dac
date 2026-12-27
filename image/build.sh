@@ -100,14 +100,18 @@ find "${ROOT:?}/var/log" -type f -exec truncate -s 0 {} +
 for place in dev/pts dev proc sys run; do umount "$ROOT/$place"; done
 
 say "Look for what must not be in the image"
-bash "$HERE/check.sh" "$ROOT"
+clean=yes; bash "$HERE/check.sh" "$ROOT" || clean=no  # it stops after the trial: so one build tells everything
 
 say "Try the first start in a container"
-if WORK="$WORK/try" bash "$HERE/try-first-start.sh" "$ROOT"; then
+if WORK="$WORK/try" bash "$HERE/try-first-start.sh" "$ROOT" > "$WORK/try.log" 2>&1; then
+  cat "$WORK/try.log"
   echo "::notice title=First start in a container::It worked, with a USB DAC and with a sound card on the pins."
 else
-  echo "::warning title=First start in a container::It did not work. The image was made all the same."
+  cat "$WORK/try.log"
+  text="$(tail -n 90 "$WORK/try.log" | cut -c1-250 | sed 's/%/%25/g' | tr -d '\r' | awk '{printf "%s%%0A", $0}')"
+  echo "::warning title=First start in a container::It did not work. The image was made all the same.%0A$text"
 fi
+[ "$clean" = yes ] || exit 1
 
 say "Pack"
 name="dac-image-$(date -u +%Y%m%d)-$(git -C "$SOURCE" rev-parse --short=7 HEAD)"

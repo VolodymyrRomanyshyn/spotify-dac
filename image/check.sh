@@ -7,10 +7,12 @@ wrong() { echo "::error title=The image is not clean::$*"; bad=1; }
 
 for path in etc/spotify-dac opt/spotify-dac var/lib/spotify-dac var/lib/soloist usr/local/bin/soloist etc/resolv.conf.image \
             usr/sbin/policy-rc.d var/lib/NetworkManager/secret_key var/lib/systemd/random-seed var/lib/systemd/credential.secret \
-            var/lib/spotify-dac-image root/.ssh root/.bash_history root/.git-credentials root/.gitconfig; do
+            var/lib/spotify-dac-image root/.bash_history root/.git-credentials root/.gitconfig; do
   if [ -e "$ROOT/$path" ] || [ -L "$ROOT/$path" ]; then wrong "/$path is there"; fi
 done
-found="$(find "$ROOT/etc/ssh" -name 'ssh_host_*'; find "$ROOT/etc/NetworkManager/system-connections" -type f 2>/dev/null || true
+# an empty /root/.ssh does no harm, a key in it does
+found="$(find "$ROOT/etc/ssh" -name 'ssh_host_*'; find "$ROOT/root/.ssh" ! -type d 2>/dev/null || true
+         find "$ROOT/etc/NetworkManager/system-connections" -type f 2>/dev/null || true
          find "$ROOT" -xdev \( -type f -o -type l \) ! -path "$ROOT/usr/local/src/spotify-dac/tests/fakebox/bin/soloist" \( -name soloist -o -name 'soloist_release*' \))"
 [ -z "$found" ] || wrong "$(echo "$found" | tr '\n' ' ')"
 # keys of any kind: packages like ssl-cert make one while they are installed

@@ -207,6 +207,7 @@ class Check(unittest.TestCase):
         return done.returncode, done.stdout + done.stderr
 
     def test_a_clean_image(self):
+        (self.root / "root/.ssh").mkdir()  # the official image has it, empty
         self.assertEqual(self.check(), (0, "The image is clean.\n"))
 
     def test_the_project_itself_is_clean(self):

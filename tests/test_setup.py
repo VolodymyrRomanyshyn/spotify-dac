@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent
 PARTS = ("bin", "dac", "files", "radio", "web", "install.sh", "uninstall.sh", "config.example")
 PROGRAMS = ("systemctl", "dpkg-query", "dpkg", "apt-get", "id", "useradd", "usermod", "userdel", "loginctl", "uname", "curl", "openssl",
-            "nmcli", "netplan", "runuser")
+            "nmcli", "netplan", "runuser", "agetty")
 CONFIG_TXT = "# the settings of Raspberry Pi OS\ndtparam=audio=on\n\n[all]\nenable_uart=1\n"
 ANSWERS = """
 DEVICE_NAME="Test Box"       # a comment
@@ -821,6 +821,9 @@ class Uninstalling(FakeBox):
         self.install()
         self.boot()
         (self.root / "var/lib/soloist").mkdir()
+        self.start(self.root / "opt/spotify-dac/current/bin/dac-console")  # as systemd and NetworkManager do it
+        issue = self.root / "run/issue.d/spotify-dac.issue"
+        self.assertIn(": ready\n", issue.read_text())
         self.start("bash", self.clone / "uninstall.sh", ok=False, answer="no\n")
         self.assertIn("soloist", self.services())
         self.start("bash", self.clone / "uninstall.sh", answer="yes\n")
@@ -830,6 +833,8 @@ class Uninstalling(FakeBox):
         self.assertEqual((self.root / "boot/firmware/config.txt").read_text(), CONFIG_TXT)
         self.assertEqual(self.services(), {"nespi-power"})  # it keeps the case powered until the box is switched off
         self.assertEqual(self.services("enabled"), set())
+        self.assertFalse(issue.exists() or (self.root / "run/spotify-dac-console").exists())
+        self.assertIn("agetty --reload", self.calls())
         self.install()  # and back again, with the settings that were kept
         self.start("bash", self.clone / "uninstall.sh", "--purge", answer="yes\n")
         left = {name for name in set(self.snapshot()) - clean }

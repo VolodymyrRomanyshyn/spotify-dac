@@ -1,0 +1,8 @@
+[Unit]
+Description=Spotify DAC: what a connected screen shows above the login line (dac/console.py)
+# every start of the app starts it too, also one after a crash. It waits until the app answers or has failed, and then says which
+After=spotify-dac-web.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/spotify-dac/current/bin/dac-console

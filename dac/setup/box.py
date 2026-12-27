@@ -8,7 +8,7 @@ import sys
 import time
 import traceback
 
-from .. import files, paths, settings, updater
+from .. import console, files, paths, settings, updater
 from . import record, services, source, versions
 from .engine import Commands, Log, Screen, SetupError, Step, run_steps
 from .steps import STEPS, BootConfig, Check, Packages, Soloist, check_free_space
@@ -406,6 +406,7 @@ def uninstall(box, purge):
     for path in (paths.HOTSPOT, paths.real("/etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf"), paths.SOLOIST,
                  paths.SOLOIST.with_name("soloist.prev"), paths.OPT, paths.SWITCHING.parent, paths.RECORD):
         files.remove(path)
+    console.remove()
     boot = paths.boot_config()
     if boot and files.read(boot) != BootConfig.with_block(files.read(boot), []):
         BootConfig.write(BootConfig.with_block(files.read(boot), []))

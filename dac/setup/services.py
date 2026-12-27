@@ -45,6 +45,7 @@ def wanted(values):
         "spotify-dac-boot-update": at_boot and yes("SPOTIFY_ENABLED"),
         "spotify-dac-boot-apt": at_boot and yes("APT_UPGRADE"),
         "spotify-dac-airplay": False,   # started in the app, never with the box
+        "spotify-dac-console": False,   # the app starts it
         "shairport-sync": False,        # the receiver of the package; ours is spotify-dac-airplay
     }
     running = [name for name in USES if enabled[name] and (name != "soloist" or settings.api_key())]

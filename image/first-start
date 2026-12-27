@@ -5,6 +5,7 @@ The answers on the card are in spotify-dac.conf, on the part of the card that ev
 spotify-dac-problem.txt next to it says what. After a success neither of them is there any more, and the installer never runs again.
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -13,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE = Path(os.environ.get("SPOTIFY_DAC_SOURCE", "/usr/local/src/spotify-dac"))  # another folder in the tests
 sys.path.insert(0, str(SOURCE))
 
-from dac import files, paths, settings  # noqa: E402
+from dac import console, files, paths, settings  # noqa: E402
 from dac.setup import box as setup  # noqa: E402
 from dac.setup import questions, record  # noqa: E402
 
@@ -83,10 +84,17 @@ def install(answers):
         ANSWERS.unlink(missing_ok=True)
 
 
+def for_the_screen(problem):
+    """Everybody in the room can read it, and somebody may have written the key or a password into the wrong line. So: no values."""
+    problem = re.sub(r' \(it is ".*"\)', "", problem, flags=re.S)
+    return re.sub(r"(Unexpected error: \w+): .*?(?=\nIt tries again|\Z)", r"\1.", problem, flags=re.S)
+
+
 def tell(problem):
-    """On the card, for somebody who cannot reach the box. Only when it is new: the Pi starts from this part of the card, and a power cut
-    while it is written can damage it."""
+    """On a connected screen and on the card, for somebody who cannot reach the box. On the card only when it is new: the Pi starts from
+    this part of it, and a power cut while it is written can damage it."""
     print(problem, flush=True)
+    console.setting_up(for_the_screen(problem))
     try:
         if files.read(PROBLEM) == problem + "\n":
             return
@@ -114,7 +122,9 @@ def set_up():
     if DONE.exists():  # the power went off, or the card could not be written, before the answers were gone
         forget_card()
         return 0
+    console.setting_up()
     wait_for_cloud_init()
+    console.look_again()  # now it has its name
     try:
         answers = complete(from_card())
         check(answers)
@@ -132,6 +142,8 @@ def set_up():
     if record.needs_restart(record.read()):  # for a sound card on the pins
         print("restarting, for the new boot settings", flush=True)
         subprocess.run(["systemctl", "reboot"], check=False)
+    else:
+        console.set_up()
     return 0
 
 

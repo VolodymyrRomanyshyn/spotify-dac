@@ -1,0 +1,6 @@
+#!/bin/sh
+# Started by NetworkManager for each change: a connected screen shows the new address of the app, see dac/console.py.
+program=/opt/spotify-dac/current/bin/dac-console
+case "$2" in
+  up|down|dhcp4-change|reapply|hostname) [ ! -x "$program" ] || exec "$program" ;;
+esac

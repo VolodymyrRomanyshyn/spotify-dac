@@ -50,13 +50,14 @@ FOLDERS = ["etc/spotify-dac", "var/lib/spotify-dac", "var/lib/soloist", "opt/spo
 # Raspberry Pi OS keeps most networks in netplan, not in NetworkManager's own folder.
 WIFI = ["etc/netplan", "etc/NetworkManager/system-connections"]
 UNITS = ["soloist", "spotify-dac-radio", "spotify-dac-web", "spotify-dac-boot-update", "spotify-dac-boot-apt",
-         "spotify-dac-airplay", "spotify-dac-helper", "spotify-dac-setup", "nespi-power", "nespi-fan"]
+         "spotify-dac-airplay", "spotify-dac-helper", "spotify-dac-console", "spotify-dac-setup", "nespi-power", "nespi-fan"]
 # put back one by one: a file that was not there is removed again
 FILES = ["usr/local/bin/soloist", "boot/firmware/config.txt",
          *(f"usr/local/sbin/{name}" for name in ("dac", "dac-update", "dac-status", "dac-helper", "dac-backup", "nespi-power", "nespi-fan")),
          *(f"etc/systemd/system/{unit}.service" for unit in UNITS),
          "etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "etc/wireplumber/wireplumber.conf.d/50-spotify-dac.conf",
-         "etc/NetworkManager/conf.d/99-spotify-dac-wifi.conf", "etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf"]
+         "etc/NetworkManager/conf.d/99-spotify-dac-wifi.conf", "etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf",
+         "etc/NetworkManager/dispatcher.d/90-spotify-dac"]
 # what goes on after a power cut in a restore: put back at the very end, and never removed
 LAST = ("usr/local/sbin/dac-backup", "usr/local/sbin/dac", "etc/systemd/system/spotify-dac-setup.service")
 SETUP = "var/lib/spotify-dac-setup"  # an installation that was cut off; see SWITCHING and UNDO in dac/paths.py

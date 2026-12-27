@@ -676,6 +676,76 @@ class CaptiveRoutingTests(unittest.TestCase):
             self.assertEqual(lengths, {"-1": 400, "-5": 400, "abc": 400, "99999": 413})
         call.assert_not_called()
 
+    def short(self, **options):
+        server = self.captive.ShortAddressServer(8443, host="127.0.0.1", **{"port": 0, **options})
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address
+
+    def answer(self, address, path="/", method="GET", **headers):
+        connection = http.client.HTTPConnection(*address, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request(method, path, headers=headers)
+        answer = connection.getresponse()
+        return answer.status, answer.getheader("Location"), answer.read()
+
+    def test_the_short_address_leads_to_the_app(self):
+        with unittest.mock.patch("socket.gethostname", return_value="Kitchen"):
+            address = self.short()
+            for host, target in (("kitchen.local", "kitchen.local"), ("KITCHEN.local:80", "kitchen.local"), ("kitchen", "kitchen"),
+                                 ("kitchen-2.local", "kitchen-2.local"),  # the network has two of them
+                                 ("127.0.0.1", "127.0.0.1"), ("kitchen.fritz.box", "127.0.0.1"), ("10.9.8.7", "127.0.0.1")):
+                self.assertEqual(self.answer(address, Host=host), (302, f"https://{target}:8443/", b""), host)
+            self.assertEqual(self.answer(address, method="HEAD")[0], 302)
+
+    def test_the_short_address_leads_nowhere_else(self):
+        with unittest.mock.patch("socket.gethostname", return_value="kitchen"):
+            address = self.short()
+            for host in ("bad.example", "kitchen.bad.example", "kitchen.local.bad.example", "kitchen.local@bad.example", "bad.example/kitchen.local",
+                         "bad.example#kitchen.local", "kitchen.local:80@bad.example", "xkitchen.local", "kitchen.local.local", "[", "", "[::1]",
+                         "bad.example\\kitchen.local", "kitchen.local\tbad.example", "kitchen-x.local"):
+                self.assertEqual(self.answer(address, "//bad.example/?x=1", Host=host)[:2], (302, "https://127.0.0.1:8443/"), host)
+
+    def test_the_home_network_gets_no_setup_page_at_the_short_address(self):
+        with unittest.mock.patch.object(helper, "call") as call:
+            address = self.short()
+            for path in ("/network.html", "/network.js", "/api/network", "/style.css"):
+                status, target, body = self.answer(address, path)
+                self.assertEqual((status, body), (302, b""), path)
+                self.assertTrue(target.endswith(":8443/"), target)
+            for method, path in self.captive.API_ROUTES:
+                self.assertIn(self.answer(address, path, method)[0], (302, 501), (method, path))
+        call.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux has more than one address of its own to try it with")
+    def test_both_servers_share_the_port(self):
+        with unittest.mock.patch.object(self.captive, "HOTSPOT_ADDRESS", "127.0.0.2"):
+            first = self.captive.CaptiveServer(port=0, host="127.0.0.2", guests=ipaddress.ip_network("127.0.0.0/8"))
+            self.addCleanup(first.server_close)
+            self.addCleanup(first.shutdown)
+            port = first.server_address[1]
+            self.short(port=port, host="0.0.0.0")
+            self.assertEqual(self.answer(("127.0.0.2", port))[1], "http://127.0.0.2/network.html")
+            self.assertEqual(self.answer(("127.0.0.1", port))[1], "https://127.0.0.1:8443/")
+
+    def test_a_port_that_is_taken_stops_nothing(self):
+        """The hotspot first; each of them waits until the port is free, and the app does not wait for them."""
+        tries, started = [], []
+
+        def busy(name, times):
+            def server():
+                tries.append(name)
+                if tries.count(name) <= times:
+                    raise OSError(98, "Address already in use")
+                started.append(name)
+            return server
+
+        with unittest.mock.patch("builtins.print") as told:
+            self.captive._start(busy("hotspot", 2), "the hotspot", wait=0)
+            self.captive._start(busy("short", 1), "the short address", wait=0)
+        self.assertEqual((tries, started), (["hotspot"] * 3 + ["short"] * 2, ["hotspot", "short"]))
+        self.assertEqual(told.call_count, 2)  # once for each
+
     def test_anything_else_redirects_to_the_setup_page(self):
         self.assertEqual(self.captive.decide("GET", "/settings.html"), ("redirect", "http://10.42.0.1/network.html"))
         self.assertEqual(self.captive.decide("GET", "/hotspot-detect.html"), ("redirect", "http://10.42.0.1/network.html"))

@@ -25,6 +25,7 @@ dac/                        the backend, one Python package
   helper/                   what the web server asks root to do: actions.py is the whole list, server.py answers on a socket
   network.py                Wi-Fi, the hotspot, and what watches the network; this and the next three run in the helper
   apply.py                  makes the services follow a changed setting
+  console.py                what a connected screen shows above the login line
   updates.py, soloist.py    updates of the app and of Soloist, as the app shows them
   updater.py                the program dac-update: Soloist and the system packages
   cli.py                    the command "dac"

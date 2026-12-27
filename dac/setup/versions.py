@@ -72,6 +72,8 @@ def system_files(origin, uid, values):
         templates["/etc/NetworkManager/conf.d/99-spotify-dac-wifi.conf"] = origin / "files/networkmanager/99-spotify-dac-wifi.conf"
     for path, template in templates.items():
         found[path] = {"text": template.read_text(encoding="utf-8").replace("@UID@", str(uid)), "mode": 0o644}
+    program = (origin / "files/networkmanager/dispatcher").read_text(encoding="utf-8")
+    found["/etc/NetworkManager/dispatcher.d/90-spotify-dac"] = {"text": program, "mode": 0o755}
     return found
 
 

@@ -22,7 +22,7 @@ if grep -q '@' "$ROOT/usr/local/src/spotify-dac/.git/config"; then wrong "the ad
 
 # and what must be there
 for path in etc/systemd/system/timers.target.wants/spotify-dac-first-start.timer usr/local/lib/spotify-dac-image/first-start \
-            usr/local/lib/spotify-dac-image/box.conf boot/firmware/spotify-dac.conf usr/local/src/spotify-dac/install.sh usr/bin/mpv \
+            usr/local/lib/spotify-dac-image/box.answers boot/firmware/spotify-dac.conf usr/local/src/spotify-dac/install.sh usr/bin/mpv \
             usr/bin/shairport-sync usr/bin/wireplumber; do
   if [ ! -e "$ROOT/$path" ] && [ ! -L "$ROOT/$path" ]; then wrong "/$path is missing"; fi
 done

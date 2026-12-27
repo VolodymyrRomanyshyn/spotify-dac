@@ -56,7 +56,7 @@ def complete(card):
         follows["WEB_USE_PASSWORD"] = "yes"
     if card.get("HOTSPOT_PASSWORD"):
         follows["HOTSPOT_ENABLED"] = "yes"
-    return {**settings.parse_answers(files.read(HERE / "box.conf")), **follows, **card}
+    return {**settings.parse_answers(files.read(HERE / "box.answers")), **follows, **card}
 
 
 def check(answers):

@@ -26,10 +26,10 @@ The box reads `spotify-dac.conf` at the first start only. One that you put on th
 
 | File | What it does |
 |---|---|
-| `build.sh` | makes the image from the official one (`base.env`), on Linux with an ARM processor |
+| `build.sh` | makes the image from the official one (`base-image.sh`), on Linux with an ARM processor |
 | `check.sh` | stops the build when a key, a password or Soloist is in the image |
 | `try-first-start.sh` | starts the image in two containers, as two new boxes |
-| `first-start` | runs on the box: the installer, with the answers of `box.conf` and of the card (`card.conf`) |
+| `first-start` | runs on the box: the installer, with the answers of `box.answers` and of the card (`card.answers`) |
 | `make_list.py` | the list for Imager |
 
 GitHub builds it (`.github/workflows/image.yml`) when the last commit of a push has `[build image]` in its message.

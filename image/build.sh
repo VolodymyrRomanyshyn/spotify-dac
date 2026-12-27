@@ -8,7 +8,7 @@
 set -Eeuo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$HERE/base.env"
+. "$HERE/base-image.sh"
 WORK="${WORK:-$PWD/image-work}"
 OUT="${OUT:-$PWD/image-out}"
 PROJECT_URL="https://github.com/VolodymyrRomanyshyn/spotify-dac.git"
@@ -77,10 +77,10 @@ in_image apt-get install -y -q "${packages[@]}"
 in_image systemctl disable shairport-sync.service  # ours is spotify-dac-airplay
 
 say "Add the first start"
-for name in first-start box.conf; do install -D -m 644 "$HERE/$name" "$ROOT/usr/local/lib/spotify-dac-image/$name"; done
+for name in first-start box.answers; do install -D -m 644 "$HERE/$name" "$ROOT/usr/local/lib/spotify-dac-image/$name"; done
 for name in service timer; do install -m 644 "$HERE/spotify-dac-first-start.$name" "$ROOT/etc/systemd/system/"; done
 in_image systemctl enable spotify-dac-first-start.timer
-cp "$HERE/card.conf" "$ROOT/boot/firmware/spotify-dac.conf"
+cp "$HERE/card.answers" "$ROOT/boot/firmware/spotify-dac.conf"
 # the boot settings for a USB DAC are there from the start: then the first start needs no restart
 SPOTIFY_DAC_ROOT="$ROOT" project '
 from types import SimpleNamespace

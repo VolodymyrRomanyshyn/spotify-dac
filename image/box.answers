@@ -1,0 +1,9 @@
+# What a new box from the image is, until its owner says something else (spotify-dac.conf on the card, or later the app).
+RADIO_ENABLED="yes"
+AIRPLAY_ENABLED="yes"
+SPOTIFY_ENABLED="no"
+AUDIO_OUTPUT="usb"
+CASE="none"
+FAN_ENABLED="no"
+HOTSPOT_ENABLED="no"
+WEB_USE_PASSWORD="no"

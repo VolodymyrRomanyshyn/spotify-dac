@@ -1,0 +1,22 @@
+# The answers for your music box. Fill in what you want between the quotes, save, and put the card into the Pi.
+# Everything may stay empty. The box reads this file at its first start only, and deletes it then.
+# User, Wi-Fi and computer name are not asked here: Raspberry Pi Imager does that.
+
+# The name in the Spotify app and in AirPlay. Empty: the computer name.
+DEVICE_NAME=""
+
+# A sound card on the pins of the Pi: iqaudio-dacplus, hifiberry-dacplus (also PiFi DAC+), hifiberry-dac
+# or hifiberry-digi (also PiFi Digi+). Empty: a USB DAC.
+AUDIO_HAT_OVERLAY=""
+
+# Your Soloist API key, from https://developer.spotify.com/dashboard. With a key, Spotify is turned on.
+SOLOIST_API_KEY=""
+
+# The password of the app. Empty: everybody in your network can open the app and change the settings.
+WEB_PASSWORD=""
+
+# With a password here (8 to 63 characters) the box opens a Wi-Fi hotspot when it has no network.
+HOTSPOT_PASSWORD=""
+
+# Every other line of config.example works here too, for example:
+# CASE="nespi"

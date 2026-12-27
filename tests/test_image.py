@@ -32,7 +32,7 @@ class FirstStart(test_setup.FakeBox):
         self.card = self.root / "boot/firmware/spotify-dac.conf"
         self.problem = self.root / "boot/firmware/spotify-dac-problem.txt"
         self.done = self.root / "var/lib/spotify-dac-image/done"
-        shutil.copy(IMAGE / "card.conf", self.card)
+        shutil.copy(IMAGE / "card.answers", self.card)
         (self.fake / "packages").write_text("\n".join(("curl ca-certificates git openssl alsa-utils pipewire pipewire-pulse wireplumber dbus-user-session "
                                                        "pulseaudio-utils libpulse0 python3-libgpiod mpv shairport-sync avahi-daemon").split()) + "\n")
         (self.fake / "bin/cloud-init").symlink_to(HERE / "fakeroot/fake")
@@ -169,10 +169,10 @@ class FirstStart(test_setup.FakeBox):
 
 class Files(unittest.TestCase):
     def test_the_answers_files_are_right(self):
-        self.assertEqual(set("".join(settings.parse_answers((IMAGE / "card.conf").read_text()).values())), set())
-        self.assertLessEqual(set(settings.parse_answers((IMAGE / "box.conf").read_text())), set(settings.SETTINGS) | settings.ANSWERS)
+        self.assertEqual(set("".join(settings.parse_answers((IMAGE / "card.answers").read_text()).values())), set())
+        self.assertLessEqual(set(settings.parse_answers((IMAGE / "box.answers").read_text())), set(settings.SETTINGS) | settings.ANSWERS)
         for name, _ in questions.HATS:
-            self.assertIn(name, (IMAGE / "card.conf").read_text())
+            self.assertIn(name, (IMAGE / "card.answers").read_text())
 
     def test_wrong_answers_are_not_tried_again(self):
         code = re.search(r"^WRONG_ANSWERS = (\d+)", (IMAGE / "first-start").read_text(), re.M).group(1)
@@ -186,7 +186,7 @@ class Check(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="image-"))
         self.addCleanup(shutil.rmtree, self.root)
         for name in ("etc/systemd/system/timers.target.wants/spotify-dac-first-start.timer", "usr/local/lib/spotify-dac-image/first-start",
-                     "usr/local/lib/spotify-dac-image/box.conf", "boot/firmware/spotify-dac.conf", "usr/local/src/spotify-dac/install.sh",
+                     "usr/local/lib/spotify-dac-image/box.answers", "boot/firmware/spotify-dac.conf", "usr/local/src/spotify-dac/install.sh",
                      "usr/bin/mpv", "usr/bin/shairport-sync", "usr/bin/wireplumber"):
             self.put(name)
         self.put("etc/machine-id", "uninitialized\n")

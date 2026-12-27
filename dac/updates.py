@@ -4,10 +4,12 @@ Runs in the helper, as root: the project folder belongs to somebody else. The wo
 it restarts the web interface and the helper on the way. What it does and how it ended is in its record (dac/setup/record.py),
 which is all that this module reads.
 """
+import re
 import threading
 import time
+from urllib.parse import urlsplit
 
-from . import paths
+from . import paths, release
 from .setup import record, source, versions
 from .setup.engine import SetupError
 from .system import ApiError, run
@@ -53,17 +55,71 @@ def _short(commit):
     return commit[:7] if commit else None
 
 
-def _status():
+class _Names:
+    """What the app calls a version: "1.2.0". One that is no release has its commit too, because others have the same number:
+    "1.2.0 (test version a1b2c3d)". One from before the numbers has only its commit."""
+
+    def __init__(self, folder=None):
+        """folder: the clone. Without it only the installed versions have a number, and nobody can say which one is a release."""
+        self.folder = folder
+        self.releases = source.releases(folder) if folder else None
+        self.installed = {}
+        for link in (paths.PREVIOUS, paths.CURRENT):
+            version = source.read_version(link)
+            if version:
+                self.installed[version.commit] = source.number(link)
+
+    def number(self, commit):
+        if commit not in self.installed and self.folder:
+            self.installed[commit] = release.number(source.at_commit(self.folder, commit, release.NUMBER_FILE))
+        return self.installed.get(commit)
+
+    def of(self, commit, changed=False):
+        """changed: with changes that are in no commit."""
+        number = self.number(commit) if commit else None
+        if not number or self.releases is None or commit in self.releases and not changed:
+            return number or _short(commit)
+        return f"{number} (test version {_short(commit)})"
+
+    def of_version(self, version):
+        return self.of(version.commit, changed=version.id != version.commit[:12])
+
+    def beside(self, commit, other):
+        """For a version that is shown next to another one: never the same name for both."""
+        name = self.of(commit)
+        return f"{name} ({_short(commit)})" if name and name == other and _short(commit) not in name else name
+
+
+def _status(names=None):
     last = record.read()
     busy = record.running()
+    names = names or _Names()
     result = None
     if last and not busy:
+        old, new = last.get("from"), last.get("to")
         result = {"state": last["state"], "reason": last.get("reason"), "works": last.get("works", False), "at": last["at"],
-                  "from": _short(last.get("from")), "to": _short(last.get("to"))}
+                  "from": _short(old), "to": _short(new), "from_name": names.beside(old, names.of(new)), "to_name": names.of(new),
+                  "notes": _notes_of_result(names, last["state"], old, new)}
     before = source.read_version(paths.PREVIOUS) if versions.linked(paths.PREVIOUS) else None
+    current = source.installed()
     return {"updating": busy, "stage": last.get("stage") if busy and last else None, "last_update": result,
             "installer": record.needs_restart(last),  # the name is from the time when the installer had to run by hand
-            "previous": {"version": _short(before.commit), "subject": before.subject} if before else None}
+            "previous": {"version": _short(before.commit), "subject": before.subject, "name": _name_of_previous(names, before, current)} if before else None}
+
+
+def _name_of_previous(names, before, current):
+    if before.id != before.commit[:12]:
+        return names.of_version(before)
+    return names.beside(before.commit, names.of_version(current) if current else None)
+
+
+def _notes_of_result(names, state, old, new):
+    """What is new since the last update, from the files of the installed version."""
+    version = source.installed()
+    if state != "installed" or not version or version.commit != new or old == new:
+        return []
+    before = source.read_version(paths.PREVIOUS)
+    return release.news(source.notes(paths.CURRENT), names.number(old), source.notes(paths.PREVIOUS) if before and before.commit == old else None)
 
 
 def _checked_at():
@@ -74,39 +130,71 @@ def _checked_at():
 
 
 def _is_newer(folder, one, other):
-    """Whether one version was made after the other. After going back, "previous" is the newer one."""
+    """Whether one version was made from the other. After going back, "previous" is the newer one. Of two branches none is."""
     try:
-        return bool(source.git(folder, "log", "-1", "--format=%h", f"{other}..{one}"))
+        source.git(folder, "merge-base", "--is-ancestor", other, one)
     except SetupError:
-        return False  # a version that this clone does not have
+        return False  # also for a version that this clone does not have
+    return one != other
 
 
-def _known(folder):
+def web_address(remote):
+    """The page of the project for the address that git downloads from, or None. Never with a name or a password that is in there."""
+    if "://" not in remote:  # git@github.com:owner/project.git
+        host, _, path = remote.partition(":")
+        remote = f"ssh://{host}/{path}" if path else ""
+    try:
+        parts = urlsplit(remote)
+        host, port = parts.hostname or "", parts.port
+    except ValueError:
+        return None
+    path = parts.path.strip("/").removesuffix(".git")
+    if parts.scheme not in ("https", "http", "ssh", "git") or not re.fullmatch(r"[\w-]+(\.[\w-]+)+", host) or not re.fullmatch(r"[\w.~/-]+", path):
+        return None  # a folder, for example
+    return f"https://{host}{f':{port}' if port and parts.scheme == 'https' else ''}/{path}"
+
+
+def _repository(folder):
+    try:
+        return web_address(source.git(folder, "config", "--get", "remote.origin.url"))
+    except SetupError:
+        return None  # a clone without an origin
+
+
+def _known(folder, names):
     """The version in use, and the newer one that the clone knows of since the last check. Does not ask GitHub."""
     branch = source.branch_of(folder)
     version = source.installed()
     current = version.commit if version else source.git(folder, "rev-parse", "HEAD")
-    latest, subjects = None, []
+    name = names.of_version(version) if version else names.of(current)
+    latest, subjects, notes = None, [], []
     try:
         latest = source.git(folder, "rev-parse", "--verify", "-q", f"origin/{branch}")
         # commits that only this clone has are not an update
         subjects = source.git(folder, "log", "--format=%s", f"{current}..{latest}").splitlines()
     except SetupError:
         pass  # this branch was never fetched
+    if subjects:
+        notes = release.news(source.at_commit(folder, latest, release.NOTES_FILE), names.number(current),
+                             source.notes(paths.CURRENT) if version else source.at_commit(folder, current, release.NOTES_FILE))
     before = source.read_version(paths.PREVIOUS)
-    return {"previous_is_newer": before is not None and _is_newer(folder, before.commit, current), "branch": branch, "current": current[:7], "latest": _short(latest), "source": str(folder),
+    subject = version.subject if version else source.git(folder, "log", "-1", "--format=%s")
+    return {"name": name, "latest_name": names.beside(latest, name) if subjects else names.of(latest), "notes": notes,
+            "subject": subject, "repository": _repository(folder), "previous_is_newer": before is not None and _is_newer(folder, before.commit, current), "branch": branch, "current": current[:7], "latest": _short(latest), "source": str(folder),
             "update_available": bool(subjects), "count": len(subjects), "commits": subjects[:10], "checked_at": _checked_at()}
 
 
 def state():
     """The state of an update and the last known answer from GitHub: quick, and it works without internet."""
     info = _status()
-    if not info["updating"]:
-        try:
-            info.update(_known(source.clone_folder()))
-        except SetupError as err:
-            info["error"] = err.reason
-    return info
+    if info["updating"]:  # asked once: it may end at any moment, and the answer must be of one kind
+        return info
+    try:
+        folder = source.clone_folder()
+        names = _Names(folder)
+        return dict(_status(names), **_known(folder, names))
+    except SetupError as err:
+        return dict(info, error=err.reason)
 
 
 def look():
@@ -117,7 +205,8 @@ def look():
     try:
         folder = source.clone_folder()
         source.fetch(folder, source.branch_of(folder))
-        return dict(info, **_known(folder))
+        names = _Names(folder)
+        return dict(_status(names), **_known(folder, names))
     except SetupError as err:
         raise ApiError(502, err.reason)
 

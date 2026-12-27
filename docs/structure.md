@@ -4,6 +4,7 @@
 install.sh, uninstall.sh    short: they start bin/dac
 bootstrap.sh                git, clone, install.sh
 config.example              answers for an installation without questions
+VERSION, CHANGELOG.md       the number of this version, and what is new in each one: see versions.md
 bin/                        the programs of the box; /usr/local/sbin has links to them
   dac                       the command: update, rollback, settings, status, uninstall
   dac-update                updates of Soloist and of the system packages
@@ -13,6 +14,7 @@ bin/                        the programs of the box; /usr/local/sbin has links t
   nespi-power, nespi-fan    the case
 dac/                        the backend, one Python package
   paths.py                  every path of an installed box
+  release.py                reads the version number and the notes of the changelog
   settings.py               every setting: default and rule; the only code that reads and writes them
   files.py                  writing a file safely
   player.py                 which source has the DAC, and the one level of all sources
@@ -40,6 +42,7 @@ dac/                        the backend, one Python package
 files/                      systemd, PipeWire, WirePlumber and NetworkManager files
 web/static/                 the app
 radio/                      station catalogs and the starter list
+tools/                      for the developer, not on the box: bump_version.py raises the version number
 tests/                      see tests/README.md
 docs/
 ```

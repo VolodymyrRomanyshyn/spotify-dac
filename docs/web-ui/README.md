@@ -69,6 +69,6 @@ In `web/static/`: plain HTML, CSS and JavaScript, no framework and no build step
 | `index.html` | the frame, and the scripts in their order |
 | `common.js` | requests, light and dark, icons, buttons, rows, sheets, questions, forms |
 | `live.js` | the shared state, the polling, and the actions of the player |
-| `playing.js`, `stations.js`, `settings.js`, `status.js`, `network.js`, `updates.js` | one screen each |
+| `playing.js`, `stations.js`, `settings.js`, `status.js`, `network.js`, `updates.js`, `about.js` | one screen each |
 | `app.js` | tabs, addresses, mini player, sign-in |
 | `network.html` | the setup page on the hotspot; it uses only `network.js`, `common.js` and `style.css` |

@@ -16,7 +16,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent
-PARTS = ("bin", "dac", "files", "radio", "web", "install.sh", "uninstall.sh", "config.example")
+PARTS = ("bin", "dac", "files", "radio", "web", "install.sh", "uninstall.sh", "config.example", "VERSION", "CHANGELOG.md")
+NUMBER = (PROJECT / "VERSION").read_text().strip()
 PROGRAMS = ("systemctl", "dpkg-query", "dpkg", "apt-get", "id", "useradd", "usermod", "userdel", "loginctl", "uname", "curl", "openssl",
             "nmcli", "netplan", "runuser")
 CONFIG_TXT = "# the settings of Raspberry Pi OS\ndtparam=audio=on\n\n[all]\nenable_uart=1\n"
@@ -180,6 +181,9 @@ class FirstInstallation(FakeBox):
         self.assertIn("User=soloist", (self.root / "etc/systemd/system/soloist.service").read_text())
         self.assertIn("user@999.service", (self.root / "etc/systemd/system/soloist.service").read_text())
         self.assertFalse(list(self.root.rglob("*.new")))
+        folder = self.root / f"opt/spotify-dac/versions/{version}"
+        self.assertEqual((folder / "VERSION").read_text().strip(), NUMBER)
+        self.assertTrue((folder / "CHANGELOG.md").exists())
 
     def test_the_boot_settings_keep_what_was_there(self):
         self.install()
@@ -366,7 +370,7 @@ class Update(FakeBox):
         self.assertEqual((self.version(), self.version("previous")), (commit[:12], self.first))
         self.assertEqual((self.root / "etc/systemd/system/nespi-fan.service").read_text(), "changed 999\n")
         self.assertEqual(self.restarted(), {"spotify-dac-web", "spotify-dac-helper"})  # the fan is off on this box
-        self.assertIn(f"version {commit[:12]} (second)", output)
+        self.assertIn(f"version {NUMBER} ({commit[:12]}): second", output)
         record = self.record()
         self.assertEqual((record["state"], record["from"][:12], record["to"]), ("installed", self.first, commit))
         self.assertEqual(len(list((self.root / "var/backups/spotify-dac").glob("*.tar.gz"))), 1)
@@ -727,7 +731,7 @@ class GoingBack(FakeBox):
         commit = self.publish({"files/systemd/soloist.service": "new\n"})
         self.dac("update")
         self.assertIn("Nothing was changed", self.dac("rollback", ok=False, answer="no\n"))
-        self.assertIn(f"version {self.first}", self.dac("rollback", answer="yes\n"))
+        self.assertIn(f"version {NUMBER} ({self.first})", self.dac("rollback", answer="yes\n"))
         self.assertEqual((self.version(), self.version("previous")), (self.first, commit[:12]))
         self.assertEqual(self.restarted(), {"soloist", "spotify-dac-web", "spotify-dac-helper"})
         self.assertEqual(self.snapshot("opt/spotify-dac/versions", "opt/spotify-dac/previous", "opt/spotify-dac/current"), self.before)
@@ -761,6 +765,66 @@ class GoingBack(FakeBox):
         self.assertNotIn("spotify-dac-extra", self.services() | self.services("enabled"))
         self.dac("update")
         self.assertIn("spotify-dac-extra", self.services())
+
+
+class OlderVersions(FakeBox):
+    """A box that runs a version from before the numbers: its own programs, from the history of the project, start the update."""
+    OLD = "e4d51e7"
+
+    def setUp(self):
+        if subprocess.run(["git", "-C", str(PROJECT), "cat-file", "-e", self.OLD + "^{commit}"], capture_output=True, check=False).returncode:
+            self.skipTest("the history of the project is not here")
+        super().setUp()
+        new = self.dir / "new"
+        shutil.copytree(self.github, new, ignore=shutil.ignore_patterns(".git"))
+        for part in PARTS:
+            shutil.rmtree(self.github / part) if (self.github / part).is_dir() else (self.github / part).unlink()
+        old = subprocess.run(["git", "-C", str(PROJECT), "archive", self.OLD, *(set(PARTS) - {"VERSION", "CHANGELOG.md"})], check=True, capture_output=True)
+        subprocess.run(["tar", "-x", "-C", str(self.github)], input=old.stdout, check=True)
+        shutil.copy(HERE / "fakeroot/dac-update", self.github / "bin/dac-update")
+        self.publish(message="old")
+        git(self.clone, "pull", "-q")
+        self.install()
+        self.boot()
+        self.first = self.version()
+        self.assertFalse((self.root / "opt/spotify-dac/current/VERSION").exists())
+        for part in PARTS:
+            if (self.github / part).is_dir():
+                shutil.rmtree(self.github / part)
+            (shutil.copytree if (new / part).is_dir() else shutil.copy)(new / part, self.github / part)
+        self.commit = self.publish(message="with a number")
+
+    def app(self):
+        """What Settings > Updates gets from the version in use."""
+        code = "import json; from dac import updates; print(json.dumps(updates.state()))"
+        done = subprocess.run([sys.executable, "-B", "-c", code], cwd=self.root / "opt/spotify-dac/current", env=self.env, capture_output=True, text=True, check=True)
+        return json.loads(done.stdout)
+
+    def test_the_old_program_updates_and_can_be_gone_back_to(self):
+        self.dac("update")
+        self.assertEqual((self.version(), self.version("previous")), (self.commit[:12], self.first))
+        for link in ("current", "previous"):  # an old program takes a version with anything more in this file for damaged
+            self.assertEqual(set(json.loads((self.root / "opt/spotify-dac" / link / "version.json").read_text())), {"id", "commit", "subject"})
+        info = self.app()
+        self.assertEqual((info["name"], info["previous"]["name"]), (NUMBER, self.first[:7]))
+        self.assertEqual((info["last_update"]["from_name"], info["last_update"]["to_name"]), (self.first[:7], NUMBER))
+        self.assertEqual(info["last_update"]["notes"][0]["number"], NUMBER)
+        self.assertIn(f"version {self.first}", self.dac("rollback", "--yes"))
+        self.assertEqual((self.version(), self.version("previous"), self.record()["state"]), (self.first, self.commit[:12], "installed"))
+        info = self.app()  # the old one, about the newer version that it can return to
+        self.assertEqual((info["current"], info["previous"]["version"], info["update_available"]), (self.first[:7], self.commit[:7], True))
+        self.dac("rollback", "--yes")
+        self.assertEqual(self.version(), self.commit[:12])
+
+    def test_a_power_cut_on_the_way_there_and_back(self):
+        for command, wanted in ((("update",), self.commit[:12]), (("rollback", "--yes"), self.first), (("rollback", "--yes"), self.commit[:12])):
+            with self.subTest(command=command, to=wanted):
+                (self.fake / "cut").write_text("systemctl restart spotify-dac-web\n")
+                self.dac(*command, ok=False)
+                self.assertFalse((self.fake / "cut").exists())
+                self.boot()
+                self.assertEqual((self.version(), self.record()["state"]), (wanted, "installed"))
+                self.assertFalse(any(path.exists() for path in self.unfinished()))
 
 
 class Restoring(FakeBox):

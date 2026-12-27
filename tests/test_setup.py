@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -734,6 +735,18 @@ class GoingBack(FakeBox):
         self.dac("update")
         self.assertEqual((self.version(), self.version("previous")), (commit[:12], self.first))
 
+    def test_a_version_that_writes_nothing_for_the_screen(self):
+        """The text of the version before must not stay: nobody would change it."""
+        issue = self.root / "run/issue.d/spotify-dac.issue"
+        (self.github / "files/systemd/spotify-dac-console.service").unlink()
+        self.publish()
+        self.start(self.root / "opt/spotify-dac/current/bin/dac-console")
+        self.assertTrue(issue.exists())
+        self.dac("update")
+        self.assertFalse(issue.exists())
+        self.dac("rollback", "--yes")
+        self.assertTrue((self.root / "etc/systemd/system/spotify-dac-console.service").exists())
+
     def test_a_version_before_that_does_not_work_any_more(self):
         commit = self.publish({"files/systemd/soloist.service": "new\n"})
         self.dac("update")
@@ -793,6 +806,27 @@ class Restoring(FakeBox):
         self.assertIn("soloist", self.services())
         self.backup("--restore", re.search(r"To undo it: sudo dac-backup --restore (\S+)", output).group(1), "--yes")
         self.assertEqual((self.version(), self.snapshot()), (second, new))
+
+    def test_a_version_from_before_the_text_for_the_screen(self):
+        """Its dac-backup refuses a backup with a file that it does not know, and the restore must be possible to undo."""
+        screen = [self.root / name for name in ("etc/systemd/system/spotify-dac-console.service", "etc/NetworkManager/dispatcher.d/90-spotify-dac")]
+        store = self.root / "var/backups/spotify-dac"
+        with tarfile.open(max(store.glob("*.tar.gz"))) as tar:
+            self.assertFalse({str(path.relative_to(self.root)) for path in screen} & set(tar.getnames()))
+        # the version in the backup, as if it did not know them
+        listed = self.root / f"opt/spotify-dac/versions/{self.first}/system.json"
+        listed.write_text(json.dumps({path: entry for path, entry in json.loads(listed.read_text()).items() if self.root / path[1:] not in screen}))
+        self.dac("rollback", "--yes")
+        self.assertEqual([path.exists() for path in screen], [False, False])
+        self.backup()
+        self.dac("update")
+        self.assertEqual([path.exists() for path in screen], [True, True])
+        self.assertTrue(os.access(screen[1], os.X_OK))
+        issue = self.root / "run/issue.d/spotify-dac.issue"
+        issue.parent.mkdir(exist_ok=True)
+        issue.write_text("old")
+        self.backup("--restore", "latest", "--yes")
+        self.assertEqual([path.exists() for path in [*screen, issue]], [False] * 3)
 
     def test_after_a_power_cut_the_next_start_goes_on_with_it(self):
         # among the first files, after the last folder, and when only the services are left

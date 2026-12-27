@@ -11,7 +11,7 @@ import json
 import os
 import shutil
 
-from .. import files, paths, settings
+from .. import console, files, paths, settings
 from . import services, source
 from .engine import SetupError
 
@@ -165,6 +165,8 @@ def switch(box, plan):
         if path.startswith("/etc/systemd/system/"):
             box.commands.run("systemctl", "disable", "--now", path.rpartition("/")[2])
         files.remove(paths.real(path))
+    if console.UNIT in plan["remove"]:  # this version does not have it, so nobody would change the text any more
+        console.remove()
     os.sync()
     services.apply(box, set(plan["restart"]))
     start_noted(box, target)

@@ -142,9 +142,10 @@ class Triggers(unittest.TestCase):
 
     def test_how_the_app_is(self):
         """What systemd says. After a crash it waits some seconds, and is "activating" meanwhile."""
-        for state, result, problem in (("active", "success", ""), ("activating", "success", None), ("inactive", "success", None),
-                                       ("activating", "exit-code", "(exit-code)"), ("failed", "timeout", "(timeout)")):
-            done = subprocess.CompletedProcess([], 0, f"Result={result}\nActiveState={state}\n", "")
+        for state, result, ended, problem in (("active", "success", 5, ""), ("activating", "success", 0, None), ("inactive", "success", 0, None),
+                                              ("inactive", "success", 5, "by hand"), ("activating", "exit-code", 5, "(exit-code)"),
+                                              ("failed", "timeout", 5, "(timeout)")):
+            done = subprocess.CompletedProcess([], 0, f"Result={result}\nActiveState={state}\nInactiveEnterTimestampMonotonic={ended}\n", "")
             with unittest.mock.patch.object(console.subprocess, "run", return_value=done):
                 found = console.app_problem()
             (self.assertIn if problem else self.assertEqual)(problem, found)

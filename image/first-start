@@ -86,6 +86,7 @@ def install(answers):
 
 def for_the_screen(problem):
     """Everybody in the room can read it, and somebody may have written the key or a password into the wrong line. So: no values."""
+    problem = re.sub(r"\w+ is not a setting", "a line has a name that is not a setting", problem)
     problem = re.sub(r' \(it is ".*"\)', "", problem, flags=re.S)
     return re.sub(r"(Unexpected error: \w+): .*?(?=\nIt tries again|\Z)", r"\1.", problem, flags=re.S)
 

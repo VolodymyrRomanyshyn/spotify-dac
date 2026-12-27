@@ -150,8 +150,8 @@ class PartsTests(unittest.TestCase):
     def test_the_backup_knows_every_file_and_service_of_a_version(self):
         backup = program("dac-backup")
         wanted = versions.system_files(ROOT, 999, settings.complete({}, "pi"))
-        self.assertEqual({path.lstrip("/") for path in wanted} - set(backup.FILES), set())
-        self.assertEqual({Path(path).stem for path in wanted if path.endswith(".service")} - set(backup.UNITS), set())
+        self.assertEqual({path.lstrip("/") for path in wanted} - set(backup.FILES), set(backup.FROM_VERSION))
+        self.assertEqual({Path(path).stem for path in wanted if path.endswith(".service")} - set(backup.UNITS), {"spotify-dac-console"})
 
     def test_every_service_has_a_wish_and_its_parts_exist(self):
         units = {path.stem for path in (ROOT / "files/systemd").glob("*.service")}

@@ -93,6 +93,13 @@ class FirstStart(test_setup.FakeBox):
         self.assertIn("WEB_PORT must be", shown)
         self.assertNotIn(KEY, shown)
 
+    def test_a_key_in_the_wrong_place_is_not_on_the_screen(self):
+        self.card.write_text("ABCD2345===\n")
+        self.first_start(code=2)
+        self.assertIn("ABCD2345", self.problem.read_text())
+        self.assertIn("not a setting", self.issue.read_text())
+        self.assertNotIn("ABCD2345", self.issue.read_text())
+
     def test_a_new_try_does_not_hide_the_problem(self):
         (self.fake / "fail").write_text("useradd\n")
         self.first_start(code=1)

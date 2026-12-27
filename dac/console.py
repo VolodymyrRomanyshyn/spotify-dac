@@ -16,11 +16,13 @@ import textwrap
 from . import files, paths, settings
 
 PRODUCT = "Spotify DAC"
+UNIT = "/etc/systemd/system/spotify-dac-console.service"
 ISSUE = paths.RUN / "issue.d/spotify-dac.issue"
 STATE = paths.RUN / "spotify-dac-console"
 SETUP = STATE / "setup"  # there while a box from the image is not set up. The content is the problem, or nothing
 HOTSPOT_ADDRESS = "10.42.0.1"
 WIDTH = 78
+LINE = "-" * WIDTH  # the console of Raspberry Pi OS shows a new text below the old one: the lowest one is right
 CERTIFICATE = "The browser warns about the certificate, because the box made it itself. Go on."
 
 
@@ -62,7 +64,7 @@ def _change(what):
 
 
 def _reload():
-    """Every login line that waits is shown anew."""
+    """Every login line that waits is shown once more, with the new text above it."""
     try:
         subprocess.run(["agetty", "--reload"], check=False, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
@@ -83,7 +85,7 @@ def numbers():
 def app_problem():
     """"" when the app answers, None when it has not been started yet."""
     try:
-        output = subprocess.run(["systemctl", "show", "--property=ActiveState,Result", "spotify-dac-web.service"],
+        output = subprocess.run(["systemctl", "show", "--property=ActiveState,Result,InactiveEnterTimestampMonotonic", "spotify-dac-web.service"],
                                 capture_output=True, text=True, check=False, timeout=10).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -91,7 +93,9 @@ def app_problem():
     if found.get("ActiveState") == "active":
         return ""
     if found.get("Result", "success") == "success":
-        return None
+        if found.get("ActiveState") != "inactive" or found.get("InactiveEnterTimestampMonotonic", "0") == "0":
+            return None
+        return "It was stopped by hand. To start it: sudo systemctl start spotify-dac-web"
     return f"It has stopped ({found['Result']}). It is started again and again.\nSee why: sudo journalctl -b -n 50 -u spotify-dac-web"
 
 
@@ -106,7 +110,7 @@ def text():
     else:
         lines = ["ready"]
     lines[0] = f"{PRODUCT}: {lines[0]}"
-    return "\n" + "".join(plain(line) + "\n" for line in lines + where(found, ready=setup is None and app == "")) + "\n"
+    return "\n" + "".join(plain(line) + "\n" for line in [LINE] + lines + where(found, ready=setup is None and app == "")) + "\n"
 
 
 def where(found, ready):
@@ -121,7 +125,7 @@ def where(found, ready):
     name = socket.gethostname().partition(".")[0]
     return ["Open this address on a phone or computer in the same network:" if ready else "The address of the app, when it runs:",
             f"    https://{name}.local:{port}",
-            *(f"    https://{number}:{port}   (when the name is not found)" for number in at_home[:1]),
+            *(f"    https://{number}:{port}   (if that opens nothing, or another box)" for number in at_home[:1]),
             *([CERTIFICATE] if ready else [])]
 
 

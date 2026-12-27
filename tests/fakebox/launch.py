@@ -41,6 +41,20 @@ FILES = {
     "proc/uptime": "3600.5 7000.0\n",
 }
 
+NOTES = """# What is new
+
+## Unreleased
+
+## 1.2.0 (2027-01-10)
+
+- The radio starts faster.
+- Wi-Fi: a network with <b>odd</b> signs in its name
+  can be saved.
+
+## 1.1.0
+- The first one.
+"""
+
 
 def git(folder, *args):
     subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
@@ -54,7 +68,7 @@ def make_box():
         path.write_text(text, encoding="utf-8")
     # a clone that is one commit behind its "GitHub"
     github = BOX / "github"
-    for name, text in {"web/server.py": "import sys; sys.exit(0)\n", "radio/list": "1"}.items():
+    for name, text in {"web/server.py": "import sys; sys.exit(0)\n", "radio/list": "1", "VERSION": "1.1.0\n", "CHANGELOG.md": NOTES.partition("## 1.2.0")[0] + "## 1.1.0\n- The first one.\n"}.items():
         (github / name).parent.mkdir(parents=True, exist_ok=True)
         (github / name).write_text(text, encoding="utf-8")
     git(github, "init", "-q")
@@ -65,7 +79,9 @@ def make_box():
     # the clone names an address on the internet, and git takes the folder for it
     git(BOX / "clone", "config", "remote.origin.url", "https://github.com/example/spotify-dac.git")
     git(BOX / "clone", "config", f"url.{github}.insteadOf", "https://github.com/example/spotify-dac.git")
-    git(github, "commit", "-q", "--allow-empty", "-m", "a newer version")
+    (github / "VERSION").write_text("1.2.0\n", encoding="utf-8")
+    (github / "CHANGELOG.md").write_text(NOTES, encoding="utf-8")
+    git(github, "commit", "-q", "-am", "a newer version")
     # two installed versions: the commit of the clone, and one before it
     commit = subprocess.run(["git", "-C", str(BOX / "clone"), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
     (BOX / "etc/spotify-dac").symlink_to(".")
@@ -73,6 +89,9 @@ def make_box():
         folder = BOX / "opt/spotify-dac/versions" / version[:12]
         folder.mkdir(parents=True)
         (folder / "version.json").write_text(json.dumps({"id": version[:12], "commit": version, "subject": link}))
+        if link == "current":  # the one before is from the time without numbers
+            for name in ("VERSION", "CHANGELOG.md"):
+                shutil.copy(BOX / "clone" / name, folder / name)
         (BOX / "opt/spotify-dac" / link).symlink_to(folder)
 
 

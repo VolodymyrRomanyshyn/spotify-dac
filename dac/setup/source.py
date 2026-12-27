@@ -9,11 +9,13 @@ import time
 from collections import namedtuple
 from pathlib import Path
 
-from .. import files, paths, settings
+from .. import files, paths, release, settings
 from .engine import SetupError
 
-PARTS = ("bin", "dac", "files", "radio", "web", "install.sh", "uninstall.sh", "config.example")  # what a version consists of
-VERSION_FILE = "version.json"
+# what a version consists of
+PARTS = ("bin", "dac", "files", "radio", "web", "install.sh", "uninstall.sh", "config.example", release.NUMBER_FILE, release.NOTES_FILE)
+VERSION_FILE = "version.json"  # older programs read it too, and take one with more keys for damaged: the number stays in its own file
+RELEASE_BRANCHES = ("main", "stable")
 TOO_LONG = "did not answer in"
 # what git says when it does not get through to GitHub
 NO_INTERNET = ("resolve host", "unable to access", "Could not connect", "onnection", "timed out", "early EOF", "RPC failed",
@@ -117,6 +119,46 @@ def read_version(folder):
         return Version(**json.loads((Path(folder) / VERSION_FILE).read_text(encoding="utf-8")))
     except (OSError, ValueError, TypeError):
         return None
+
+
+def number(folder):
+    """The number of the version in a folder, or None: versions before 1.0.0 have none."""
+    return release.number(_text(Path(folder) / release.NUMBER_FILE))
+
+
+def notes(folder):
+    """The text of its changelog, or None."""
+    return _text(Path(folder) / release.NOTES_FILE)
+
+
+def _text(path):
+    try:
+        return files.read(path)
+    except (OSError, ValueError):
+        return None
+
+
+def at_commit(folder, commit, name):
+    """The text of a file as it is in a commit that the clone knows, or None. Nothing in the project folder changes."""
+    try:
+        return git(folder, "show", f"{commit}:{name}")
+    except (SetupError, ValueError):
+        return None
+
+
+def releases(folder):
+    """The commits that brought a new number to a branch that boxes follow. For a merge that is the merge itself."""
+    found = set()
+    for branch in RELEASE_BRANCHES:
+        with contextlib.suppress(SetupError):  # a clone does not have to know both
+            found.update(git(folder, "log", "--first-parent", "--format=%H", f"origin/{branch}", "--", release.NUMBER_FILE).split())
+    return found
+
+
+def title(folder, version):
+    """What the terminal calls a version: "1.2.0 (<id>)", or only its id."""
+    known = number(folder)
+    return f"{known} ({version.id})" if known else version.id
 
 
 def installed():

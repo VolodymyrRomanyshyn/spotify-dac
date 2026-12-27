@@ -49,6 +49,10 @@ file: `sudo cp /etc/spotify-dac/radio.json /etc/spotify-dac/radio.json.bak-<name
 
 Merge only after the user has confirmed the change works on rpi-2.
 
+First raise the version number, as the last commit on the branch (docs/versions.md): the notes for users are in `CHANGELOG.md` below
+"Unreleased", then `git fetch origin && git merge origin/main` and `tools/bump_version.py patch|minor|major`. After the merge
+`tools/bump_version.py --tag` gives it its tag; push that too when the user agrees.
+
 ```bash
 git switch main && git pull --ff-only origin main
 git merge --no-ff feature/<short-name> -m "<what it does>

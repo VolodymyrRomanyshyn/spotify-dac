@@ -29,7 +29,7 @@ const HDMI = { name: "vc4hdmi0", driver: "vc4-hdmi", title: "vc4-hdmi-0" };
 const E30 = { name: "E30", driver: "USB-Audio", title: "Topping E30" };
 const HAT = { name: "IQaudIODAC", driver: "IQaudIODAC", title: "IQaudIODAC" };
 const NONE = { product: null, maker: null };
-const VERSION = { current: "abc1234", branch: "main", subject: "A change", repository: "https://github.com/example/spotify-dac" };
+const VERSION = { name: "1.2.0", current: "abc1234", branch: "main", repository: "https://github.com/example/spotify-dac" };
 async function screen(kind, dac, info) {
   code = info || VERSION;
   output = kind;
@@ -50,7 +50,7 @@ function hasNot(box, text) { if (box.text.includes(text)) throw new Error("\"" +
   code = VERSION;
   output = "usb";
   is("asks for what is missing", await later(), "/api/code/status /api/config");
-  has(first, "Version | abc1234");
+  has(first, "Version | 1.2.0");
   has(first, "Name | Topping E30");
   hasNot(first, "does not answer");
   is("asks nothing that it knows", await later(), "");
@@ -66,7 +66,7 @@ function hasNot(box, text) { if (box.text.includes(text)) throw new Error("\"" +
   const stream = { card: "E30", state: "RUNNING", rate: 44100, channels: 2, format: "S24_3LE" };
   let box = await screen("usb", { cards: [HDMI, HEADPHONES, E30], streams: [{ card: "vc4hdmi0", state: "closed", rate: null }, stream] });
   has(box, "Name | Topping E30 | Connection | USB | Output | 44.1 kHz, 24 bit, stereo");
-  has(box, "Version | abc1234 | Branch | main | Last change | A change");
+  has(box, "Version | 1.2.0 | Details | Commit abc1234, branch main");
   const page = links(box).find(function (link) { return link.href === VERSION.repository; });
   if (!page || page.target !== "_blank" || !page.rel.includes("noopener")) throw new Error("the project page does not open in a new tab");
 

@@ -43,7 +43,7 @@ const aboutScreen = (function () {
     const rows = reason ? [longFact("Version", reason)]
       : !info ? [fact("Version", "Loading...")]
       : !info.current ? [fact("Version", "An update is running")]
-      : [fact("Version", info.current), fact("Branch", info.branch), info.subject ? longFact("Last change", info.subject) : null];
+      : [fact("Version", info.name), longFact("Details", "Commit " + info.current + ", branch " + info.branch)];
     return [about, group("Installed version", [...rows, more("updates", "Updates")])];
   }
 

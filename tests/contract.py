@@ -31,9 +31,12 @@ PINS = {"POWER_PIN": int, "RESET_PIN": int, "LED_PIN": int}
 RESULT = OrNone({"state": str, "reason": TEXT_OR_NONE, "at": int, "from": TEXT_OR_NONE, "to": TEXT_OR_NONE})
 SOLOIST = {"available": bool, "installed": str, "version": TEXT_OR_NONE, "check": TEXT_OR_NONE, "latest": TEXT_OR_NONE,
            "checked_at": INT_OR_NONE, "updating": bool, "stage": TEXT_OR_NONE, "last_update": RESULT}
-CODE = {"updating": bool, "stage": TEXT_OR_NONE, "last_update": RESULT, "installer": bool, "branch": str, "current": str,
+NOTES = [{"number": TEXT_OR_NONE, "notes": [str]}]
+CODE_RESULT = OrNone(dict(RESULT.shape, from_name=TEXT_OR_NONE, to_name=TEXT_OR_NONE, notes=NOTES))
+CODE = {"updating": bool, "stage": TEXT_OR_NONE, "last_update": CODE_RESULT, "installer": bool, "branch": str, "current": str,
         "latest": TEXT_OR_NONE, "source": str, "update_available": bool, "count": int, "commits": [str], "checked_at": INT_OR_NONE,
-        "subject": str, "repository": TEXT_OR_NONE}
+        "subject": str, "repository": TEXT_OR_NONE, "name": str, "latest_name": TEXT_OR_NONE, "notes": NOTES,
+        "previous": OrNone({"version": str, "subject": str, "name": str})}
 STATUS = {
     "overall": str, "problems": [str], "warnings": [str], "last_update": [str],
     "services": [{"name": str, "enabled": str, "active": str}],

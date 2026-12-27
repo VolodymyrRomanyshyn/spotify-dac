@@ -10,7 +10,7 @@ Switches, colours and the volume are saved at once. Text and numbers open a smal
 | Name and volume | `#/settings/device` | device name, default volume |
 | Appearance | `#/settings/look` | light or dark, accent colour |
 | Wi-Fi and hotspot | `#/settings/wifi` | see [../network-settings.md](../network-settings.md) |
-| Updates | `#/settings/updates` | the web interface, Soloist, automatic updates |
+| Updates | `#/settings/updates` | Spotify DAC (the software of the box), Soloist, automatic updates |
 | Case and pins | `#/settings/pins` | case, its pins, the fan |
 | About | `#/settings/about` | what the project is and its page on GitHub, the installed version, the sound card |
 | Sign out | | only when the web interface uses a password |
@@ -35,18 +35,22 @@ Switches, colours and the volume are saved at once. Text and numbers open a smal
 
 ## Updates
 
-**Software of the box** and **Soloist** work the same way. The screen shows the installed version and the last known answer.
+**Spotify DAC** and **Soloist** work the same way. The screen shows the installed version and the last known answer.
 **Check for updates** asks GitHub or Spotify; opening the screen does not. When there is a newer version, **Update to
 (version)** appears and asks first. While it runs the screen shows each step, then "Updated to (version)", or the reason
 it failed with **Try again**.
 
-Software of the box:
+Spotify DAC:
 
-- **Show changes** opens the list of changes. It is folded by default.
+- A version is called by its number, "1.2.0". One that is no release has its commit too, "1.2.0 (test version a1b2c3d)", and one from
+  before the numbers has only its commit. An update with the same number is offered too. See [../versions.md](../versions.md).
+- **What is new** has the notes of the new version, and after the update those of the installed one. With more than 8 notes it is folded.
+  A version without notes has **Show changes** instead, with the titles of its commits; that is always folded.
+- When the box follows another branch than `main` or `stable`, the screen says which one.
 - An update installs everything: programs, services, packages and the app. The screen shows the step, the same ones as the
   installer in a terminal. Until the step "Switching to the new version" nothing that runs is touched.
 - When the new version does not work, the box goes back by itself, and the screen says why.
-- **Go back to (version)** returns to the version before. After that the button is **Return to (version)**. Settings and stations stay.
+- **Go back to (version)** returns to the version before. After that the screen says "Went back to (version)", and the other one is offered again. Settings and stations stay.
 - When a boot setting was changed, the screen asks for a restart of the box until it happened.
 - The result is kept in `/var/lib/spotify-dac/code.update`, and the time of the last check that GitHub answered in
   `/var/lib/spotify-dac/code.check`.
@@ -82,7 +86,7 @@ runs) is asked again every 10 s, and so is the status when the page has no open 
 - **Spotify DAC:** what the project is, and its page. The address is the one that the project folder of the box downloads from
   (`git config remote.origin.url`), always as `https://`, and without a name or a password that is in it. It opens in a new tab. A box
   whose project folder comes from another folder has no page.
-- **Installed version:** the commit, the branch, and the subject of the commit. The repository has no licence file, so none is shown.
+- **Installed version:** its number, and as a detail the commit and the branch that updates come from. The repository has no licence file, so none is shown.
 - **Sound card (DAC):**
   - **Name:** a card on the pins says it in its own chip (`/proc/device-tree/hat`), with its maker. That can be another name than the one in
     the shop: the IQaudIO DAC+ says "Pi-DAC PRO". A board that does not speak of sound (power over the network cable) is not taken. Otherwise the name from `/proc/asound/cards`.

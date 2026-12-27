@@ -53,6 +53,9 @@ sudo dac rollback     # back to the version before; your settings and stations s
 sudo dac settings     # answer the questions of the installer again
 ```
 
+Each version has a number, such as 1.2.0. The app shows it, and what is new in it, before you update. What changed in each one is in
+[CHANGELOG.md](CHANGELOG.md).
+
 Each version is in its own folder in `/opt/spotify-dac/versions`. Until everything is downloaded, installed and tested, the
 box goes on with the version it has. Then it switches, and checks that everything runs. When that does not work within a
 minute, it goes back by itself and says why. After a power cut in the middle, the next start finishes the switch.
@@ -170,4 +173,6 @@ sudo bash uninstall.sh --purge    # removes everything
 
 - Soloist binaries are never stored in this repo; Spotify's terms forbid redistribution.
   The installer always downloads them from `soloist-builds.spotifycdn.com`.
+- For developers: each merge into `main` raises the version number with `tools/bump_version.py`, see
+  [docs/versions.md](docs/versions.md).
 - Keep your API key private. Don't commit `my.conf`; it is gitignored.

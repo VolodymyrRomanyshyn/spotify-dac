@@ -9,11 +9,20 @@ function links(node) { return typeof node === "string" ? [] : [...(node.href ? [
 globalThis.icon = function () { return el("svg"); };
 globalThis.rowText = function (title, sub) { const box = el("span"); box.append(title, sub); return box; };
 globalThis.group = function (title, rows, note) { const box = el("section"); box.append(title, ...rows, note); return box; };
-globalThis.toast = function () {};
-let code, output, drawn = 0;
-globalThis.api = async function () { if (code instanceof Error) throw code; return code; };
-globalThis.settingsScreen = { async loadConfig() { return { values: { AUDIO_OUTPUT: output } }; } };
-globalThis.live = { state: { status: null }, listening() { return true; }, async refreshStatus() {} };
+let code, output, drawn = 0, tick = null, listening = true, asked = [];
+globalThis.document = { hidden: false };
+globalThis.setInterval = function (run) { tick = run; return 1; };
+globalThis.clearInterval = function () { tick = null; };
+globalThis.api = async function (path) {
+  asked.push(path);
+  const answer = path === "/api/config" ? output : code;
+  if (answer instanceof Error) throw answer;
+  return path === "/api/config" ? { values: { AUDIO_OUTPUT: answer } } : answer;
+};
+globalThis.live = { state: { status: null }, listening() { return listening; }, async refreshStatus() { asked.push("/api/status"); } };
+async function settle() { for (let i = 0; i < 9; i++) await null; }
+async function later() { asked = []; if (tick) tick(); await settle(); return asked.join(" "); }
+function is(what, found, wanted) { if (found !== wanted) throw new Error(what + ": " + found + ", not " + wanted); }
 
 const HEADPHONES = { name: "Headphones", driver: "bcm2835_headpho", title: "bcm2835 Headphones" };
 const HDMI = { name: "vc4hdmi0", driver: "vc4-hdmi", title: "vc4-hdmi-0" };
@@ -27,13 +36,33 @@ async function screen(kind, dac, info) {
   live.state.status = { dac: Object.assign({ streams: [], hat: NONE }, dac) };
   const box = el("div");
   aboutScreen.show(box);
-  for (let i = 0; i < 5; i++) await null;
+  await settle();
   return box;
 }
 function has(box, text) { if (!box.text.includes(text)) throw new Error("no \"" + text + "\" in: " + box.text); }
 function hasNot(box, text) { if (box.text.includes(text)) throw new Error("\"" + text + "\" is in: " + box.text); }
 
 (async function () {
+  // the first answers do not come: it says why, and asks again until it knows
+  let first = await screen(new Error("The Pi does not answer"), { cards: [E30] }, { updating: true });
+  has(first, "An update is running");
+  has(first, "Name | The Pi does not answer");
+  code = VERSION;
+  output = "usb";
+  is("asks for what is missing", await later(), "/api/code/status /api/config");
+  has(first, "Version | abc1234");
+  has(first, "Name | Topping E30");
+  hasNot(first, "does not answer");
+  is("asks nothing that it knows", await later(), "");
+  listening = false;
+  is("asks for the sound card when the box does not tell it", await later(), "/api/status");
+  document.hidden = true;
+  is("a page that nobody sees asks nothing", await later(), "");
+  document.hidden = false;
+  aboutScreen.hide();
+  is("a screen that is left asks nothing", await later(), "");
+  listening = true;
+
   const stream = { card: "E30", state: "RUNNING", rate: 44100, channels: 2, format: "S24_3LE" };
   let box = await screen("usb", { cards: [HDMI, HEADPHONES, E30], streams: [{ card: "vc4hdmi0", state: "closed", rate: null }, stream] });
   has(box, "Name | Topping E30 | Connection | USB | Output | 44.1 kHz, 24 bit, stereo");

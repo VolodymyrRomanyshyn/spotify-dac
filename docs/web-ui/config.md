@@ -76,7 +76,8 @@ they run at boot, because there is no switch that could start them; a case that 
 ## About
 
 Only tells what is there; nothing is changed here, and nothing is asked from the internet. Links lead to Updates and Status for the rest.
-The values come with `GET /api/code/status` and `GET /api/status`.
+The values come with `GET /api/code/status`, `GET /api/config` and the status of the box. What did not come (the box does not answer, or an update
+runs) is asked again every 10 s, and so is the status when the page has no open connection for the changes.
 
 - **Spotify DAC:** what the project is, and its page. The address is the one that the project folder of the box downloads from
   (`git config remote.origin.url`), always as `https://`, and without a name or a password that is in it. It opens in a new tab. A box

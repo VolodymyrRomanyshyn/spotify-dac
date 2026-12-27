@@ -150,6 +150,18 @@ class VersionTests(unittest.TestCase):
             update.post_update(Request({"confirm": True}))
         self.assertEqual(self.started, [])
 
+    def test_what_the_box_runs_and_where_it_comes_from(self):
+        installed = self.head(self.clone)
+        self.publish("second")
+        self.git(self.clone, "pull", "-q")
+        self.git(self.clone, "config", "remote.origin.url", "https://somebody:secret@github.com/example/spotify-dac.git")
+        info = self.status()
+        self.assertEqual((info["subject"], info["repository"]), ("about " + installed[:7], "https://github.com/example/spotify-dac"))
+        paths.CURRENT.unlink()  # not installed from a version folder: the clone says it
+        self.git(self.clone, "remote", "remove", "origin")
+        info = self.status()
+        self.assertEqual((info["subject"], info["repository"]), ("second", None))
+
     def test_commits_only_on_the_box_are_not_an_update(self):
         (self.clone / "file").write_text("mine")
         self.git(self.clone, "commit", "-q", "-am", "local")

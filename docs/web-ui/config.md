@@ -12,6 +12,7 @@ Switches, colours and the volume are saved at once. Text and numbers open a smal
 | Wi-Fi and hotspot | `#/settings/wifi` | see [../network-settings.md](../network-settings.md) |
 | Updates | `#/settings/updates` | the web interface, Soloist, automatic updates |
 | Case and pins | `#/settings/pins` | case, its pins, the fan |
+| About | `#/settings/about` | what the project is and its page on GitHub, the installed version, the sound card |
 | Sign out | | only when the web interface uses a password |
 
 ## Sources
@@ -71,6 +72,22 @@ they run at boot, because there is no switch that could start them; a case that 
   something else uses the pin, the settings from before come back and the screen says so.
 - **No case:** the program of the case goes on until the box is switched off, because it holds the pin that keeps the case powered.
 - The sound card is changed with the installer.
+
+## About
+
+Only tells what is there; nothing is changed here, and nothing is asked from the internet. Links lead to Updates and Status for the rest.
+The values come with `GET /api/code/status`, `GET /api/config` and the status of the box. What did not come (the box does not answer, or an update
+runs) is asked again every 10 s, and so is the status when the page has no open connection for the changes.
+
+- **Spotify DAC:** what the project is, and its page. The address is the one that the project folder of the box downloads from
+  (`git config remote.origin.url`), always as `https://`, and without a name or a password that is in it. It opens in a new tab. A box
+  whose project folder comes from another folder has no page.
+- **Installed version:** the commit, the branch, and the subject of the commit. The repository has no licence file, so none is shown.
+- **Sound card (DAC):**
+  - **Name:** a card on the pins says it in its own chip (`/proc/device-tree/hat`), with its maker. That can be another name than the one in
+    the shop: the IQaudIO DAC+ says "Pi-DAC PRO". A board that does not speak of sound (power over the network cable) is not taken. Otherwise the name from `/proc/asound/cards`.
+  - **Connection:** USB, or a HAT on the pins (`AUDIO_OUTPUT`). HDMI and the headphone jack are not shown, because the box does not use them.
+  - **Output:** rate, bits and channels that the card gets now (`hw_params`). A card that is closed has none: "Off until music plays".
 
 ## Where a setting is defined
 

@@ -69,14 +69,16 @@ class ContractTests(unittest.TestCase):
         now = self.check("GET", "/api/now", None, 200, contract.GET["/api/now"])
         self.assertEqual((now["spotify"]["name"], now["spotify"]["artists"], now["volume"]), ("Song 0", ["Artist", "Guest"], 40))
         status = self.ask("GET", "/api/status")[1]["data"]
-        self.assertEqual(status["dac"], {"cards": [{"index": 0, "name": "IQaudIODAC", "driver": "IQaudIODAC"}],
-                                         "streams": [{"card": "IQaudIODAC", "state": "RUNNING", "rate": 44100}]})
+        self.assertEqual(status["dac"], {"cards": [{"index": 0, "name": "IQaudIODAC", "driver": "IQaudIODAC", "title": "IQaudIODAC"}],
+                                         "streams": [{"card": "IQaudIODAC", "state": "RUNNING", "rate": 44100, "channels": 2, "format": "S32_LE"}],
+                                         "hat": {"product": "Pi-DAC PRO", "maker": "IQaudIO Limited www.iqaudio.com"}})
         self.assertTrue(status["power"]["flags"] and status["services"] and status["last_update"] and status["soloist"]["api"]["logged_in"])
         network = self.ask("GET", "/api/network")[1]["data"]
         self.assertEqual((network["mode"], network["current"], network["saved"]), ("wifi", "Home", ["Home", "Office"]))
         self.assertEqual(len(network["nearby"]), 3)
         code = self.ask("GET", "/api/code/update")[1]["data"]
         self.assertEqual((code["update_available"], code["commits"]), (True, ["a newer version"]))
+        self.assertEqual((code["subject"], code["repository"]), ("current", "https://github.com/example/spotify-dac"))
         for path in ("/api/spotify/queue", "/api/radio/stations", "/api/radio/catalog?q=rock"):
             self.assertTrue(next(iter(self.ask("GET", path)[1]["data"].values())), path)
 

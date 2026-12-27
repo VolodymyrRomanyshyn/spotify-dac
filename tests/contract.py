@@ -32,14 +32,16 @@ RESULT = OrNone({"state": str, "reason": TEXT_OR_NONE, "at": int, "from": TEXT_O
 SOLOIST = {"available": bool, "installed": str, "version": TEXT_OR_NONE, "check": TEXT_OR_NONE, "latest": TEXT_OR_NONE,
            "checked_at": INT_OR_NONE, "updating": bool, "stage": TEXT_OR_NONE, "last_update": RESULT}
 CODE = {"updating": bool, "stage": TEXT_OR_NONE, "last_update": RESULT, "installer": bool, "branch": str, "current": str,
-        "latest": TEXT_OR_NONE, "source": str, "update_available": bool, "count": int, "commits": [str], "checked_at": INT_OR_NONE}
+        "latest": TEXT_OR_NONE, "source": str, "update_available": bool, "count": int, "commits": [str], "checked_at": INT_OR_NONE,
+        "subject": str, "repository": TEXT_OR_NONE}
 STATUS = {
     "overall": str, "problems": [str], "warnings": [str], "last_update": [str],
     "services": [{"name": str, "enabled": str, "active": str}],
     "soloist": {"version": TEXT_OR_NONE, "api": {"reachable": bool, "websocket": TEXT_OR_NONE, "logged_in": YES_NO_UNKNOWN,
                                                  "active_device": YES_NO_UNKNOWN}},
-    "dac": {"cards": [{"index": int, "name": str, "driver": str}],
-            "streams": [{"card": str, "state": TEXT_OR_NONE, "rate": INT_OR_NONE}]},
+    "dac": {"cards": [{"index": int, "name": str, "driver": str, "title": str}],
+            "streams": [{"card": str, "state": TEXT_OR_NONE, "rate": INT_OR_NONE, "channels": INT_OR_NONE, "format": TEXT_OR_NONE}],
+            "hat": {"product": TEXT_OR_NONE, "maker": TEXT_OR_NONE}},
     "power": {"flags": OrNone({"undervoltage_now": bool, "throttled_now": bool, "undervoltage_seen": bool, "throttled_seen": bool}),
               "temperature_c": (int, float, None)},
     "system": {"uptime_seconds": (int, float, None), "disk_used_percent": (int, float, None), "addresses": [str],

@@ -33,7 +33,9 @@ FILES = {
     "var/log/spotify-dac-update.log": "2026-12-23T23:31:21Z [dac-update:poweroff] Soloist build is 0d old -> skip\n",
     "proc/asound/cards": " 0 [IQaudIODAC     ]: IQaudIODAC - IQaudIODAC\n                      IQaudIODAC\n",
     "proc/asound/card0/pcm0p/sub0/status": "state: RUNNING\n",
-    "proc/asound/card0/pcm0p/sub0/hw_params": "access: MMAP_INTERLEAVED\nrate: 44100 (44100/1)\n",
+    "proc/asound/card0/pcm0p/sub0/hw_params": "access: MMAP_INTERLEAVED\nformat: S32_LE\nsubformat: STD\nchannels: 2\nrate: 44100 (44100/1)\n",
+    "proc/device-tree/hat/product": "Pi-DAC PRO\0",
+    "proc/device-tree/hat/vendor": "IQaudIO Limited www.iqaudio.com\0",
     "proc/stat": "cpu  100 0 100 800 0 0 0 0 0 0\n",
     "proc/net/dev": "Inter-|\n face |\n wlan0: 1000 1 0 0 0 0 0 0 2000 1 0 0 0 0 0 0\n",
     "proc/uptime": "3600.5 7000.0\n",
@@ -60,6 +62,9 @@ def make_box():
     git(github, "add", "-A")
     git(github, "commit", "-q", "-m", "first")
     git(BOX, "clone", "-q", str(github), str(BOX / "clone"))
+    # the clone names an address on the internet, and git takes the folder for it
+    git(BOX / "clone", "config", "remote.origin.url", "https://github.com/example/spotify-dac.git")
+    git(BOX / "clone", "config", f"url.{github}.insteadOf", "https://github.com/example/spotify-dac.git")
     git(github, "commit", "-q", "--allow-empty", "-m", "a newer version")
     # two installed versions: the commit of the clone, and one before it
     commit = subprocess.run(["git", "-C", str(BOX / "clone"), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
@@ -96,6 +101,7 @@ soloist.installed_version = lambda: "soloist 2.1.1.8 build 1798027372 (20261223)
 updates._start = lambda command: updates.record.write({"state": "installed", "at": 1, "reason": None, "from": None, "to": None})
 network.DNS_CAPTIVE_CONF = str(BOX / "etc/dns/captive.conf")
 status.UPDATE_LOG = BOX / "var/log/spotify-dac-update.log"
+status.HAT = BOX / "proc/device-tree/hat"
 
 
 class ProcPath(type(Path())):

@@ -25,9 +25,14 @@ Raise it once for each merge into `main`, also for a small one. Then every versi
    tools/bump_version.py minor
    ```
 
-   It writes `VERSION`, gives the notes their number and the date of today, and makes a commit. It refuses when there are no notes,
-   when something is not in a commit, when `main` has newer commits, and when the branch has raised the number already.
-3. Merge the branch into `main` with `git merge --no-ff`, and push `main`.
+   It writes `VERSION`, gives the notes their number and the date of today, and makes a commit. It refuses when there are no notes or a
+   line that the box would not show, when something is not in a commit, when `main` had newer commits at the last `git fetch`, and when the
+   branch has raised the number already.
+
+   Did another branch take the same number first? Then `CHANGELOG.md` has a conflict when you merge `main`. Put your own notes back below
+   `## Unreleased`, end the merge, and raise the number again.
+3. Merge the branch into `main` with `git merge --no-ff`, and push `main`. Without `--no-ff` the merges of before are no longer in the
+   straight line of `main`, and boxes would call those releases test versions.
 4. Give the merge its tag, on `main`:
 
    ```bash

@@ -284,6 +284,15 @@ class VersionTests(unittest.TestCase):
         folder = paths.CURRENT.resolve()
         (folder / "version.json").write_text(json.dumps({"id": commit[:12] + "-abcdef", "commit": commit, "subject": "x (with changes)"}))
         self.assertEqual(self.status()["name"], f"1.1.0 (test version {commit[:7]})")
+        self.git(self.clone, "commit", "-q", "--allow-empty", "-m", "x")
+        test = self.head(self.clone)
+        for link, version_id in (("previous", test[:12]), ("current", test[:12] + "-abcdef")):
+            folder = paths.VERSIONS / version_id
+            shutil.copytree(paths.VERSIONS / commit[:12], folder)
+            (folder / "version.json").write_text(json.dumps({"id": version_id, "commit": test, "subject": "x"}))
+            (paths.VERSIONS.parent / link).unlink(missing_ok=True)
+            (paths.VERSIONS.parent / link).symlink_to(folder)
+        self.assertEqual(self.status()["previous"]["name"], f"1.1.0 (test version {test[:7]})")  # the commit once
 
     def test_a_version_from_before_the_numbers(self):
         """The record was written by the older program, which knows only commits."""
@@ -299,6 +308,8 @@ class VersionTests(unittest.TestCase):
             self.write(state="failed", reason="x", **{"from": one, "to": other})
             last = self.status()["last_update"]
             self.assertEqual((last["from_name"], last["to_name"], last["notes"]), (last["from"], last["to"], []))
+        self.write(state="failed", reason="x", **{"from": old, "to": new})  # it did not get through, whatever is installed
+        self.assertEqual(self.status()["last_update"]["notes"], [])
 
     def test_what_was_new_in_the_last_update(self):
         self.release("1.1.0", "Old.")
@@ -378,6 +389,25 @@ class VersionTests(unittest.TestCase):
             self.install("current", current)
             self.install("previous", previous)
             self.assertIs(self.status()["previous_is_newer"], newer)
+
+    def test_of_two_branches_none_is_the_newer_one(self):
+        """Else going from one branch for tests to another would look like going back."""
+        self.git(self.clone, "checkout", "-q", "-b", "one")
+        self.git(self.clone, "commit", "-q", "--allow-empty", "-m", "one")
+        one = self.head(self.clone)
+        self.git(self.clone, "checkout", "-q", "main")
+        self.git(self.clone, "commit", "-q", "--allow-empty", "-m", "two")
+        for current, previous in ((one, self.head(self.clone)), (self.head(self.clone), one), (one, one)):
+            self.install("current", current)
+            self.install("previous", previous)
+            self.assertIs(self.status()["previous_is_newer"], False)
+
+    def test_an_update_that_ends_while_the_app_asks(self):
+        """An answer that says "it is over" has everything about the versions."""
+        for answers in ([True, False], [False, True], [True, True], [False, False]):
+            with unittest.mock.patch.object(record, "running", side_effect=answers + [False] * 9):
+                info = self.status()
+            self.assertTrue(info["updating"] or "name" in info, answers)
 
     def test_going_back_shows_its_step(self):
         self.install("previous", "0123456789abcdef")

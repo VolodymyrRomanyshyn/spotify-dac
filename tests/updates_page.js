@@ -121,6 +121,11 @@ Promise.resolve().then(async function () {
   text = await screen(Object.assign({}, NEWER, { notes: [{ number: null, notes: ["x"] }, { number: "1.3.0", notes: many }, { number: "1.2.0", notes: ["y"] }] }));
   has(text, "What is new (9) | Not released yet | x | 1.3.0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 1.2.0 | y");
 
+  // a result from before the last check, and one of a version that is not installed any more
+  same("an old result", await screen({ last_update: DONE, checked_at: 300 }), "Spotify DAC | Spotify DAC is up to date. | Installed: 1.1.0. Checked TIME. | Check for updates");
+  text = await screen(Object.assign({}, back, { last_update: Object.assign({}, DONE, { to: "ccccccc", to_name: "1.3.0" }) }));
+  hasNot(text, "Went back");
+
   // only settings were changed: that is no update
   text = await screen({ last_update: Object.assign({}, DONE, { from: "aaaaaaa", notes: [] }) });
   hasNot(text, "Updated to");

@@ -87,7 +87,7 @@ class _Names:
     def beside(self, commit, other):
         """For a version that is shown next to another one: never the same name for both."""
         name = self.of(commit)
-        return f"{name} ({_short(commit)})" if name and name == other and name != _short(commit) else name
+        return f"{name} ({_short(commit)})" if name and name == other and _short(commit) not in name else name
 
 
 def _status(names=None):
@@ -130,11 +130,12 @@ def _checked_at():
 
 
 def _is_newer(folder, one, other):
-    """Whether one version was made after the other. After going back, "previous" is the newer one."""
+    """Whether one version was made from the other. After going back, "previous" is the newer one. Of two branches none is."""
     try:
-        return bool(source.git(folder, "log", "-1", "--format=%h", f"{other}..{one}"))
+        source.git(folder, "merge-base", "--is-ancestor", other, one)
     except SetupError:
-        return False  # a version that this clone does not have
+        return False  # also for a version that this clone does not have
+    return one != other
 
 
 def web_address(remote):
@@ -185,14 +186,15 @@ def _known(folder, names):
 
 def state():
     """The state of an update and the last known answer from GitHub: quick, and it works without internet."""
-    if record.running():
-        return _status()
+    info = _status()
+    if info["updating"]:  # asked once: it may end at any moment, and the answer must be of one kind
+        return info
     try:
         folder = source.clone_folder()
         names = _Names(folder)
         return dict(_status(names), **_known(folder, names))
     except SetupError as err:
-        return dict(_status(), error=err.reason)
+        return dict(info, error=err.reason)
 
 
 def look():

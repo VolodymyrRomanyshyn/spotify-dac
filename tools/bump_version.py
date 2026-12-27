@@ -42,6 +42,25 @@ def with_number(text, number, day):
     return re.sub(rf"^## {release.UNRELEASED}\b.*$", f"## {release.UNRELEASED}\n\n## {number} ({day})", text, count=1, flags=re.M)
 
 
+def not_a_note(text):
+    """The first line below "Unreleased" that the box would not show, or None."""
+    inside = note = False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            inside, note = release.TITLE.fullmatch(line.rstrip()) and line.split()[1] == release.UNRELEASED, False
+        elif inside and line.strip():
+            note = line.startswith("- ") or note and line.startswith("  ")
+            if not note:
+                return line
+    return None
+
+
+def raised_here(folder, number):
+    """The number of main, when this branch has another one. main can be newer here than on GitHub."""
+    on_main = [release.number(git(folder, "show", f"{branch}:{release.NUMBER_FILE}", ok=False)) for branch in (MAIN, "main")]
+    return on_main[0] if on_main[0] and number not in on_main else None
+
+
 def bump(folder, level):
     if git(folder, "status", "--porcelain"):
         sys.exit("There are changes that are not in a commit. Commit them first.")
@@ -52,18 +71,25 @@ def bump(folder, level):
     if git(folder, "rev-parse", "--verify", "-q", MAIN, ok=False):
         if git(folder, "merge-base", "--is-ancestor", MAIN, "HEAD", ok=False) is None:
             sys.exit("main has commits that are not here. Merge main into this branch first, so that the number follows the newest one.")
-        on_main = release.number(git(folder, "show", f"{MAIN}:{release.NUMBER_FILE}", ok=False))
-        if on_main and on_main != old:
-            sys.exit(f"The number is raised already: {on_main} on main, {old} here.")
+        if raised_here(folder, old):
+            sys.exit(f"The number is raised already: {raised_here(folder, old)} on main, {old} here.")
     parts = release.sections(text)
     if not parts.get(release.UNRELEASED):
-        sys.exit(f'Write what is new in {release.NOTES_FILE} first, below "## {release.UNRELEASED}": one line for each note, "- " and plain words.')
+        sys.exit(f'Write what is new in {release.NOTES_FILE} first, below "## {release.UNRELEASED}": one line for each note, "- " and plain words.\n'
+                 f"Are your notes below {old}, because another branch has taken that number too? Move them back below Unreleased.")
+    if not_a_note(text):
+        sys.exit(f'The box would not show this line of {release.NOTES_FILE}: "{not_a_note(text)}"\nStart each note with "- ", and go on with two spaces.')
     new = raised(old, level)
     if new in parts:
         sys.exit(f"{release.NOTES_FILE} has a part for {new} already.")
     number_file.write_text(new + "\n", encoding="utf-8")
     notes_file.write_text(with_number(text, new, time.strftime("%Y-%m-%d")), encoding="utf-8")
-    git(folder, "commit", "-q", "-m", f"Version {new}", "--", release.NUMBER_FILE, release.NOTES_FILE)
+    try:
+        git(folder, "commit", "-q", "-m", f"Version {new}", "--", release.NUMBER_FILE, release.NOTES_FILE)
+    except SystemExit:  # for example a hook of git: as it was before
+        number_file.write_text(old + "\n", encoding="utf-8")
+        notes_file.write_text(text, encoding="utf-8")
+        raise
     print(f"{old} -> {new}. The box will show:")
     for note in parts[release.UNRELEASED]:
         print("  - " + note)
@@ -81,6 +107,8 @@ def tag(folder):
     if git(folder, "rev-parse", "--verify", "-q", f"refs/tags/{name}", ok=False):
         sys.exit(f"The tag {name} is there already.")
     git(folder, "tag", "-a", name, "-m", f"Version {number}", commit)
+    if len(git(folder, "rev-list", "--parents", "-n", "1", commit).split()) < 3:
+        print("Note: this commit is not a merge. Use git merge --no-ff, else older releases are called test versions on the boxes.")
     print(f"{name} is the commit {commit[:7]}. To put it on GitHub: git push origin {name}")
 
 

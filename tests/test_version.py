@@ -125,7 +125,7 @@ class BumpTests(unittest.TestCase):
             before = self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")
             self.assertIn(says, self.bump(*args, ok=False))
             self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")), before)
-        refused("minor", says="Write what is new")
+        refused("minor", says="Write what is new in CHANGELOG.md")
         self.note()
         (self.here / "file").write_text("x")
         refused("minor", says="Commit them first")
@@ -134,6 +134,31 @@ class BumpTests(unittest.TestCase):
         self.bump("minor")
         self.note("- One more.\n")
         refused("patch", says="raised already: 1.2.3 on main, 1.3.0 here")
+
+    def test_a_line_that_the_box_would_not_show(self):
+        for wrong in ("* Two.\n", "### Fixed\n- Two.\n", "Some text\n"):
+            with self.subTest(wrong):
+                self.git("checkout", "-q", "-B", "feature", "main")
+                self.note("- One.\n" + wrong)
+                self.assertIn(wrong.splitlines()[0], self.bump("patch", ok=False))
+
+    def test_when_the_commit_fails_everything_is_as_before(self):
+        self.note()
+        hook = self.here / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho not today >&2\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertIn("not today", self.bump("minor", ok=False))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual((self.here / "VERSION").read_text(), "1.2.3\n")
+
+    def test_a_branch_from_a_main_that_is_not_pushed_yet(self):
+        self.git("checkout", "-q", "main")
+        self.note()
+        self.bump("minor")
+        self.git("checkout", "-q", "-b", "next")
+        self.note("- Next.\n")
+        self.assertIn("1.3.0 -> 1.3.1", self.bump("patch"))
 
     def test_two_branches_do_not_get_the_same_number(self):
         self.git("checkout", "-q", "main")
@@ -153,9 +178,14 @@ class BumpTests(unittest.TestCase):
         merge = self.git("rev-parse", "HEAD")
         (self.here / "docs").write_text("later")
         self.commit("later")
-        self.assertIn("git push origin v1.3.0", self.bump("--tag"))
+        output = self.bump("--tag")
+        self.assertIn("git push origin v1.3.0", output)
+        self.assertNotIn("not a merge", output)
         self.assertEqual(self.git("rev-parse", "v1.3.0^{commit}"), merge)
         self.assertIn("there already", self.bump("--tag", ok=False))
+        self.note("- Without a branch.\n")
+        self.bump("patch")
+        self.assertIn("not a merge", self.bump("--tag"))
 
 
 class PageTests(unittest.TestCase):

@@ -85,7 +85,7 @@ runs) is asked again every 10 s, and so is the status when the page has no open 
 - **Installed version:** the commit, the branch, and the subject of the commit. The repository has no licence file, so none is shown.
 - **Sound card (DAC):**
   - **Name:** a card on the pins says it in its own chip (`/proc/device-tree/hat`), with its maker. That can be another name than the one in
-    the shop: the IQaudIO DAC+ says "Pi-DAC PRO". Otherwise the name from `/proc/asound/cards`.
+    the shop: the IQaudIO DAC+ says "Pi-DAC PRO". A board that does not speak of sound (power over the network cable) is not taken. Otherwise the name from `/proc/asound/cards`.
   - **Connection:** USB, or a HAT on the pins (`AUDIO_OUTPUT`). HDMI and the headphone jack are not shown, because the box does not use them.
   - **Output:** rate, bits and channels that the card gets now (`hw_params`). A card that is closed has none: "Off until music plays".
 

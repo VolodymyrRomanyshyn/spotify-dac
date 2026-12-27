@@ -49,13 +49,16 @@ const aboutScreen = (function () {
 
   // ---- the sound card ----
   const BITS = { S16_LE: 16, S24_LE: 24, S24_3LE: 24, S32_LE: 32 };
-  // The box can have more cards (headphone jack, HDMI) that it does not use.
+  // The box can have more cards (headphone jack, HDMI, a USB microphone) that it does not use.
   function usedCard(dac) {
-    return dac.cards.find(function (card) {
+    const cards = dac.cards.filter(function (card) {
       if (output === "usb") return card.driver === "USB-Audio";
       return card.driver !== "USB-Audio" && !/bcm2835|Headphones|hdmi/i.test(card.driver + " " + card.name);
     });
+    return cards.find(function (card) { return dac.streams.some(function (s) { return s.card === card.name; }); }) || cards[0];
   }
+  // The board on the pins that says its name can be another one, for example for power over the network cable.
+  function soundBoard(hat) { return hat && /dac|digi|amp|audio|sound|codec/i.test(hat.product + " " + hat.maker) ? hat : {}; }
   // "44.1 kHz, 32 bit, stereo"
   function format(stream) {
     const channels = { 1: "mono", 2: "stereo" }[stream.channels] || (stream.channels ? stream.channels + " channels" : null);
@@ -64,7 +67,7 @@ const aboutScreen = (function () {
   function soundRows(status) {
     if (!output && problem) return [longFact("Name", problem)];
     if (!status || !output) return [fact("Name", "Loading...")];
-    const dac = status.dac, card = usedCard(dac), hat = output === "hat" && dac.hat || {};
+    const dac = status.dac, card = usedCard(dac), hat = output === "hat" ? soundBoard(dac.hat) : {};
     const connection = fact("Connection", output === "usb" ? "USB" : "HAT, on the pins of the Pi");
     if (!card) return [fact("Name", "Not found", "error"), connection];
     const streams = dac.streams.filter(function (s) { return s.card === card.name; });

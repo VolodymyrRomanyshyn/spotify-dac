@@ -84,6 +84,11 @@ function hasNot(box, text) { if (box.text.includes(text)) throw new Error("\"" +
   has(box, "Name | Pi-DAC PRO | Maker | IQaudIO | Connection | HAT, on the pins of the Pi | Output | Off until music plays");
   box = await screen("hat", { cards: [HEADPHONES, HDMI, E30, HAT] });  // the cards that the box does not use come first
   has(box, "Name | IQaudIODAC | Connection");
+  box = await screen("hat", { cards: [HAT], hat: { product: "PoE+ HAT", maker: "Raspberry Pi" } });  // a second board, which is no sound card
+  has(box, "Name | IQaudIODAC | Connection");
+  const microphone = { name: "Mic", driver: "USB-Audio", title: "USB Microphone" };
+  box = await screen("usb", { cards: [microphone, E30], streams: [{ card: "E30", state: "closed", rate: null }] });
+  has(box, "Name | Topping E30 | Connection");
   box = await screen("usb", { cards: [HDMI, HEADPHONES] });
   has(box, "Name | Not found | Connection | USB");
 

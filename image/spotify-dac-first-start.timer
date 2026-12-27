@@ -1,0 +1,13 @@
+[Unit]
+Description=Spotify DAC: set up the box at its first start
+# one of the two: not done yet, or the answers are still on the card
+ConditionPathExists=|!/var/lib/spotify-dac-image/done
+ConditionPathExists=|/boot/firmware/spotify-dac.conf
+
+[Timer]
+# A timer, because the setup waits for cloud-init, and the end of cloud-init waits for multi-user.target: a service of
+# multi-user.target that waits for it would wait for itself.
+OnBootSec=10
+
+[Install]
+WantedBy=timers.target

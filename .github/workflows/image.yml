@@ -1,0 +1,46 @@
+# Builds the image for the SD card. Only when the last commit of a push has "[build image]" in its message.
+# The result can be downloaded for one day by everybody with a GitHub account: nothing private may be in it (image/check.sh).
+name: image
+on:
+  push:
+    branches: ["claude/imager-os-6b8a42"]
+permissions:
+  contents: read
+jobs:
+  test:
+    if: contains(github.event.head_commit.message, '[build image]')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tests -p test_image.py
+  build:
+    if: contains(github.event.head_commit.message, '[build image]')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends systemd-container xz-utils e2fsprogs fdisk
+      - name: Build
+        run: |
+          set -o pipefail
+          sudo WORK="$RUNNER_TEMP/image" OUT="$RUNNER_TEMP/out" bash image/build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Say what went wrong
+        if: failure()
+        run: |
+          text="$(tail -n 40 "$RUNNER_TEMP/build.log" | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::error title=The end of the log::$text"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dac-image
+          path: ${{ runner.temp }}/out/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

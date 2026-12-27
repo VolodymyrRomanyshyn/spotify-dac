@@ -1,0 +1,148 @@
+#!/usr/bin/python3 -B
+"""The first start of a box from the image: runs the installer with the answers of the image and of the card.
+
+The answers on the card are in spotify-dac.conf, on the part of the card that every computer can read. When something is wrong,
+spotify-dac-problem.txt next to it says what. After a success neither of them is there any more, and the installer never runs again.
+"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SOURCE = Path(os.environ.get("SPOTIFY_DAC_SOURCE", "/usr/local/src/spotify-dac"))  # another folder in the tests
+sys.path.insert(0, str(SOURCE))
+
+from dac import files, paths, settings  # noqa: E402
+from dac.setup import box as setup  # noqa: E402
+from dac.setup import questions, record  # noqa: E402
+
+CARD = paths.real("/boot/firmware/spotify-dac.conf")
+PROBLEM = CARD.with_name("spotify-dac-problem.txt")
+DONE = paths.real("/var/lib/spotify-dac-image/done")
+ANSWERS = paths.RUN / "spotify-dac-first-start.conf"
+QUOTES = str.maketrans("“”„‟‘’‚", "\"\"\"\"'''")  # what a text editor makes out of simple ones
+CLOUD_INIT_SECONDS = 600
+WRONG_ANSWERS = 2  # see RestartPreventExitStatus in the service
+
+
+def wait_for_cloud_init():
+    """It sets what Imager has asked: the name of the computer, the user, the Wi-Fi."""
+    try:
+        subprocess.run(["cloud-init", "status", "--wait"], stdout=subprocess.DEVNULL, timeout=CLOUD_INIT_SECONDS, check=False)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        print(f"going on without cloud-init: {err}", flush=True)
+
+
+def from_card():
+    """The answers that are not empty."""
+    try:
+        text = CARD.read_bytes().decode("utf-8-sig")
+    except FileNotFoundError:
+        return {}
+    except UnicodeDecodeError:  # a changed letter in a password would lock the owner out
+        raise settings.SettingError("the file has letters in another encoding; save it as UTF-8") from None
+    return {key: value for key, value in settings.parse_answers(text.translate(QUOTES)).items() if value.strip()}
+
+
+def complete(card):
+    """The answers of the image and of the card, with what follows from those of the card."""
+    follows = {}
+    if card.get("AUDIO_HAT_OVERLAY"):
+        follows["AUDIO_OUTPUT"] = "hat"
+    if card.get("SOLOIST_API_KEY"):
+        follows["SPOTIFY_ENABLED"] = "yes"
+    if card.get("WEB_PASSWORD"):
+        follows["WEB_USE_PASSWORD"] = "yes"
+    if card.get("HOTSPOT_PASSWORD"):
+        follows["HOTSPOT_ENABLED"] = "yes"
+    return {**settings.parse_answers(files.read(HERE / "box.conf")), **follows, **card}
+
+
+def check(answers):
+    """SettingError when the installer would refuse them."""
+    unknown = sorted(set(answers) - set(settings.SETTINGS) - settings.ANSWERS)
+    if unknown:
+        raise settings.SettingError(f"{unknown[0]} is not a setting")
+    cards = [name for name, _ in questions.HATS]
+    if answers["AUDIO_OUTPUT"] == "hat" and answers.get("AUDIO_HAT_OVERLAY", "") not in cards:
+        raise settings.SettingError("AUDIO_HAT_OVERLAY must be one of: " + ", ".join(cards))
+    setup.Box(SOURCE, answers).check_settings()
+
+
+def as_file(answers):
+    """parse_answers() has found each value between one kind of quotes, so it never has both."""
+    return "".join(f"{key}='{value}'\n" if '"' in value else f'{key}="{value}"\n' for key, value in answers.items())
+
+
+def install(answers):
+    files.write(ANSWERS, as_file(answers), 0o600)
+    try:
+        return subprocess.run(["bash", str(SOURCE / "install.sh"), "--config", str(ANSWERS)], stdin=subprocess.DEVNULL, check=False).returncode == 0
+    finally:
+        ANSWERS.unlink(missing_ok=True)
+
+
+def tell(problem):
+    """On the card, for somebody who cannot reach the box. Only when it is new: the Pi starts from this part of the card, and a power cut
+    while it is written can damage it."""
+    print(problem, flush=True)
+    try:
+        if files.read(PROBLEM) == problem + "\n":
+            return
+        PROBLEM.write_text(problem + "\n", encoding="utf-8")
+        os.sync()
+    except OSError as err:
+        print(f"this could not be written to the card: {err}", flush=True)
+
+
+def forget_card():
+    """It may hold the API key and passwords. Writing over it first helps a little; an SD card may keep the old blocks."""
+    try:
+        if CARD.exists():
+            with CARD.open("r+b") as handle:
+                handle.write(b"#" * CARD.stat().st_size)
+                handle.flush()
+                os.fsync(handle.fileno())
+            CARD.unlink()
+        PROBLEM.unlink(missing_ok=True)
+    except OSError as err:
+        print(f"{CARD.name} is still on the card, the next start tries again: {err}", flush=True)
+
+
+def set_up():
+    if DONE.exists():  # the power went off, or the card could not be written, before the answers were gone
+        forget_card()
+        return 0
+    wait_for_cloud_init()
+    try:
+        answers = complete(from_card())
+        check(answers)
+    except settings.SettingError as err:
+        tell(f"The box is not set up yet. There is a mistake in {CARD.name}: {err}.\nCorrect it, and start the box again.")
+        return WRONG_ANSWERS
+    if not install(answers):
+        reason = (record.read() or {}).get("reason") or "The installer did not start."
+        tell(f"The box is not set up yet: {reason}\nIt tries again by itself. Is it connected to the internet?")
+        return 1
+    files.write(DONE, "")  # before the answers go: without them, another run would set up another box
+    os.sync()
+    forget_card()
+    os.sync()
+    if record.needs_restart(record.read()):  # for a sound card on the pins
+        print("restarting, for the new boot settings", flush=True)
+        subprocess.run(["systemctl", "reboot"], check=False)
+    return 0
+
+
+def main():
+    try:
+        return set_up()
+    except Exception as err:  # pylint: disable=broad-except
+        tell(f"The box is not set up yet. Unexpected error: {type(err).__name__}: {err}\nIt tries again by itself.")
+        return 1
+
+
+if __name__ == "__main__":
+    os.umask(0o022)
+    sys.exit(main())

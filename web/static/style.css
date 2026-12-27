@@ -360,6 +360,10 @@ button.row:active, a.row:active { background: var(--raised); }
 .fact span:last-child { text-align: right; overflow-wrap: anywhere; }
 pre { margin: 0; padding: 4px 16px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
 
+.copy { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.about-text { padding: 14px 16px; }
+.about-text + .row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--line); }
+
 .update-block { padding: 16px; }
 .update-state { font-size: 18px; font-weight: 600; }
 .update-state.ok { color: var(--ok); } .update-state.warn { color: var(--warn); } .update-state.bad { color: var(--bad); }

@@ -14,6 +14,7 @@ from ..system import ApiError, in_session, run
 SERVICES = ["soloist", "spotify-dac-radio", "nespi-power", "nespi-fan", "spotify-dac-web", "spotify-dac-helper"]
 UPDATE_LOG = Path("/var/log/spotify-dac-update.log")
 THERMAL = Path("/sys/class/thermal/thermal_zone0/temp")
+HAT = Path("/proc/device-tree/hat")
 
 
 # PipeWire and WirePlumber run in the soloist user's session, not as system services
@@ -69,14 +70,26 @@ def _soloist():
     return {"version": _soloist_version(), "api": soloist_api()}
 
 
+def _hat():
+    """What a sound card on the pins says about itself: (product, maker). Not every one has the chip for that."""
+    def read(name):
+        try:
+            return (HAT / name).read_text(encoding="utf-8", errors="replace").strip("\0 \n") or None
+        except OSError:
+            return None
+    return read("product"), read("vendor")
+
+
 def card():
-    """Sound cards (index, name, driver) and the playback streams that are open."""
+    """Sound cards (index, name, driver, and the name for people) and the playback streams that are open."""
     cards = []
     try:
         for line in Path("/proc/asound/cards").read_text(encoding="utf-8").splitlines():
             match = re.match(r"^\s*(\d+) \[(.*?)\s*\]: (\S+)", line)
             if match:
-                cards.append({"index": int(match.group(1)), "name": match.group(2), "driver": match.group(3)})
+                cards.append({"index": int(match.group(1)), "name": match.group(2), "driver": match.group(3), "title": match.group(2)})
+            elif cards and line.strip():  # the second line of a card: "Topping E30 at usb-0000:01:00.0-1.3, high speed"
+                cards[-1]["title"] = line.strip().partition(" at usb-")[0]
     except OSError:
         pass
     names = {card["index"]: card["name"] for card in cards}
@@ -92,20 +105,20 @@ def card():
             state_name = "closed"
         else:
             state_name = state.group(1) if state else None
-        rate = None
         try:
             hw = Path(path).with_name("hw_params").read_text(encoding="utf-8")
-            match = re.search(r"rate: (\d+)", hw)
-            rate = int(match.group(1)) if match else None
         except OSError:
-            pass
-        streams.append({"card": names.get(card_index, "card %d" % card_index), "state": state_name, "rate": rate})
+            hw = ""
+        rate, channels, form = (re.search(pattern, hw, re.MULTILINE) for pattern in (r"^rate: (\d+)", r"^channels: (\d+)", r"^format: (\w+)"))
+        streams.append({"card": names.get(card_index, "card %d" % card_index), "state": state_name, "rate": int(rate[1]) if rate else None,
+                        "channels": int(channels[1]) if channels else None, "format": form[1] if form else None})
     # Spotify keeps the DAC open while idle; that stream is corked, so it is not playing
     playing = player.sound.plays()  # None: not known
     for stream in streams:
         if stream["state"] == "RUNNING" and playing is False:
             stream["state"] = "idle"
-    return {"cards": cards, "streams": streams}
+    product, maker = _hat()
+    return {"cards": cards, "streams": streams, "hat": {"product": product, "maker": maker}}
 
 
 def _power():

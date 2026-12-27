@@ -236,7 +236,7 @@ const settingsScreen = (function () {
   })();
 
   // ---- the list ----
-  const PARTS = { status: statusScreen, sources, device, look, wifi: networkScreen, updates: updatesScreen, pins };
+  const PARTS = { status: statusScreen, sources, device, look, wifi: networkScreen, updates: updatesScreen, pins, about: aboutScreen };
   const links = {};
   function link(name, iconName, title, sub) {
     const row = el("a", "row link");
@@ -260,6 +260,7 @@ const settingsScreen = (function () {
     group(null, [link("status", "status", "Status", statusSub)]),
     group(null, [link("sources", "playing", "Sources", "Spotify, radio, AirPlay"), link("device", "device", "Name and volume", null), link("look", "look", "Appearance", null)]),
     group(null, [link("wifi", "wifi", "Wi-Fi and hotspot", null), link("updates", "update", "Updates", null), link("pins", "chip", "Case and pins", null)]),
+    group(null, [link("about", "info", "About", "Project, version, sound card")]),
     signOutGroup);
 
   function closePart() {
@@ -304,6 +305,7 @@ const settingsScreen = (function () {
     setText(statusSub, statusScreen.summary(state.status).title);
     statusSub.className = "row-sub tone-" + (state.status ? state.status.overall : "");
     if (config && config.values.SPOTIFY_ENABLED !== "no") setText(spotifySub, spotifyState());
+    if (part && part.screen.drawState) part.screen.drawState(state);
     signOutGroup.hidden = !(app.device && app.device.password);
   }
 

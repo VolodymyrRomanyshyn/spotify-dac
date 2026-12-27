@@ -110,7 +110,7 @@ A source that is not installed is not offered.
 
 - **Does:** USB DAC or a HAT: IQaudIO DAC+, HiFiBerry DAC+ / DAC / Digi+ (also PiFi). Onboard and HDMI sound are off.
 - **Uses:** a managed block in `/boot/firmware/config.txt`, `files/pipewire/`, `files/wireplumber/`, `DAC_SINK_PATTERN`.
-  Keys: `AUDIO_OUTPUT`, `AUDIO_HAT_OVERLAY`. **Screens:** none to change it; Status and Playing show the card.
+  Keys: `AUDIO_OUTPUT`, `AUDIO_HAT_OVERLAY`. **Screens:** none to change it; About, Status and Playing show the card.
 - **Special cases:** the graph runs at 44.1 kHz and follows the stream, so nothing is resampled. The DAC never goes to sleep
   (no clicks). The onboard card is hidden, because it once took the Spotify stream. The first boot config is kept as a backup.
   A change needs a reboot.

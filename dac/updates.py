@@ -4,8 +4,10 @@ Runs in the helper, as root: the project folder belongs to somebody else. The wo
 it restarts the web interface and the helper on the way. What it does and how it ended is in its record (dac/setup/record.py),
 which is all that this module reads.
 """
+import re
 import threading
 import time
+from urllib.parse import urlsplit
 
 from . import paths
 from .setup import record, source, versions
@@ -81,6 +83,29 @@ def _is_newer(folder, one, other):
         return False  # a version that this clone does not have
 
 
+def web_address(remote):
+    """The page of the project for the address that git downloads from, or None. Never with a name or a password that is in there."""
+    if "://" not in remote:  # git@github.com:owner/project.git
+        host, _, path = remote.partition(":")
+        remote = f"ssh://{host}/{path}" if path else ""
+    try:
+        parts = urlsplit(remote)
+        host, port = parts.hostname or "", parts.port
+    except ValueError:
+        return None
+    path = parts.path.strip("/").removesuffix(".git")
+    if parts.scheme not in ("https", "http", "ssh", "git") or not re.fullmatch(r"[\w-]+(\.[\w-]+)+", host) or not re.fullmatch(r"[\w.~/-]+", path):
+        return None  # a folder, for example
+    return f"https://{host}{f':{port}' if port and parts.scheme == 'https' else ''}/{path}"
+
+
+def _repository(folder):
+    try:
+        return web_address(source.git(folder, "config", "--get", "remote.origin.url"))
+    except SetupError:
+        return None  # a clone without an origin
+
+
 def _known(folder):
     """The version in use, and the newer one that the clone knows of since the last check. Does not ask GitHub."""
     branch = source.branch_of(folder)
@@ -94,7 +119,8 @@ def _known(folder):
     except SetupError:
         pass  # this branch was never fetched
     before = source.read_version(paths.PREVIOUS)
-    return {"previous_is_newer": before is not None and _is_newer(folder, before.commit, current), "branch": branch, "current": current[:7], "latest": _short(latest), "source": str(folder),
+    subject = version.subject if version else source.git(folder, "log", "-1", "--format=%s")
+    return {"subject": subject, "repository": _repository(folder), "previous_is_newer": before is not None and _is_newer(folder, before.commit, current), "branch": branch, "current": current[:7], "latest": _short(latest), "source": str(folder),
             "update_available": bool(subjects), "count": len(subjects), "commits": subjects[:10], "checked_at": _checked_at()}
 
 

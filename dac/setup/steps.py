@@ -211,7 +211,7 @@ class NewVersion(Step):
     id, name = "version", "Copy and test the new version"
 
     def needed(self, box):
-        return [] if source.read_version(versions.folder(box.version.id)) else [f"copy the version {box.version.id}"]
+        return [] if source.read_version(versions.folder(box.version.id)) else [f"copy the version {box.title}"]
 
     def do(self, box):
         paths.VERSIONS.mkdir(parents=True, exist_ok=True)
@@ -321,7 +321,7 @@ class Switch(Step):
     def needed(self, box):
         todo = []
         if versions.linked(paths.CURRENT) != box.version.id:
-            todo.append(f"use the version {box.version.id}")
+            todo.append(f"use the version {box.title}")
         wanted = versions.saved_system_files(box.version.id)
         todo += [f"write {path}" for path in versions.changed_files(wanted)]
         todo += [f"remove {path}" for path in box.old_files if path not in wanted]
@@ -346,7 +346,7 @@ class Switch(Step):
         plan = box.start_switch(box.version.id, restart, previous, undo=box.undo, old_files=box.old_files)
         versions.switch(box, plan)
         if before != box.version.id:
-            box.changed.append(f"version {box.version.id} ({box.version.subject})")
+            box.changed.append(f"version {box.title}: {box.version.subject}")
 
 
 class Check(Step):

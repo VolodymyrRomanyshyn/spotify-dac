@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import files, paths, server, settings  # noqa: F401  (server: a version whose web interface cannot be loaded must not start here either)
 from .setup import box as setup
-from .setup import questions, record, versions
+from .setup import questions, record, source, versions
 from .setup.engine import SetupError
 
 HERE = Path(__file__).resolve().parents[1]
@@ -159,7 +159,7 @@ def rollback(args):
     before = versions.linked(paths.PREVIOUS)
     if before is None:
         raise SetupError("There is no version to go back to.")
-    print(f"Going back to {before}. The settings stay.")
+    print(f"Going back to {source.title(paths.PREVIOUS, source.read_version(paths.PREVIOUS))}. The settings stay.")
     if not args.yes and input("Type yes: ").strip() != "yes":
         sys.exit("Nothing was changed.")
     with record.take():

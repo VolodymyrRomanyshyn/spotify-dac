@@ -461,3 +461,13 @@ versions: the move from it, `sudo dac rollback` back to it (with `/opt/spotify-d
 - A power cut while a backup is put back: the next start of the box still goes on with it, now also when only the services were
   left to do. This was tested only with the way back to the old installation, so it has tests of its own now.
 - The two old keys may still be in `/etc/spotify-dac/config` of rpi-2. Nothing reads them.
+
+## 20. Versions have a number
+
+Asked for by the user on 2026-12-27: a commit and the title of a merge told nobody what an update brings. How it works and how the number is
+raised is in [versions.md](versions.md).
+
+- The number is read from the files of a version, not from `version.json` and not from the record of the last update: both are read by older
+  programs too, for example after going back.
+- A box finds out which commits are releases from the history of the branch, not from tags. `git fetch origin main` does not bring tags, and a tag can be forgotten.
+- "Went back to 1.1.0" is found out too: the last run ended at the installed version, and the one before it is the newer one. So it also works with a record that an older program wrote.

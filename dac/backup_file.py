@@ -30,12 +30,13 @@ def _password(value):
 
 
 def make(password):
-    """{name, file}: the settings of now. file: base64."""
+    """{name, file}: the settings of now. file: base64. Without a password of the app everybody in the network can ask for this file, with
+    a password that they choose. So the secrets are left out then: the app never shows them, and this must not be a way to them."""
     _password(password)
     wizard.not_while_it_works()
-    values, now = settings.current(), time.time()
-    content = {"version": VERSION, "at": int(now), "settings": {key: values[key] for key in SAVED}, "api_key": settings.api_key(),
-               "hotspot_password": settings.hotspot_password(), "password": files.read(paths.PASSWORD), "stations": stations.load()}
+    values, now, closed = settings.current(), time.time(), wizard.has_password()
+    content = {"version": VERSION, "at": int(now), "settings": {key: values[key] for key in SAVED}, "api_key": settings.api_key() if closed else "",
+               "hotspot_password": settings.hotspot_password() if closed else "", "password": files.read(paths.PASSWORD), "stations": stations.load()}
     try:
         with _opens:
             locked = sealed.seal(json.dumps(content).encode("utf-8"), password)
@@ -81,6 +82,8 @@ def _checked(content):
         given = {**found, **{key: value for key, value in (("SOLOIST_API_KEY", _text(content, "api_key")),
                                                           ("HOTSPOT_PASSWORD", _text(content, "hotspot_password"))) if value}}
         wizard.check_each({key: value for key, value in given.items() if key in wizard.KEYS or key in settings.ANSWERS})
+        if given.get("HOTSPOT_ENABLED") == "yes" and "HOTSPOT_PASSWORD" not in given and not paths.HOTSPOT.exists():
+            given["HOTSPOT_ENABLED"] = "no"  # it cannot be there without one
         if found.get("AUDIO_OUTPUT") == "hat" and not found.get("AUDIO_HAT_OVERLAY"):
             raise SettingError("the sound card is missing")
         Box(None, given).check_settings()

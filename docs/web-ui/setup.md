@@ -70,6 +70,31 @@ password file, from a box that never had one, leaves the password of today: goin
 
 The backup before an update has no "-auto" in its name. So the version before finds it too, after `sudo dac rollback`.
 
+## The file for a new card
+
+A backup on the box goes with its card. **Download a backup** makes a file for the computer, and **Restore a file**, or **Restore a backup** on the first page of
+a new box, brings it back: name, sound card, sources, look, hotspot, case, pins, the volume at the start, the days between updates, the key for Spotify,
+the passwords and the stations. Not in it: the Wi-Fi, the login of Spotify, the programs, and where updates come from.
+
+The file is locked with a password of its own, because it leaves the box with the key and the passwords in it. `dac/sealed.py` does it with what the box has:
+two keys come from the password with scrypt (32 MB, about half a second on a Pi 3), `openssl` encrypts with AES-256, and an HMAC over the whole file is checked
+first. So a wrong password, or one changed byte, is found before anything is decrypted. The key goes to `openssl` through a pipe, never in a command. Without
+the password nobody can open the file.
+
+Without a password of the app everybody in the network can ask for this file, and choose its password. So the key for Spotify and the password of the
+hotspot are only in it when the app has a password: the app never shows them, and the file must not be a way around that. The page says so.
+One way stays: on a box without a password a stranger can set one first, and then has a box with a password. The owner is locked out by that, and notices it.
+
+What is in a file is not believed, whoever has made it (`dac/backup_file.py`):
+
+- only the settings in the list `SAVED` are taken, and each has to pass the same checks as an answer on a page;
+- a password of the app is only taken as the hash that the app writes, a station only as the page for stations would save it;
+- it can never say where updates come from, or which port the app has;
+- it is at most 700 KB, and is opened only after the sign-in, one at a time.
+
+The page first shows what is in the file, without the secrets. The rest is a run like "Go back", with a backup first. The list of stations is replaced;
+it comes back when the run fails. The old list also stays next to it, as after every change of the stations.
+
 ## Security
 
 **Before the setup is done** a new box has no password, so everybody in the home network can open the setup, not only its owner. A stranger can
@@ -77,6 +102,7 @@ The backup before an update has no "-auto" in its name. So the version before fi
 - answer the questions first: a name, a card, an own key for Spotify, an own password. The owner is then locked out, notices it at once, and writes
   the card again. Nothing of the owner is on the box at this time but the Wi-Fi password, and no page shows that;
 - see, rename and delete the backups on the box. A new one has none, or only its own;
+- restore a file of their own, which is the same as answering the questions;
 - change what every app without a password lets everybody change, such as the volume and the Wi-Fi networks.
 
 A stranger cannot read a key or a password (the box never sends one), run a program, or change where updates come from: these are not among the
@@ -106,4 +132,7 @@ network could stand in between. This is the same for the whole app.
 | `POST /api/setup/backups/save` | `{title}` makes a backup now; answers with the new list |
 | `POST /api/setup/backups/look` | `{name}`: the settings in it, without the secrets |
 | `POST /api/setup/backups/rename` | `{name, title}`; answers with the new list |
+| `POST /api/setup/file` | `{password}`: `{name, file}`, the file as base64 |
+| `POST /api/setup/file/look` | `{file, password}`: what is in it, without the secrets |
+| `POST /api/setup/file/restore` | `{file, password, mark, confirm: true}` starts the run |
 | `POST /api/setup/backups/delete` | `{name, confirm: true}` deletes one; answers with the new list |

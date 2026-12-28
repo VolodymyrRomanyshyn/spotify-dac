@@ -144,8 +144,9 @@ sudo dac-backup --delete NAME             # deletes one for good
 In the app, Settings > Setup and backup makes one, gives it a name, shows what is in it and deletes it. One with a name stays until you delete it. "Go back" there brings back the settings only, not the programs, the stations or the
 Spotify login.
 
-A backup is on the same SD card as the box, so it does not help when the card breaks, and it can only be put back
-on the box it was made on. System packages are not part of it.
+Such a backup is on the same SD card as the box, so it does not help when the card breaks, and it can only be put back
+on the box it was made on. For that there is **Download a backup** in the app: a file with the settings and the stations, and the key and the passwords
+when the app has a password, locked with a password that you choose. A new box takes it on the first page of its setup, "Restore a backup". System packages are not part of it.
 
 ## Web interface
 

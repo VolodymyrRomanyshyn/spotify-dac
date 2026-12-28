@@ -46,6 +46,8 @@ function now(run, plan, reached) {
   is("what is another one today", backupScreen.compare(other, box).filter(function (line) { return line[2]; }), [["Sound card", "IQaudIO DAC+ or Pro", "Now: USB DAC"],
     ["Case", "NESPi Case+", "Now: None"]]);
   is("what a backup does not have stays", backupScreen.compare(other, box).slice(3, 5), [["Key for Spotify", "Stays as it is", ""], ["Password of the app", "Stays as it is", ""]]);
+  is("a new box has nothing to compare with", backupScreen.compare(other, box, true).slice(1, 5), [["Sound card", "IQaudIO DAC+ or Pro", ""], ["Play", "Radio, Spotify", ""],
+    ["Key for Spotify", "None", ""], ["Password of the app", "None", ""]]);
   is("the pins of the case", backupScreen.compare(other, box).slice(-4)[0], ["Power switch", "GPIO 17", ""]);
   print("done");
 })();

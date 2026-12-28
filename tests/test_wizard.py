@@ -541,6 +541,16 @@ class SetupPage(test_setup.FakeBox):
         self.assertEqual((self.state(), self.ask("look")["run"]["kind"]), ("listen", "restore"))
         self.assertFalse(self.given.exists())
 
+    def test_no_secret_in_a_file_of_a_box_without_a_password(self):
+        """Everybody in the network could ask for one, with a password that they know."""
+        self.set_up({"HOTSPOT_ENABLED": "yes", "HOTSPOT_PASSWORD": "very secret 1", "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY})
+        made = self.ask("file_make", "open sesame")["file"]
+        inside = json.loads(sealed.unseal(base64.b64decode(made), "open sesame"))
+        self.assertEqual((inside["api_key"], inside["hotspot_password"]), ("", ""))
+        self.assertNotIn(KEY, json.dumps(inside))
+        (self.root / "etc/spotify-dac/hotspot.env").unlink()  # another card: no hotspot without its password
+        self.assertEqual(self.ask("file_look", made, "open sesame")["answers"]["HOTSPOT_ENABLED"], "no")
+
     def test_the_stations_go_back_when_a_file_does_not_work(self):
         stations_file = self.root / paths.STATIONS.relative_to(paths.ROOT)
         self.set_up({"FAN_ENABLED": "yes"})

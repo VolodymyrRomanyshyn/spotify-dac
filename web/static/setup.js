@@ -9,6 +9,7 @@ const setupScreen = (function () {
   const POLL_MS = 1500, ANSWER_MS = 8000;
   const CARD_MS = 25000;          // a sound card is there a moment after the box
   const KEEP_MS = 3600000;        // how long the answers of a second setup are kept
+  const FILE_BYTES = 700 * 1024;  // as in dac/sealed.py
   const LOST_MS = 300000;         // a box that restarts is back long before
   // the ids are those of dac/soundcard.py
   const CARDS = [
@@ -27,6 +28,7 @@ const setupScreen = (function () {
   let info = null;         // the answer of /api/setup
   let answers = null;      // the settings by their names, and card, lock, pins
   let secrets = {};        // what was typed: only here, never in the storage
+  let backup = null;       // the file that was opened: {file, password, found}. Only here too
   let editing = false;     // a page that was opened from the last one, "Is this right?"
   let trail = [];          // the pages of this visit, for the back button
   let turn = 0;            // an answer for a page that is not open any more is dropped
@@ -204,7 +206,43 @@ const setupScreen = (function () {
       row.type = "button";
       row.append(icon("plus", 26), rowText("Set up a new box", "Answer six short questions"), icon("chevron", 18));
       row.addEventListener("click", function () { goTo("name"); });
-      draw({ title: "Set up your music box", lead: "It takes about two minutes. You can change everything later in Settings.", body: [group(null, [row])] });
+      const old = el("button", "row link choice");
+      old.type = "button";
+      old.append(icon("refresh", 26), rowText("Restore a backup", "Bring back the settings of a box that you had before"), icon("chevron", 18));
+      old.addEventListener("click", function () { goTo("restore"); });
+      draw({ title: "Set up your music box", lead: "It takes about two minutes. You can change everything later in Settings.", body: [group(null, [row, old])] });
+    },
+    restore() {
+      const file = field("Backup file", { type: "file" }), one = field("Password of the file", { type: "password", autocomplete: "off" }, "You chose it when you downloaded the backup.");
+      draw({ back: info.state === "new" ? "" : "/settings/setup", title: "Restore a backup", lead: "Choose the file that you downloaded from your box.",
+        body: [inside(file, one, showPassword([one]))], next: "Look into the file", async onNext() {
+          const mine = turn, chosen = file.input.files[0];
+          if (!chosen) throw new Error("Choose the file first.");
+          if (chosen.size > FILE_BYTES) throw new Error("This is not a backup of a music box");
+          const data = await read(chosen), found = await api("/api/setup/file/look", { body: { file: data, password: one.input.value }, timeout: ANSWER_MS });
+          const now = await api("/api/setup", { timeout: ANSWER_MS });
+          if (mine !== turn) return;
+          info = now;
+          backup = { file: data, password: one.input.value, found };
+          goTo("restore-check");
+        } });
+    },
+    "restore-check"() {
+      if (!backup) { replace("restore"); return; }  // after a reload the file must be chosen again
+      const found = backup.found, isNew = info.state === "new", rows = backupScreen.compare(found, info, isNew);
+      rows.push(["Stations", String(found.stations), isNew || found.stations === info.stations ? "" : "Now: " + info.stations]);
+      const card = info.answers.AUDIO_OUTPUT === "hat" ? info.answers.AUDIO_HAT_OVERLAY : "usb", restart = found.card !== card;
+      draw({ back: "restore", head: "Check", title: "Bring back this box?", lead: found.at ? "The backup is from: " + backupScreen.when(found.at) + "." : "", body: [group(null, rows.map(function (line) {
+        const row = el("div", "row");
+        row.append(rowText(line[0], line[2]), el("span", "row-value", line[1]));
+        return row;
+      }), (found.answers.SPOTIFY_ENABLED === "yes" && !found.api_key_set && !info.api_key_set ? "The key for Spotify is not in the file. Add it later in Settings, Sources. " : "Keys and passwords in the file come back too. ") + "The Wi-Fi stays as it is now." + (isNew ? "" : " Your list of stations is replaced."))],
+      next: restart ? "Restore and restart" : "Restore", async onNext() {
+        await api("/api/setup/file/restore", { body: { file: backup.file, password: backup.password, mark: info.mark, confirm: true }, timeout: ANSWER_MS });
+        backup = null;
+        store.set(DRAFT, JSON.stringify({ state: info.state, mark: info.mark, at: Date.now(), step: "work", restart }));  // the answers of before are of no use now
+        goTo("work");
+      } });
     },
     name() {
       const name = field("Name", { value: answers.DEVICE_NAME, maxlength: 32, autocomplete: "off", autocorrect: "off", spellcheck: "false" },
@@ -338,6 +376,14 @@ const setupScreen = (function () {
         next: "Open the player", onNext() { app.go("playing"); } });
     },
   };
+  function read(file) {  // as base64
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.addEventListener("load", function () { resolve(reader.result.slice(reader.result.indexOf(",") + 1)); });
+      reader.addEventListener("error", function () { reject(new Error("The file cannot be read.")); });
+      reader.readAsDataURL(file);
+    });
+  }
   function anotherCard(label) { return textButton(label, function () { begin(); editing = true; goTo("sound"); }, "text-btn"); }
   function preview() { theme.setAccent(...info.accents[answers.ACCENT_COLOR]); }
   async function lookAgain() {
@@ -414,7 +460,7 @@ const setupScreen = (function () {
           if (over && !found.works.card) cardSince = cardSince || Date.now();
           const late = cardSince && Date.now() - cardSince > CARD_MS, done = over && (found.works.card || late);
           paint(found, over && found.works.card);
-          if (done) { forget(); secrets = {}; await app.loadDevice(); if (mine === turn) replace(found.works.card ? (found.run.kind === "restore" ? "ready" : "listen") : "no-card"); return; }
+          if (done) { forget(); secrets = {}; await app.loadDevice(); if (mine === turn) replace(found.works.card ? (found.run.kind === "restore" && found.state !== "listen" ? "ready" : "listen") : "no-card"); return; }
         }
         last = found;
       } catch (err) {
@@ -440,7 +486,8 @@ const setupScreen = (function () {
     }
     timer = setTimeout(again, POLL_MS);
     draw({ icon: "info", tone: "bad", title: "This did not work", lead: (info.run.reason || "") + (info.run.restart ? " The box restarts now." : " Nothing is lost."),
-      next: restore ? "Back to Settings" : "Check my answers", onNext() { if (restore) app.go("settings/setup"); else { editing = true; goTo("check"); } },
+      next: !restore ? "Check my answers" : info.state === "new" ? "Back to the start" : "Back to Settings",
+      onNext() { if (restore) { forget(); if (info.state === "new") goTo(""); else app.go("settings/setup"); } else { editing = true; goTo("check"); } },
       second: restore ? null : textButton("Try the same again", async function (event) {
         const button = event.currentTarget;  // after a reload of the page the passwords must be typed again, and the box says so
         button.disabled = true;
@@ -467,7 +514,7 @@ const setupScreen = (function () {
   }
 
   // ---- opening it ----
-  const WITHOUT_ANSWERS = ["work", "listen", "hear", "silent", "no-card", "ready"];
+  const WITHOUT_ANSWERS = ["restore", "restore-check", "work", "listen", "hear", "silent", "no-card", "ready"];
   function redraw() { if (shown !== null && info) (pages[shown] || pages.welcome)(); }
   // Where the setup goes on, for an address without a page.
   function first() {
@@ -564,13 +611,13 @@ const backupScreen = (function () {
     if (answers.CASE === "nespi") setupScreen.CASE_PINS.forEach(function (pin) { all.push([pin[1], "GPIO " + answers[pin[0]]]); });
     return all;
   }
-  // now: the settings of today. What is another one then is told below its title. A key that is not in the backup is not taken away.
-  function compare(found, now) {
+  // now: the settings of today, or, when it is a new box, nothing to compare with. What is another one then is told below its title. A key that is not in the backup is not taken away.
+  function compare(found, now, isNew) {
     const today = new Map(lines(now));
     return lines(found).map(function (line) {
       const is = today.get(line[0]);
-      if (line[1] === STAYS || line[0] === KEY && line[1] === "None") return [line[0], is === "None" ? "None" : STAYS, ""];
-      return [line[0], line[1], is !== undefined && is !== line[1] ? "Now: " + is : ""];
+      if (line[1] === STAYS || line[0] === KEY && line[1] === "None") return [line[0], isNew || is === "None" ? "None" : STAYS, ""];
+      return [line[0], line[1], !isNew && is !== undefined && is !== line[1] ? "Now: " + is : ""];
     });
   }
   function rename(backup) {
@@ -625,6 +672,32 @@ const backupScreen = (function () {
     });
     return line;
   }
+  function download() {
+    const one = field("Password for the file", { type: "password", autocomplete: "new-password", maxlength: 200 }, "At least 8 characters. Without it nobody can open the file, not even you.");
+    openForm({ title: "Download", saveLabel: "Download", busyText: "The box locks the file ...", fields: [one, showPassword([one])],
+      note: (app.device && app.device.password ? "The file has your settings, stations, passwords and the key for Spotify in it, so it is locked."
+        : "The file has your settings and stations in it. The key for Spotify and the password of the hotspot are left out, because the app has no password: anybody in your network could take them.") +
+        " Keep it on your computer: with it, a new card becomes this box again.",
+      async save() {
+        const made = await api("/api/setup/file", { body: { password: one.input.value }, timeout: ANSWER_MS });
+        const link = el("a"), address = URL.createObjectURL(new Blob([Uint8Array.from(atob(made.file), function (c) { return c.charCodeAt(0); })], { type: "application/octet-stream" }));
+        link.href = address;
+        link.download = made.name;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(address); }, 60000);
+      } });
+  }
+  function fileRows() {
+    const down = el("button", "row"), up = el("a", "row link");
+    down.type = "button";
+    down.append(icon("update", 24), rowText("Download a backup", "A file for a new card"), icon("chevron", 18));
+    down.addEventListener("click", download);
+    up.href = "#/setup/restore";
+    up.append(icon("refresh", 24), rowText("Restore a file"), icon("chevron", 18));
+    return [down, up];
+  }
   function list(found) {
     if (!saved) return;
     saved.replaceChildren(group("Saved on the box", found.backups.length ? found.backups.map(row) : [el("p", "empty", "Nothing is saved yet.")],
@@ -638,7 +711,7 @@ const backupScreen = (function () {
       saved = el("div");
       again.href = "#/setup";
       again.append(icon("settings", 24), rowText("Set up again", "The same questions, with your answers filled in"), icon("chevron", 18));
-      box.replaceChildren(group("Setup", [again], "For a new DAC, or when something does not work."), group("Backup", [saveRow()]), saved);
+      box.replaceChildren(group("Setup", [again], "For a new DAC, or when something does not work."), group("Backup", [saveRow(), ...fileRows()], "A backup on the box does not help when its card breaks. A downloaded file does."), saved);
       api("/api/setup/backups").then(function (found) {
         if (host === box) list(found);
       }).catch(function (err) { if (host === box) saved.replaceChildren(el("p", "empty", "Cannot read the saved settings: " + err.message)); });

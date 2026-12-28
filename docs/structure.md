@@ -30,6 +30,8 @@ dac/                        the backend, one Python package
   apply.py                  makes the services follow a changed setting
   console.py                what a connected screen shows above the login line
   soundcard.py              which sound card the box has, and the melody of the setup
+  backup_file.py            the backup that is downloaded for a new card: what is in it, and what is taken from one
+  sealed.py                 locks that file with its password
   wizard.py                 the setup page of the app: checks its answers, starts the setup, goes back to saved settings
   updates.py, soloist.py    updates of the app and of Soloist, as the app shows them
   updater.py                the program dac-update: Soloist and the system packages

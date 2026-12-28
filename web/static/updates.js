@@ -1,4 +1,4 @@
-// Settings > Updates: the software of the box from GitHub, and Soloist (the Spotify player). Both show their state the same
+// Settings > Updates: the software of the box (Spotify DAC) from GitHub, and Soloist (the Spotify player). Both show their state the same
 // way. GitHub and Spotify are asked for a newer version only when the user presses "Check for updates".
 const updatesScreen = (function () {
   // ---- one block: a headline, a bar while it runs, details, and the buttons ----
@@ -114,7 +114,8 @@ const updatesScreen = (function () {
     }
   }
 
-  // ---- the web interface from GitHub ----
+  // ---- Spotify DAC: everything on the box that is ours, from GitHub ----
+  // The box says what a version is called: "1.2.0", or "1.2.0 (test version a1b2c3d)" when others have this number too, or only its commit.
   // the steps of dac/setup/steps.py, in their order; "back" comes only when a version is left again
   const CODE_STAGES = {
     download: "Downloading the update...", system: "Checking the box...", backup: "Saving a backup...",
@@ -123,13 +124,14 @@ const updatesScreen = (function () {
     soloist: "Checking Soloist...", switch: "Switching to the new version...", check: "Checking that everything works...",
     back: "Going back to the version before...",
   };
+  const MANY_NOTES = 8;  // more than these are folded: the buttons are below them
   const CODE_LOST_SECONDS = 90;  // a restart takes a few seconds; after this long something is wrong
   const code = block(checkCode, updateCode);
   const backButton = textButton("Go back", goBack);
   backButton.hidden = true;
   code.updateButton.after(backButton);
   let previous = null, goBackText = "";
-  const changes = el("details", "changes"), changesTitle = el("summary"), changesList = el("ul");
+  const changes = el("details", "changes"), changesTitle = el("summary"), changesList = el("div");
   changes.append(changesTitle, changesList);
   changes.hidden = true;
   const restart = el("p", "update-detail", "A boot setting was changed. Restart the box to finish.");
@@ -141,38 +143,61 @@ const updatesScreen = (function () {
   function codeView(info, justChecked) {
     const last = info.last_update;
     if (info.error) return { text: info.error, tone: "bad", busy: false, update: null, detail: "" };
-    const now = "Installed: " + info.current + " (" + info.branch + ").";
+    const now = "Installed: " + info.name + "." + (["main", "stable"].includes(info.branch) ? "" : " Updates come from the branch " + info.branch + ".");
     const failed = last && last.state === "failed";
     // like every result, a failure is the headline until the next check: that one can have found a repaired version
-    if (failed && !justChecked && last.at >= (info.checked_at || 0)) {
+    if (failed && isResult(info, justChecked)) {
       return { text: "It did not work. " + (last.reason || ""), tone: last.works ? "warn" : "bad", busy: false, update: info.update_available ? "Try again" : null,
         detail: now + " Tried " + when(last.at) + "." };
     }
+    const done = !failed && isResult(info, justChecked);
+    const finished = done ? (last.from_name ? "Previous version: " + last.from_name + ". " : "") + "Finished " + when(last.at) + "." : "";
+    if (done && wentBack(info)) {
+      return { text: "Went back to " + last.to_name + ".", tone: "ok", busy: false, detail: finished,
+        update: info.update_available ? "Update to " + short(info.latest_name) : null };
+    }
     if (info.update_available) {
-      return { text: info.count === 1 ? "An update is available." : "An update with " + info.count + " changes is available.",
-        tone: "warn", busy: false, update: "Update to " + info.latest,
+      return { text: "Spotify DAC " + info.latest_name + " is available.", tone: "warn", busy: false, update: "Update to " + short(info.latest_name),
         detail: now + (failed && last.to === info.latest ? " This version could not be installed before: " + (last.reason || "") : "") +
           " The app restarts during the update." };
     }
-    if (last && last.state === "installed" && !justChecked && last.at >= (info.checked_at || 0)) {
-      return { text: "Updated to " + last.to + ".", tone: "ok", busy: false, update: null,
-        detail: (last.from ? "Previous version: " + last.from + ". " : "") + "Finished " + when(last.at) + "." };
-    }
-    if (justChecked) return { text: "The software is up to date.", tone: "ok", busy: false, update: null, detail: now };
-    if (info.checked_at) {
-      return { text: "Up to date at the last check.", tone: "", busy: false, update: null, detail: now + " Checked " + when(info.checked_at) + "." };
+    if (done) return { text: "Updated to " + last.to_name + ".", tone: "ok", busy: false, update: null, detail: finished };
+    if (justChecked || info.checked_at) {
+      return { text: "Spotify DAC is up to date.", tone: "ok", busy: false, update: null,
+        detail: now + (info.checked_at ? " Checked " + when(info.checked_at) + "." : "") };
     }
     return { text: "Not checked for updates yet.", tone: "", busy: false, update: null, detail: now };
   }
-  // the list is folded until the user opens it: it can be long, and the buttons are below it
-  function drawChanges(info) {
-    const subjects = info.update_available ? info.commits || [] : [];
-    const rows = subjects.map(function (subject) { return el("li", "", subject); });
-    if (rows.length && info.count > rows.length) rows.push(el("li", "", "and " + (info.count - rows.length) + " more"));
-    changesList.replaceChildren(...rows);
-    changes.open = false;
-    changes.hidden = !rows.length;
-    changesTitle.textContent = "Show changes (" + (info.count || rows.length) + ")";
+  // the last run is the headline until the next check. One that stayed with the same version has only changed settings.
+  function isResult(info, justChecked) {
+    const last = info.last_update;
+    return Boolean(last) && !justChecked && last.at >= (info.checked_at || 0) && (last.state === "failed" || last.from !== last.to);
+  }
+  function wentBack(info) { return info.last_update.to === info.current && info.previous_is_newer; }
+  function short(name) { return name.replace("test version ", ""); }  // for a button
+  function list(texts) {
+    const box = el("ul");
+    box.append(...texts.map(function (text) { return el("li", "", text); }));
+    return box;
+  }
+  // What is new in the version that can be installed, or in the one that was just installed. A version that has no notes of its own,
+  // like most test versions, shows the titles of its changes.
+  function drawChanges(info, justChecked) {
+    const result = isResult(info, justChecked) && !wentBack(info);
+    const parts = (info.update_available ? info.notes : result ? info.last_update.notes : null) || [];
+    const subjects = info.update_available && !parts.length ? info.commits : [];
+    const count = parts.reduce(function (sum, part) { return sum + part.notes.length; }, 0);
+    if (subjects.length) {
+      changesList.replaceChildren(list(info.count > subjects.length ? subjects.concat("and " + (info.count - subjects.length) + " more") : subjects));
+    } else {
+      changesList.replaceChildren(...parts.flatMap(function (part) {
+        return [parts.length > 1 || !part.number ? el("p", "changes-version", part.number || "Not released yet") : null, list(part.notes)].filter(Boolean);
+      }));
+    }
+    changes.hidden = !count && !subjects.length;
+    changes.open = count > 0 && count <= MANY_NOTES;
+    const only = parts.length === 1 && parts[0].number ? " in " + parts[0].number : "";
+    changesTitle.textContent = count ? "What is new" + only + (changes.open ? "" : " (" + count + ")") : "Show changes (" + info.count + ")";
   }
   function showCodeProgress(info) {
     codeRunning = true;
@@ -215,12 +240,12 @@ const updatesScreen = (function () {
     previous = info.previous;
     backButton.hidden = !previous || info.update_available && previous.version === info.latest;
     // after going back, the other version is the newer one
-    if (previous) setText(backButton, goBackText = (info.previous_is_newer ? "Return to " : "Go back to ") + previous.version);
+    if (previous) setText(backButton, goBackText = (info.previous_is_newer ? "Return to " : "Go back to ") + short(previous.name));
   }
   function showCode(info, justChecked) {
     if (info.updating) { showCodeProgress(info); followCode(); return; }
     code.draw(codeView(info, justChecked));
-    drawChanges(info);
+    drawChanges(info, justChecked);
     drawBack(info);
     restart.hidden = !info.installer;
   }
@@ -238,11 +263,12 @@ const updatesScreen = (function () {
     }
   }
   async function updateCode() {
-    if (!await confirmAction("Update the box?", "This takes a few minutes. Internet radio pauses for a moment. If the new version does not work, the box goes back by itself.", "Update")) return;
+    const name = code.updateButton.textContent.replace(/^Update to /, "Update to Spotify DAC ");
+    if (!await confirmAction(name === "Try again" ? "Try the update again?" : name + "?", "This takes a few minutes. Internet radio pauses for a moment. If the new version does not work, the box goes back by itself.", "Update")) return;
     startCode("/api/code/update", {}, "Try again");
   }
   async function goBack() {
-    if (!previous || !await confirmAction(goBackText + "?", "\u201c" + previous.subject + "\u201d. Your settings and stations stay.", goBackText.split(" to ")[0])) return;
+    if (!previous || !await confirmAction(goBackText + "?", (/^\d+\.\d+\.\d+$/.test(previous.name) ? "" : "\u201c" + previous.subject + "\u201d. ") + "Your settings and stations stay.", goBackText.split(" to ")[0])) return;
     startCode("/api/code/rollback", { stage: "back" }, null);
   }
   async function startCode(path, progress, again) {
@@ -281,7 +307,7 @@ const updatesScreen = (function () {
     title: "Updates",
     busy() { return codeRunning; },
     show(host) {
-      host.replaceChildren(group("Software of the box", [code.box]), soloistGroup, daysHost);
+      host.replaceChildren(group("Spotify DAC", [code.box]), soloistGroup, daysHost);
       shown = true;
       settingsScreen.loadConfig().then(drawDays).catch(function (err) { toast(err.message, "bad"); });
       if (!codeRunning) loadCode();

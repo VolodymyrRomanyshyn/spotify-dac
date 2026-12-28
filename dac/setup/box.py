@@ -28,6 +28,7 @@ class Box:
         self.hostname = socket.gethostname()
         self.origin = origin
         self.version = source.identify(origin) if origin else None
+        self.title = source.title(origin, self.version) if origin else None
         self.was_installed = files.is_installed()
         self.changed, self.warnings = [], []
         self.old_key = settings.api_key()
@@ -182,7 +183,7 @@ def install(box):
     box.note_active()
     run = Run(box, old.commit if old else None, box.version.commit, STEPS[0].id)
     box.screen.say(f"{TITLE:<58}log: {paths.LOG}")
-    box.log.line(f"==== {box.version.id} {box.version.subject}")
+    box.log.line(f"==== {box.title} {box.version.subject}")
     try:
         run_steps(box, [kind() for kind in STEPS], run.step)
     except (Exception, KeyboardInterrupt) as err:
@@ -308,8 +309,9 @@ class Back(Step):
     def do(self, box):
         target = versions.linked(paths.PREVIOUS)
         versions.switch(box, box.start_switch(target, restarts_for(target), versions.linked(paths.CURRENT)))
-        box.changed.append(f"version {target}")
-        return f"ok, {target}"
+        title = source.title(versions.folder(target), source.installed())
+        box.changed.append(f"version {title}")
+        return f"ok, {title}"
 
 
 def rollback(box):

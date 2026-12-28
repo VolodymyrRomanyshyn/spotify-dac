@@ -150,6 +150,18 @@ class VersionTests(unittest.TestCase):
             update.post_update(Request({"confirm": True}))
         self.assertEqual(self.started, [])
 
+    def test_what_the_box_runs_and_where_it_comes_from(self):
+        installed = self.head(self.clone)
+        self.publish("second")
+        self.git(self.clone, "pull", "-q")
+        self.git(self.clone, "config", "remote.origin.url", "https://somebody:secret@github.com/example/spotify-dac.git")
+        info = self.status()
+        self.assertEqual((info["subject"], info["repository"]), ("about " + installed[:7], "https://github.com/example/spotify-dac"))
+        paths.CURRENT.unlink()  # not installed from a version folder: the clone says it
+        self.git(self.clone, "remote", "remove", "origin")
+        info = self.status()
+        self.assertEqual((info["subject"], info["repository"]), ("second", None))
+
     def test_commits_only_on_the_box_are_not_an_update(self):
         (self.clone / "file").write_text("mine")
         self.git(self.clone, "commit", "-q", "-am", "local")
@@ -164,6 +176,162 @@ class VersionTests(unittest.TestCase):
         self.write(state="failed", reason="No space.", to=self.head(self.clone))
         info = self.status()
         self.assertEqual((info["update_available"], info["current"], info["last_update"]["state"]), (True, installed[:7], "failed"))
+
+    # ---------- its number, and what is new in it ----------
+
+    def release(self, number, *notes, at="main", message="Merge something"):
+        """A commit on GitHub that brings a new number."""
+        self.git(self.github, "checkout", "-q", at)
+        path = self.github / "CHANGELOG.md"
+        old = path.read_text().partition("## Unreleased\n")[2] if path.exists() else ""
+        path.write_text(f"## Unreleased\n## {number}\n" + "".join(f"- {note}\n" for note in notes) + old)
+        (self.github / "VERSION").write_text(number + "\n")
+        self.publish(message)
+        return self.head(self.github)
+
+    def install_from_clone(self, link="current"):
+        """The version that the clone is at, with its files."""
+        self.git(self.clone, "pull", "-q")
+        commit = self.head(self.clone)
+        self.install(link, commit)
+        for name in ("VERSION", "CHANGELOG.md"):
+            if (self.clone / name).exists():
+                shutil.copy(self.clone / name, paths.VERSIONS / commit[:12] / name)
+        return commit
+
+    def test_a_release_is_called_by_its_number(self):
+        self.release("1.1.0", "Old.")
+        self.install_from_clone()
+        self.release("1.2.0", "Faster.")
+        latest = self.release("1.10.0", "A <b>new</b> thing.", "Another.")
+        before = self.git(self.clone, "status", "--porcelain"), self.head(self.clone)
+        info = self.check()
+        self.assertEqual((info["name"], info["latest_name"], info["latest"]), ("1.1.0", "1.10.0", latest[:7]))
+        self.assertEqual(info["notes"], [{"number": "1.10.0", "notes": ["A <b>new</b> thing.", "Another."]}, {"number": "1.2.0", "notes": ["Faster."]}])
+        self.assertEqual((self.git(self.clone, "status", "--porcelain"), self.head(self.clone)), before)  # nothing is downloaded into the folder
+        self.assertEqual(self.status()["latest_name"], "1.10.0")
+
+    def test_a_merge_is_the_release(self):
+        """The number is raised on the branch; the commit that the boxes get is the merge."""
+        self.git(self.github, "checkout", "-q", "-b", "work")
+        self.release("1.1.0", "New.", at="work", message="Version 1.1.0")
+        self.git(self.github, "checkout", "-q", "main")
+        self.git(self.github, "merge", "-q", "--no-ff", "work", "-m", "Merge work")
+        self.assertEqual(self.check()["latest_name"], "1.1.0")
+
+    def test_the_same_number_with_new_commits_is_offered_and_told_apart(self):
+        self.release("1.1.0", "Old.")
+        self.install_from_clone()
+        self.publish("forgot to raise it")
+        info = self.check()
+        self.assertEqual((info["update_available"], info["name"], info["latest_name"]), (True, "1.1.0", f"1.1.0 (test version {info['latest']})"))
+        self.assertEqual((info["notes"], info["commits"]), ([], ["forgot to raise it"]))
+        self.install_from_clone()
+        info = self.status()
+        self.assertEqual((info["update_available"], info["name"]), (False, f"1.1.0 (test version {info['current']})"))
+
+    def test_a_branch_for_tests(self):
+        self.release("1.1.0", "Old.")
+        self.install_from_clone()
+        self.git(self.github, "checkout", "-q", "-b", "work")
+        (self.github / "CHANGELOG.md").write_text("## Unreleased\n- Almost done.\n## 1.1.0\n- Old.\n")
+        self.publish("work")
+        self.git(self.clone, "fetch", "-q", "origin", "work")
+        self.git(self.clone, "checkout", "-q", "-b", "work", "FETCH_HEAD")
+        self.git(self.clone, "config", "branch.work.remote", "origin")
+        self.git(self.clone, "config", "branch.work.merge", "refs/heads/work")
+        info = self.check()
+        self.assertEqual((info["branch"], info["name"], info["latest_name"]), ("work", "1.1.0", f"1.1.0 (test version {info['latest']})"))
+        self.assertEqual(info["notes"], [{"number": None, "notes": ["Almost done."]}])
+        self.install_from_clone()
+        self.release("1.2.0", "Almost done.", at="work", message="Version 1.2.0")
+        self.assertRegex(self.check()["latest_name"], r"^1\.2\.0 \(test version")  # raised, but not merged yet
+        # the merge has the same number: going on with main is an update too
+        self.install_from_clone()
+        self.git(self.github, "checkout", "-q", "main")
+        self.git(self.github, "merge", "-q", "--no-ff", "work", "-m", "Merge work")
+        self.git(self.clone, "checkout", "-q", "main")
+        info = self.check()
+        self.assertEqual((info["update_available"], info["latest_name"], info["notes"]), (True, "1.2.0", []))
+        self.assertIn("test version", info["name"])
+
+    def test_a_clone_that_only_knows_the_branch_stable(self):
+        """The one on an SD card with everything on it."""
+        self.git(self.github, "checkout", "-q", "-b", "stable")
+        self.release("1.1.0", "Old.", at="stable")
+        shutil.rmtree(self.clone)
+        self.git(self.dir, "clone", "-q", "--branch", "stable", "--single-branch", str(self.github), str(self.clone))
+        self.install_from_clone()
+        self.release("1.2.0", "New.", at="stable")
+        info = self.check()
+        self.assertEqual((info["name"], info["latest_name"]), ("1.1.0", "1.2.0"))
+
+    def test_two_releases_with_one_number_are_told_apart(self):
+        old = self.release("1.1.0", "Old.")
+        self.install_from_clone()
+        self.release("1.0.0", "Taken back.")
+        self.release("1.1.0", "Again.")
+        info = self.check()
+        self.assertEqual((info["name"], info["latest_name"]), ("1.1.0", f"1.1.0 ({info['latest']})"))
+        self.install_from_clone("previous")
+        self.assertEqual(self.status()["previous"]["name"], f"1.1.0 ({info['latest']})")
+        self.write(state="installed", **{"from": self.head(self.clone), "to": old})
+        self.assertEqual([self.status()["last_update"][key] for key in ("from_name", "to_name")], [f"1.1.0 ({info['latest']})", "1.1.0"])
+
+    def test_changes_that_are_in_no_commit_are_no_release(self):
+        commit = self.release("1.1.0", "Old.")
+        self.install_from_clone()
+        folder = paths.CURRENT.resolve()
+        (folder / "version.json").write_text(json.dumps({"id": commit[:12] + "-abcdef", "commit": commit, "subject": "x (with changes)"}))
+        self.assertEqual(self.status()["name"], f"1.1.0 (test version {commit[:7]})")
+        self.git(self.clone, "commit", "-q", "--allow-empty", "-m", "x")
+        test = self.head(self.clone)
+        for link, version_id in (("previous", test[:12]), ("current", test[:12] + "-abcdef")):
+            folder = paths.VERSIONS / version_id
+            shutil.copytree(paths.VERSIONS / commit[:12], folder)
+            (folder / "version.json").write_text(json.dumps({"id": version_id, "commit": test, "subject": "x"}))
+            (paths.VERSIONS.parent / link).unlink(missing_ok=True)
+            (paths.VERSIONS.parent / link).symlink_to(folder)
+        self.assertEqual(self.status()["previous"]["name"], f"1.1.0 (test version {test[:7]})")  # the commit once
+
+    def test_a_version_from_before_the_numbers(self):
+        """The record was written by the older program, which knows only commits."""
+        old = self.install_from_clone("previous")
+        new = self.release("1.0.0", "It has a number.")
+        self.install_from_clone()
+        self.write(state="installed", stage=None, **{"from": old, "to": new})
+        info = self.status()
+        self.assertEqual((info["name"], info["previous"]["name"]), ("1.0.0", old[:7]))
+        self.assertEqual([info["last_update"][key] for key in ("from_name", "to_name", "notes")],
+                         [old[:7], "1.0.0", [{"number": "1.0.0", "notes": ["It has a number."]}]])
+        for one, other in ((old, None), (None, None), ("f" * 40, "e" * 40)):  # also commits that this clone does not know
+            self.write(state="failed", reason="x", **{"from": one, "to": other})
+            last = self.status()["last_update"]
+            self.assertEqual((last["from_name"], last["to_name"], last["notes"]), (last["from"], last["to"], []))
+        self.write(state="failed", reason="x", **{"from": old, "to": new})  # it did not get through, whatever is installed
+        self.assertEqual(self.status()["last_update"]["notes"], [])
+
+    def test_what_was_new_in_the_last_update(self):
+        self.release("1.1.0", "Old.")
+        old = self.install_from_clone("previous")
+        self.release("1.2.0", "Faster.")
+        self.release("1.3.0", "New.")
+        new = self.install_from_clone()
+        self.write(state="installed", **{"from": old, "to": new})
+        self.assertEqual([part["number"] for part in self.status()["last_update"]["notes"]], ["1.3.0", "1.2.0"])
+
+    def test_damaged_files_are_no_number(self):
+        commit = self.release("1.1.0", "Old.")
+        self.install_from_clone()
+        for damaged in (b"\xff\xfe", b"", b"one\n"):
+            (paths.CURRENT.resolve() / "VERSION").write_bytes(damaged)
+            (paths.CURRENT.resolve() / "CHANGELOG.md").write_bytes(damaged)
+            self.assertEqual(self.status()["name"], commit[:7])
+        (self.github / "CHANGELOG.md").write_bytes(b"\xff\xfe")
+        (self.github / "VERSION").write_bytes(b"\xff\xfe")
+        self.publish("damaged")
+        info = self.check()
+        self.assertEqual((info["latest_name"], info["notes"], info["commits"]), (info["latest"], [], ["damaged"]))
 
     # ---------- starting ----------
 
@@ -206,7 +374,7 @@ class VersionTests(unittest.TestCase):
             update.post_rollback(Request({"confirm": True}))
         self.assertEqual(nothing.exception.status, 409)
         self.install("previous", "0123456789abcdef")
-        self.assertEqual(self.status()["previous"], {"version": "0123456", "subject": "about 0123456"})
+        self.assertEqual(self.status()["previous"], {"version": "0123456", "subject": "about 0123456", "name": "0123456"})
         with self.assertRaises(ApiError):
             update.post_rollback(Request({}))
         update.post_rollback(Request({"confirm": True}))
@@ -221,6 +389,25 @@ class VersionTests(unittest.TestCase):
             self.install("current", current)
             self.install("previous", previous)
             self.assertIs(self.status()["previous_is_newer"], newer)
+
+    def test_of_two_branches_none_is_the_newer_one(self):
+        """Else going from one branch for tests to another would look like going back."""
+        self.git(self.clone, "checkout", "-q", "-b", "one")
+        self.git(self.clone, "commit", "-q", "--allow-empty", "-m", "one")
+        one = self.head(self.clone)
+        self.git(self.clone, "checkout", "-q", "main")
+        self.git(self.clone, "commit", "-q", "--allow-empty", "-m", "two")
+        for current, previous in ((one, self.head(self.clone)), (self.head(self.clone), one), (one, one)):
+            self.install("current", current)
+            self.install("previous", previous)
+            self.assertIs(self.status()["previous_is_newer"], False)
+
+    def test_an_update_that_ends_while_the_app_asks(self):
+        """An answer that says "it is over" has everything about the versions."""
+        for answers in ([True, False], [False, True], [True, True], [False, False]):
+            with unittest.mock.patch.object(record, "running", side_effect=answers + [False] * 9):
+                info = self.status()
+            self.assertTrue(info["updating"] or "name" in info, answers)
 
     def test_going_back_shows_its_step(self):
         self.install("previous", "0123456789abcdef")

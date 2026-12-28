@@ -17,11 +17,17 @@ sources that take over from each other, the level, streams that drop, restarts.
 without an open page. `test_live_page.py` runs the page's side of it (`web/static/live.js`) in a small browser made for the test, with the
 JavaScript engine of macOS or Node; without one of them it is skipped.
 
+`test_about.py` is about Settings > About: the address of the project without a password in it, and the names of sound cards. It runs the
+page (`about.js`) in the same JavaScript engine, with the text that `about_page.js` collects.
+
+`test_version.py` is about the version number: what the files `VERSION` and `CHANGELOG.md` say, and the command that raises the number, in
+git folders made for the test. It also runs the page (`updates.js`) with the answers of several boxes, which are in `updates_page.js`.
+
 `test_helper.py` checks what the web server can ask root for, and what keeps other websites out. In the other tests `fakes.ask_directly`
 stands for the socket; the fake box has the real one.
 
 `test_setup.py` runs the real installer into a temporary folder, with the system programs of `fakeroot/`: first and second
-installation, update, errors in each step, power cuts, going back, putting a backup back, and uninstalling. It takes some minutes; one part alone: `-p test_setup.py -k PowerCut`.
+installation, update, errors in each step, power cuts, going back, updating from a version before the numbers with its own old programs, putting a backup back, and uninstalling. It takes some minutes; one part alone: `-p test_setup.py -k PowerCut`.
 
 `test_console.py` checks what a connected screen shows, and who writes it. `test_wifi.py` has the two servers of port 80.
 

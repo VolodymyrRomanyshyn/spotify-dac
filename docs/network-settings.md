@@ -37,7 +37,7 @@ It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are re
 - **Hotspot functionality** switch: on or off, saved in the config (`HOTSPOT_ENABLED`). Turning it off asks for confirmation, stops the hotspot, and stops the watcher from starting it.
 - While the functionality is off, only the switch is shown.
 - While it is on: **Turn on hotspot / Turn off hotspot** (both ask for confirmation first, because the phone can lose the page), and **Change password**.
-- **Turn on** starts the hotspot within a few seconds and shows a popup with how to join it: the hotspot name, the password you set, and the addresses `http://10.42.0.1` or `https://<device>:8443`.
+- **Turn on** starts the hotspot within a few seconds and shows a popup with how to join it: the hotspot name, the password you set, and the addresses for when the page does not open by itself: the name the app was opened with, such as `http://<name>.local`, or `http://10.42.0.1`.
 - **Change password** opens a dialog that asks for the new password twice. The password applies the next time the hotspot starts; if it is running, it restarts with the new one. A hotspot that came on by itself still ends by itself when a saved network is there.
 - The hotspot name is the device name (`DEVICE_NAME`).
 

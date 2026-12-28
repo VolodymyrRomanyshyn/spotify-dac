@@ -181,10 +181,12 @@ const networkScreen = (function () {
     try {
       await api("/api/network/hotspot", { body: { on } });
       if (on) {
+        // on the hotspot every name leads to the box, but its number at home does not
+        const byName = /^[\d.]+$/.test(location.hostname) ? "" : "http://" + location.hostname + " or ";
         showInfo("The hotspot is starting", [
           "Wait about 10 seconds, then on your phone join the Wi-Fi network \"" + name + "\".",
           "Use the hotspot password you set on this screen.",
-          "Then open http://10.42.0.1 (or https://" + location.hostname + ":8443).",
+          "The Wi-Fi page of the box opens by itself. If not, open " + byName + "http://10.42.0.1.",
         ]);
       } else toast("Hotspot off");
       setTimeout(load, on ? 8000 : 0);

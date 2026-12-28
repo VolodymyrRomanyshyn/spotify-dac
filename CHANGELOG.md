@@ -4,6 +4,9 @@ The app shows these notes in Settings > Updates. How to write them and how to ra
 
 ## Unreleased
 
+- A shorter address: type http:// and the name of the box with .local behind it, and the app opens. The full address still works.
+- A screen connected to the box shows the address of the app above the login line, and says when something is wrong.
+
 ## 1.0.0 (2026-12-27)
 
 - The software of the box has a version number now. This is the first one.

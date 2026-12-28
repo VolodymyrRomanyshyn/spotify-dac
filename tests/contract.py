@@ -58,7 +58,9 @@ STATUS = {
 EVENTS = "/api/events"
 CARD, SOLOIST_API = STATUS["dac"], STATUS["soloist"]["api"]
 
-SAVED = {"backups": [{"name": str, "at": int, "kind": str, "before": str}]}
+SETUP_ANSWERS = {key: str for key in ("DEVICE_NAME", "SPOTIFY_ENABLED", "RADIO_ENABLED", "AIRPLAY_ENABLED", "ACCENT_COLOR", "AUDIO_OUTPUT",
+                                   "AUDIO_HAT_OVERLAY", "HOTSPOT_ENABLED", "CASE", "FAN_ENABLED")}
+SAVED = {"backups": [{"name": str, "at": int, "kind": str, "before": str, "title": str}]}
 
 GET = {
     "/api/now": {"features": SOURCES, "volume": int, "airplay": OrNone(dict(AIRPLAY, name=str)),
@@ -79,8 +81,7 @@ GET = {
     "/api/soloist": SOLOIST,
     "/api/code/status": CODE,
     "/api/setup": {"state": TEXT_OR_NONE, "mark": str, "busy": bool, "run": OrNone({"kind": str, "state": str, "stage": TEXT_OR_NONE, "reason": TEXT_OR_NONE, "restart": bool}),
-                   "answers": {key: str for key in ("DEVICE_NAME", "SPOTIFY_ENABLED", "RADIO_ENABLED", "AIRPLAY_ENABLED", "ACCENT_COLOR", "AUDIO_OUTPUT",
-                                                    "AUDIO_HAT_OVERLAY", "HOTSPOT_ENABLED", "CASE", "FAN_ENABLED")},
+                   "answers": SETUP_ANSWERS,
                    "password": bool, "api_key_set": bool, "hotspot_password_set": bool, "card": str, "cards_found": [{"id": str, "title": str}],
                    "pins": {"usb": SETUP_PINS, "hat": SETUP_PINS}, "fan": {"on": int, "off": int}, "accents": dict, "stations": int,
                    "address": {"short": str, "full": str}, "works": {"card": bool, "spotify": YES_NO_UNKNOWN}},
@@ -122,7 +123,10 @@ CHANGES = [  # the mark "now" stands for the one of GET /api/setup
     ("POST", "/api/setup/sound", None, 200, {}),
     ("POST", "/api/setup/done", None, 200, {}),
     ("POST", "/api/setup/backups", {"name": "20270110-120000-auto.tar.gz", "confirm": True}, 202, {"started": bool}),
-    ("POST", "/api/setup/backups/save", None, 200, SAVED),
+    ("POST", "/api/setup/backups/save", {"title": "sound card e30"}, 200, SAVED),
+    ("POST", "/api/setup/backups/look", {"name": "20270110-120000-auto.tar.gz"}, 200,
+     {"answers": SETUP_ANSWERS, "card": str, "password": (bool, None), "api_key_set": bool, "hotspot_password_set": bool}),
+    ("POST", "/api/setup/backups/rename", {"name": "20270110-120000-auto.tar.gz", "title": "first"}, 200, SAVED),
     ("POST", "/api/setup/backups/delete", {"name": "20270110-120000-auto.tar.gz", "confirm": True}, 200, SAVED),
     ("POST", "/api/code/update", {"confirm": True}, 202, {"started": bool}),
     ("POST", "/api/code/rollback", {"confirm": True}, 202, {"started": bool}),
@@ -141,6 +145,8 @@ REFUSALS = [
     ("POST", "/api/setup/check", {"answers": {"SOURCE_DIR": "/tmp"}}, 400), ("POST", "/api/setup/start", {"answers": {}, "mark": "old"}, 409),
     ("POST", "/api/setup/start", {"answers": {"WEB_USE_PASSWORD": "yes", "WEB_PASSWORD": "short"}, "mark": "now"}, 400),
     ("POST", "/api/setup/backups", {"name": "../config", "confirm": True}, 404), ("POST", "/api/setup/backups", {"name": "x"}, 400),
+    ("POST", "/api/setup/backups/save", {"title": 1}, 400), ("POST", "/api/setup/backups/save", {"title": "x" * 41}, 400),
+    ("POST", "/api/setup/backups/look", {"name": "../config"}, 404), ("POST", "/api/setup/backups/rename", {"name": "../config", "title": "x"}, 404),
     ("POST", "/api/setup/backups/delete", {"name": "../config", "confirm": True}, 404), ("POST", "/api/setup/backups/delete", {"name": "x"}, 400),
 ]
 

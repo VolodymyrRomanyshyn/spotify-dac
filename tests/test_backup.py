@@ -443,10 +443,46 @@ class BackupTests(unittest.TestCase):
         self.assertIn("-auto.tar.gz", found[0]["name"])
         self.assertIn(found[0]["name"], self.tool("--list"))
 
+    def test_one_with_a_title_stays(self):
+        self.tool("--title", "sound card e30")
+        self.tool("--auto", "--before", "name")
+        first, second = (entry["name"] for entry in reversed(json.loads(self.tool("--list", "--json"))))
+        self.tool("--rename", second, "--title", "before the party")
+        for _ in range(7):
+            self.tool()
+            self.tool("--auto")
+        found = {entry["name"]: entry["title"] for entry in json.loads(self.tool("--list", "--json"))}
+        self.assertEqual((found[first], found[second], len(found)), ("sound card e30", "before the party", 12))
+        self.assertIn("sound card e30", self.tool("--list"))
+        self.tool("--rename", first, "--title", "")
+        self.tool()
+        self.assertNotIn(first, [path.name for path in self.stored()])  # it is an old one like the others again
+        self.assertEqual((self.root / "var/backups/spotify-dac/titles.json").stat().st_mode & 0o777, 0o600)
+
+    def test_a_title_that_is_none(self):
+        self.tool()
+        name = self.stored()[0].name
+        for title in ("x" * 41, "two\nlines"):
+            self.tool("--rename", name, "--title", title, code=1)
+            self.tool("--title", title, code=1)
+        self.tool("--rename", "../../../etc/passwd", "--title", "x", code=1)
+        self.assertEqual(len(self.stored()), 1)
+        titles = self.root / "var/backups/spotify-dac/titles.json"
+        for text in ("{", "[]", '{"%s": 5}' % name, "null"):
+            titles.write_text(text)
+            self.assertEqual(json.loads(self.tool("--list", "--json"))[0]["title"], "")
+        titles.write_text(json.dumps({name: "mine"}))
+        store = titles.parent
+        for number in range(19):
+            (store / f"20200101-0000{number:02}.tar.gz").write_bytes(b"x")
+        titles.write_text(json.dumps({path.name: "old" for path in store.glob("*.tar.gz")}))
+        self.assertIn("Delete one first", self.tool("--title", "one more", code=1))
+        self.tool("--rename", name, "--title", "another title")  # it has one already
+
     def test_one_is_deleted(self):
         self.tool()
         self.tool("--auto", "--before", "name")
-        kept, gone = self.stored()[0].name, next(path.name for path in self.stored() if "-auto" in path.name)
+        kept, gone = sorted((path.name for path in self.stored()), key=lambda name: "-auto" in name)
         for name in ("latest", "../../../etc/spotify-dac/config", "20200101-000000.tar.gz"):
             self.tool("--delete", name, code=1)
         self.assertEqual(len(self.stored()), 2)

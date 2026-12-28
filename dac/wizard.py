@@ -26,6 +26,7 @@ NOT_FROM_A_BACKUP = {"SOURCE_DIR", "WEB_PORT", "DAC_SINK_PATTERN"}  # where upda
 HASH = re.compile(r"scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}")
 BACKUP = Path(__file__).resolve().parents[1] / "bin/dac-backup"
 BACKUP_SECONDS = 120
+TITLE_LETTERS, MOST_TITLES = 40, 20  # as in bin/dac-backup
 
 
 def has_password():
@@ -169,7 +170,7 @@ def _saved():
 
 
 def backups():
-    """[{name, at, kind, before}], the newest first."""
+    """[{name, at, kind, before, title}], the newest first."""
     return {"backups": _saved()}
 
 
@@ -179,16 +180,38 @@ def _not_while_it_works():
         raise ApiError(409, "The box is being set up or updated. Try again when it is done.")
 
 
-def save():
-    """A backup of a person, as "sudo dac-backup" makes it: of everything, not only of the settings."""
+def _known(name):
+    saved = _saved()
+    if name not in [entry["name"] for entry in saved]:
+        raise ApiError(404, "There is no such backup")
+    return saved
+
+
+def _title_for(title, others):
+    title = title.strip()
+    if len(title) > TITLE_LETTERS or not title.isprintable():
+        raise ApiError(400, f"A name has at most {TITLE_LETTERS} letters, in one line.")
+    if title and len([entry for entry in others if entry["title"]]) >= MOST_TITLES:
+        raise ApiError(409, f"You have {MOST_TITLES} backups with a name, and these always stay. Delete one first.")
+    return title
+
+
+def save(title):
+    """A backup of a person, as "sudo dac-backup" makes it: of everything, not only of the settings. One with a title is never deleted
+    by itself."""
     _not_while_it_works()
-    _backup(failed="The backup did not work. Check the free disk space of the box.")
+    _backup("--title=" + _title_for(title, _saved()), failed="The backup did not work. Check the free disk space of the box.")
+    return backups()
+
+
+def rename(name, title):
+    title = _title_for(title, [entry for entry in _known(name) if entry["name"] != name])
+    _backup("--rename", name, "--title=" + title, failed="The name was not saved. Check the free disk space of the box.")
     return backups()
 
 
 def delete(name):
-    if name not in [entry["name"] for entry in _saved()]:
-        raise ApiError(404, "There is no such backup")
+    _known(name)
     _not_while_it_works()
     _backup("--delete", name, failed="This backup was not deleted. The box may still need it: restart the box and try again.")
     return backups()
@@ -207,12 +230,29 @@ def _password_of(text):
     raise ApiError(409, "The password in this backup cannot be used")
 
 
+def _settings_in(name):
+    """({name: text} of its files, the settings in it)"""
+    _known(name)
+    found = json.loads(_backup("--settings", name))
+    if "config" not in found:  # else "Go back" would lead to the defaults
+        raise ApiError(409, "There are no settings in this backup")
+    return found, settings.complete(settings.usable(settings.parse(found.get("config", "")))[0], socket.gethostname())
+
+
+def look_into(name):
+    """What "Go back" would bring back. Of a key or a password only whether there is one; password: None when the one of today stays."""
+    found, values = _settings_in(name)
+
+    def has(file, key):
+        return bool(settings.parse(found.get(file, "")).get(key))
+    return {"answers": {key: values[key] for key in KEYS}, "card": soundcard.of(values),
+            "password": json.loads(_password_of(found["web.json"]))["use_password"] if "web.json" in found else None,
+            "api_key_set": has("soloist.env", "SOLOIST_API_KEY"), "hotspot_password_set": has("hotspot.env", "HOTSPOT_PASSWORD")}
+
+
 def go_back(name):
     """To the settings of a backup: name, sound card, sources and passwords. The programs, the stations and the Spotify login stay."""
-    if name not in [entry["name"] for entry in _saved()]:
-        raise ApiError(404, "There is no such backup")
-    found = json.loads(_backup("--settings", name))
-    values = settings.complete(settings.usable(settings.parse(found.get("config", "")))[0], socket.gethostname())
+    found, values = _settings_in(name)
     given = {key: value for key, value in values.items() if key not in NOT_FROM_A_BACKUP}
     for file, key in (("soloist.env", "SOLOIST_API_KEY"), ("hotspot.env", "HOTSPOT_PASSWORD")):
         value = settings.parse(found.get(file, "")).get(key)

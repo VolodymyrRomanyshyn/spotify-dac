@@ -437,18 +437,58 @@ class SetupPage(test_setup.FakeBox):
         """Settings > Setup and backup: Save now, and the bin. Nothing of the box changes, and nothing restarts."""
         self.set_state(None)
         before = self.config()
-        saved = self.ask("save")["backups"]
-        self.assertEqual([(entry["kind"], entry["before"]) for entry in saved], [("by-hand", "")])
+        saved = self.ask("save", " sound card e30 ")["backups"]
+        self.assertEqual([(entry["kind"], entry["before"], entry["title"]) for entry in saved], [("by-hand", "", "sound card e30")])
         self.assertEqual((self.config(), self.record()["kind"]), (before, None))
         self.set_up({"DEVICE_NAME": "Kitchen"})
         self.assertEqual([entry["kind"] for entry in self.ask("backups")["backups"]], ["auto", "by-hand"])
         self.assertEqual([entry["kind"] for entry in self.ask("delete", saved[0]["name"])["backups"]], ["auto"])
         self.assertEqual(self.ask("delete", saved[0]["name"])["status"], 404)
 
+    def test_a_name_for_a_backup(self):
+        name = self.ask("save", "")["backups"][0]["name"]
+        for title in ("before the party", "--restore", "-x", "\u00fcber $(id) \"'`", ""):
+            self.assertEqual({entry["name"]: entry["title"] for entry in self.ask("rename", name, title)["backups"]}[name], title)
+            self.assertIn(title, [entry["title"] for entry in self.ask("save", title)["backups"]])
+        for title in ("x" * 41, "a\nb"):
+            self.assertEqual((self.ask("rename", name, title)["status"], self.ask("save", title)["status"]), (400, 400))
+        self.assertEqual(self.ask("rename", "latest", "x")["status"], 404)
+
+    def test_what_is_in_a_backup(self):
+        """The settings, and of a secret only that it is there."""
+        web = self.root / "etc/spotify-dac/web.json"
+        web.unlink(missing_ok=True)
+        plain = self.ask("save", "")["backups"][0]["name"]
+        web.write_text(json.dumps({"use_password": True, "password": HASH}) + "\n")
+        self.set_up({"DEVICE_NAME": "Kitchen", **HAT, "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY, "HOTSPOT_ENABLED": "yes", "HOTSPOT_PASSWORD": "very secret 1"})
+        self.boot()
+        full = self.ask("save", "")["backups"][0]["name"]
+        look = self.ask("look_into", plain)
+        self.assertEqual((look["card"], look["password"], look["api_key_set"], look["hotspot_password_set"]), ("usb", None, False, False))
+        look = self.ask("look_into", full)
+        self.assertEqual((look["card"], look["password"], look["api_key_set"], look["hotspot_password_set"]), ("iqaudio-dacplus", True, True, True))
+        self.assertEqual((look["answers"]["DEVICE_NAME"], set(look["answers"])), ("Kitchen", set(wizard.KEYS)))
+        for secret in (KEY, HASH, "very secret 1"):
+            self.assertNotIn(secret, json.dumps(look))
+        self.assertEqual(self.ask("look_into", "../config")["status"], 404)
+
+    def test_a_backup_without_settings(self):
+        """From before the installation, for example. Going back must not lead to the defaults."""
+        config = self.root / "etc/spotify-dac/config"
+        there = config.read_text()
+        config.unlink()
+        self.dac_backup()
+        config.write_text(there)
+        name = self.ask("backups")["backups"][0]["name"]
+        self.assertEqual((self.ask("look_into", name)["status"], self.ask("go_back", name)["status"]), (409, 409))
+
+    def dac_backup(self):
+        subprocess.run([sys.executable, "-B", str(self.root / "opt/spotify-dac/current/bin/dac-backup")], env=self.env, check=True, capture_output=True)
+
     def test_no_backup_is_saved_or_deleted_while_the_box_works(self):
-        saved = self.ask("save")["backups"]
+        saved = self.ask("save", "")["backups"]
         self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen"}, self.mark()), {"started": True})
-        self.assertEqual((self.ask("save")["status"], self.ask("delete", saved[0]["name"])["status"]), (409, 409))
+        self.assertEqual((self.ask("save", "")["status"], self.ask("delete", saved[0]["name"])["status"]), (409, 409))
         self.assertEqual(self.ask("backups")["backups"], saved)
 
     def test_a_password_that_is_none(self):

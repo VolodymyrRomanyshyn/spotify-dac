@@ -54,9 +54,14 @@ What can happen in the middle:
 Before each setup and each update the box saves itself with `dac-backup --auto`. The newest 5 of these are kept, and they never push out the 5 that
 somebody made with `sudo dac-backup`. Settings > Setup and backup lists both kinds.
 
-**Save now** there does the same as `sudo dac-backup`, without the setup and without a restart. The **bin** deletes one backup for good, after a question.
-Both wait for nothing: while the box is being set up or updated they are refused (409), because a backup would be a mixture of two states, and the
-deleted one may be the way back. Also refused is the bin while a restore was cut off.
+**Save a backup now** does the same as `sudo dac-backup`, without the setup and without a restart, and asks for a name, such as "sound card e30". It may
+stay empty. A tap on a backup shows the settings in it, and which ones are others today. Of a key or a password it only says whether there is one.
+**Rename** gives it a name later, also one that the box has made. A backup with a name is never deleted by the box itself; there can be 20 of them.
+**Delete** deletes one for good, after a question. The names are in `titles.json` next to the backups. A version from before the names does not
+know them, and deletes old backups by its own count.
+
+While the box is being set up or updated, saving and deleting are refused (409): a backup would be a mixture of two states, and the
+deleted one may be the way back. Also refused is deleting while a restore was cut off.
 
 **Go back** brings back name, sound card, sources, passwords, case and
 pins. It does not touch the programs, the stations or the Spotify login; for all of it there is `sudo dac-backup --restore`. Going back is a run
@@ -71,7 +76,7 @@ The backup before an update has no "-auto" in its name. So the version before fi
 
 - answer the questions first: a name, a card, an own key for Spotify, an own password. The owner is then locked out, notices it at once, and writes
   the card again. Nothing of the owner is on the box at this time but the Wi-Fi password, and no page shows that;
-- delete the backups on the box. A new one has none, or only its own;
+- see, rename and delete the backups on the box. A new one has none, or only its own;
 - change what every app without a password lets everybody change, such as the volume and the Wi-Fi networks.
 
 A stranger cannot read a key or a password (the box never sends one), run a program, or change where updates come from: these are not among the
@@ -98,5 +103,7 @@ network could stand in between. This is the same for the whole app.
 | `POST /api/setup/done` | the last question has its answer |
 | `GET /api/setup/backups` | the saved settings |
 | `POST /api/setup/backups` | `{name, confirm: true}` goes back to one |
-| `POST /api/setup/backups/save` | makes a backup now; answers with the new list |
+| `POST /api/setup/backups/save` | `{title}` makes a backup now; answers with the new list |
+| `POST /api/setup/backups/look` | `{name}`: the settings in it, without the secrets |
+| `POST /api/setup/backups/rename` | `{name, title}`; answers with the new list |
 | `POST /api/setup/backups/delete` | `{name, confirm: true}` deletes one; answers with the new list |

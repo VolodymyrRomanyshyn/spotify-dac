@@ -137,10 +137,11 @@ are kept, and also the newest 5 that the box makes by itself before an update an
 sudo dac-backup --list
 sudo dac-backup --restore latest          # asks first, and says at the end how to undo it
 sudo dac-backup --restore latest --wifi   # the Wi-Fi networks too
+sudo dac-backup --title "sound card e30"  # one with a title stays until you delete it
 sudo dac-backup --delete NAME             # deletes one for good
 ```
 
-In the app, Settings > Setup and backup makes one ("Save now"), lists them and deletes one. "Go back" there brings back the settings only, not the programs, the stations or the
+In the app, Settings > Setup and backup makes one, gives it a name, shows what is in it and deletes it. One with a name stays until you delete it. "Go back" there brings back the settings only, not the programs, the stations or the
 Spotify login.
 
 A backup is on the same SD card as the box, so it does not help when the card breaks, and it can only be put back

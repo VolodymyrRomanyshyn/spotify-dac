@@ -534,13 +534,14 @@ const setupScreen = (function () {
     return signsIn;
   }
 
-  return { show, hide, progress, fits, CARDS, signIn,
+  return { show, hide, progress, fits, cardName, CARDS, SOURCES, CASE_PINS, signIn,
     chooses() { return shown !== null && !!answers; },       // the colour on the page is the one that is being chosen
     works() { return shown === "work"; } };                  // it says by itself that the box restarts
 })();
 
 // Settings > Setup and backup
 const backupScreen = (function () {
+  const ANSWER_MS = 60000, KEY = "Key for Spotify", STAYS = "Stays as it is";
   let host = null, saved = null;  // saved: where the list is
   const pad = function (number) { return String(number).padStart(2, "0"); };
   function when(at) {
@@ -552,36 +553,82 @@ const backupScreen = (function () {
     if (backup.kind === "auto") return "Before: " + (backup.before || "a change");
     return { "by-hand": "Saved by hand", "before-restore": "Before a backup was put back" }[backup.kind] || "Saved earlier";
   }
-  function row(backup) {
-    const line = el("div", "row");
-    line.append(rowText(when(backup.at), what(backup)), textButton("Go back", async function (event) {
-      const button = event.currentTarget;
-      if (!await confirmAction("Go back to these settings?", "Name, sound card, sources and passwords become as they were then. The stations stay. If the sound card is another one, the box restarts.", "Go back")) return;
-      button.disabled = true;
-      try { await api("/api/setup/backups", { body: { name: backup.name, confirm: true }, timeout: 60000 }); app.go("setup/work"); } catch (err) { toast(err.message, "bad"); button.disabled = false; }
-    }, "btn small"), iconButton("trash", "Delete the backup of " + when(backup.at), async function (event) {
-      const button = event.currentTarget;
-      if (!await confirmAction("Delete this backup?", when(backup.at) + ". It cannot be brought back. The box itself stays as it is.", "Delete", true)) return;
-      button.disabled = true;
-      try { list(await api("/api/setup/backups/delete", { body: { name: backup.name, confirm: true }, timeout: 60000 })); toast("Deleted"); } catch (err) { toast(err.message, "bad"); button.disabled = false; }
+  // [title, value] of the settings that "Go back" brings back. found: from /api/setup, or from a backup
+  function lines(found) {
+    const answers = found.answers, isOn = function (key) { return answers[key] === "yes"; };
+    const play = setupScreen.SOURCES.filter(function (s) { return isOn(s[0]); }).map(function (s) { return s[1]; });
+    const all = [["Name", answers.DEVICE_NAME], ["Sound card", setupScreen.cardName(found.card)], ["Play", play.join(", ") || "Nothing"],
+      [KEY, found.api_key_set ? "Saved" : "None"], ["Password of the app", found.password === null ? STAYS : found.password ? "On" : "Off"],
+      ["Colour", answers.ACCENT_COLOR[0].toUpperCase() + answers.ACCENT_COLOR.slice(1)], ["Hotspot", isOn("HOTSPOT_ENABLED") ? "On" : "Off"],
+      ["Case", answers.CASE === "nespi" ? "NESPi Case+" : "None"], ["Fan", isOn("FAN_ENABLED") ? "GPIO " + answers.FAN_PIN : "None"]];
+    if (answers.CASE === "nespi") setupScreen.CASE_PINS.forEach(function (pin) { all.push([pin[1], "GPIO " + answers[pin[0]]]); });
+    return all;
+  }
+  // now: the settings of today. What is another one then is told below its title. A key that is not in the backup is not taken away.
+  function compare(found, now) {
+    const today = new Map(lines(now));
+    return lines(found).map(function (line) {
+      const is = today.get(line[0]);
+      if (line[1] === STAYS || line[0] === KEY && line[1] === "None") return [line[0], is === "None" ? "None" : STAYS, ""];
+      return [line[0], line[1], is !== undefined && is !== line[1] ? "Now: " + is : ""];
+    });
+  }
+  function rename(backup) {
+    const name = field("Name", { value: backup.title, maxlength: 40, autocomplete: "off" }, "For example: sound card e30. A backup with a name stays until you delete it.");
+    openForm({ title: "Rename", fields: [name], async save() {
+      list(await api("/api/setup/backups/rename", { body: { name: backup.name, title: name.input.value }, timeout: ANSWER_MS }));
+    } });
+  }
+  async function goBack(backup) {
+    if (!await confirmAction("Go back to these settings?", "Name, sound card, sources and passwords become as they were then. The stations stay. If the sound card is another one, the box restarts.", "Go back")) return;
+    try { await api("/api/setup/backups", { body: { name: backup.name, confirm: true }, timeout: ANSWER_MS }); app.go("setup/work"); } catch (err) { toast(err.message, "bad"); }
+  }
+  async function remove(backup) {
+    if (!await confirmAction("Delete this backup?", (backup.title ? backup.title + ", " : "") + when(backup.at) + ". It cannot be brought back. The box itself stays as it is.", "Delete", true)) return;
+    try { list(await api("/api/setup/backups/delete", { body: { name: backup.name, confirm: true }, timeout: ANSWER_MS })); toast("Deleted"); } catch (err) { toast(err.message, "bad"); }
+  }
+  // Opens one backup: what is in it, and what can be done with it.
+  function open(backup) {
+    const inside = el("div"), actions = el("div", "backup-actions");
+    inside.append(el("p", "empty", "Looking into the backup ..."));
+    actions.append(...[["Go back", goBack], ["Rename", rename], ["Delete", remove]].map(function (action) {
+      return textButton(action[0], function () { dialog.close(); action[1](backup); }, "btn small" + (action[1] === remove ? " bad" : ""));
     }));
+    const content = el("div");
+    content.append(el("p", "form-note", when(backup.at) + ". " + what(backup) + "."), actions, inside);
+    const dialog = openSheet(backup.title || "Saved settings", content);
+    Promise.all([api("/api/setup/backups/look", { body: { name: backup.name }, timeout: ANSWER_MS }), api("/api/setup", { timeout: ANSWER_MS })]).then(function (found) {
+      inside.replaceChildren(group(null, compare(found[0], found[1]).map(function (line) {
+        const row = el("div", "row");
+        row.append(rowText(line[0], line[2]), el("span", "row-value", line[1]));
+        return row;
+      }), "Passwords and keys are never shown."));
+    }).catch(function (err) { inside.replaceChildren(el("p", "empty", err.message)); });
+  }
+  function row(backup) {
+    const line = el("button", "row");
+    line.type = "button";
+    line.append(rowText(backup.title || when(backup.at), (backup.title ? when(backup.at) + ". " : "") + what(backup)), icon("chevron", 18));
+    line.addEventListener("click", function () { open(backup); });
     return line;
   }
   function saveRow() {
-    const line = el("div", "row"), button = textButton("Save now", async function () {
-      button.disabled = true;
-      button.textContent = "Saving ...";
-      try { list(await api("/api/setup/backups/save", { method: "POST", timeout: 180000 })); toast("Saved"); } catch (err) { toast(err.message, "bad"); }
-      button.disabled = false;
-      button.textContent = "Save now";
-    }, "btn small");
-    line.append(rowText("Save a backup", "Settings, passwords, stations and logins"), button);
+    const line = el("button", "row");
+    line.type = "button";
+    line.append(icon("plus", 24), rowText("Save a backup now", "Settings, passwords, stations and logins"));
+    line.addEventListener("click", function () {
+      const name = field("Name", { maxlength: 40, autocomplete: "off", placeholder: "sound card e30" }, "You can leave this empty. A backup with a name stays until you delete it.");
+      openForm({ title: "Save a backup", fields: [name], busyText: "Saving ...", async save() {
+        list(await api("/api/setup/backups/save", { body: { title: name.input.value }, timeout: 180000 }));
+        toast("Saved");
+      } });
+    });
     return line;
   }
   function list(found) {
     if (!saved) return;
     saved.replaceChildren(group("Saved on the box", found.backups.length ? found.backups.map(row) : [el("p", "empty", "Nothing is saved yet.")],
-      "The box also saves itself before every change of the setup and before every update. It keeps the newest five of these, and the newest five of yours."));
+      "Tap one to see what is in it. The box also saves itself before every change of the setup and before every update. It keeps the newest five of these, the newest five of yours, and all that have a name."));
   }
   return {
     title: "Setup and backup",
@@ -597,6 +644,6 @@ const backupScreen = (function () {
       }).catch(function (err) { if (host === box) saved.replaceChildren(el("p", "empty", "Cannot read the saved settings: " + err.message)); });
     },
     hide() { host = null; saved = null; },
-    when, what,
+    when, what, compare,
   };
 })();

@@ -39,5 +39,13 @@ function now(run, plan, reached) {
   is("yesterday", backupScreen.when(today / 1000 - day), "Yesterday, 09:05");
   is("what it was for", backupScreen.what({ kind: "auto", before: "sound card" }), "Before: sound card");
   is("one from before", backupScreen.what({ kind: "older", before: "" }), "Saved earlier");
+  const box = { card: "usb", password: true, api_key_set: true, answers: { DEVICE_NAME: "Kitchen", RADIO_ENABLED: "yes", AIRPLAY_ENABLED: "no", SPOTIFY_ENABLED: "yes",
+    ACCENT_COLOR: "blue", HOTSPOT_ENABLED: "no", CASE: "none", FAN_ENABLED: "no", FAN_PIN: "21" } };
+  const other = { card: "iqaudio-dacplus", password: null, api_key_set: false, answers: Object.assign({}, box.answers, { CASE: "nespi", POWER_PIN: "17", RESET_PIN: "27", LED_PIN: "14", POWER_EN_PIN: "4" }) };
+  is("the same settings", backupScreen.compare(box, box).filter(function (line) { return line[2]; }), []);
+  is("what is another one today", backupScreen.compare(other, box).filter(function (line) { return line[2]; }), [["Sound card", "IQaudIO DAC+ or Pro", "Now: USB DAC"],
+    ["Case", "NESPi Case+", "Now: None"]]);
+  is("what a backup does not have stays", backupScreen.compare(other, box).slice(3, 5), [["Key for Spotify", "Stays as it is", ""], ["Password of the app", "Stays as it is", ""]]);
+  is("the pins of the case", backupScreen.compare(other, box).slice(-4)[0], ["Power switch", "GPIO 17", ""]);
   print("done");
 })();

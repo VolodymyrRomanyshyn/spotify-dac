@@ -5,10 +5,13 @@
   sudo dac-backup --list                   show the backups
   sudo dac-backup --restore latest         put everything back (or the name of a backup); asks first
   sudo dac-backup --restore latest --wifi  the Wi-Fi networks too
+  sudo dac-backup --title "for the E30"    make a backup with a title of its own
+  sudo dac-backup --rename NAME --title T  give a backup a title, or another one ("" for none)
   sudo dac-backup --delete NAME            delete one backup for good
 
 The backups are in /var/backups/spotify-dac, readable by root only: they hold the API key and the Wi-Fi passwords.
-The newest 5 are kept, and the newest 5 that the box has made by itself before a change ("...-auto"). Before a restore
+The newest 5 are kept, and the newest 5 that the box has made by itself before a change ("...-auto"). One with a title
+stays until somebody deletes it. Before a restore
 the present state is saved as well, as "...-before-restore", so that a restore can be undone; "latest" never means one of
 those. The time in the names is UTC.
 """
@@ -39,6 +42,9 @@ KEEP = {"": 5, "-auto": 5, "-before-restore": 2}  # of each kind: one that the b
 NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore|-auto)?\.tar\.gz")
 SETTINGS = ("config", "soloist.env", "hotspot.env", "web.json")  # the files in etc/spotify-dac that --settings prints
 MAX_SETTINGS = 100_000
+TITLES = "titles.json"  # {name of a backup: its title}
+MOST_TITLES = 20
+MOST_LETTERS = 40
 MANIFEST = "manifest.json"
 UPDATE = "update"  # this one has no kind in its name: a version from before the kinds must find it, after going back to that version
 MAX_FILE = 300_000_000  # the biggest one that we have is Soloist with some 30 MB
@@ -211,10 +217,40 @@ def unfinished():
     return path if NAME.fullmatch(path.name) and path.is_file() else None
 
 
+def titles():
+    """Of the backups that are still there."""
+    try:
+        found = json.loads((ROOT / STORE / TITLES).read_text(encoding="utf-8"))
+        return {path.name: found[path.name] for path in backups(*KEEP) if isinstance(found.get(path.name), str)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def check_title(title, name=None):
+    """name: of the backup that gets it, when it is there already."""
+    if len(title) > MOST_LETTERS or not title.isprintable():
+        sys.exit(f"A title has at most {MOST_LETTERS} letters, in one line.")
+    if title and len(titles().keys() - {name}) >= MOST_TITLES:
+        sys.exit(f"There are {MOST_TITLES} backups with a title, and these are never deleted by themselves. Delete one first.")
+
+
+def set_title(name, title):
+    found = {**titles(), name: title}
+    new = ROOT / STORE / (TITLES + ".new")
+    new.unlink(missing_ok=True)
+    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
+        json.dump({key: text for key, text in found.items() if text}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    new.rename(ROOT / STORE / TITLES)
+
+
 def remove_old(*needed):
-    """The needed ones stay in any case: after a wrong clock the newest backup may have the oldest name."""
+    """The needed ones stay in any case: after a wrong clock the newest backup may have the oldest name. Those with a title stay too,
+    and are not counted."""
     needed += (unfinished(),)
-    kinds = [(kind_of(path), path) for path in backups(*KEEP)]
+    titled = titles()
+    kinds = [(kind_of(path), path) for path in backups(*KEEP) if path.name not in titled]
     for old in [path for kind, most in KEEP.items() for path in [path for found, path in kinds if found == kind][most:]]:
         if old not in needed:
             old.unlink()
@@ -459,6 +495,8 @@ def main():
     parser.add_argument("--list", action="store_true", help="show the backups")
     parser.add_argument("--restore", metavar="NAME", help='the name of a backup, or "latest"')
     parser.add_argument("--wifi", action="store_true", help="with --restore: the Wi-Fi networks too")
+    parser.add_argument("--title", default="", help="make a backup with this title: it stays until it is deleted")
+    parser.add_argument("--rename", metavar="NAME", help='give this backup the title of --title, "" for none')
     parser.add_argument("--delete", metavar="NAME", help="delete this backup for good")
     parser.add_argument("--yes", action="store_true", help="with --restore: do not ask")
     # for the setup and for the app
@@ -472,7 +510,8 @@ def main():
         sys.exit("Run with sudo: sudo dac-backup")
 
     if args.list and args.json:
-        print(json.dumps(sorted(filter(None, map(about, backups(*KEEP))), key=lambda entry: entry["at"], reverse=True)))
+        given, found = titles(), filter(None, map(about, backups(*KEEP)))
+        print(json.dumps([{**entry, "title": given.get(entry["name"], "")} for entry in sorted(found, key=lambda entry: entry["at"], reverse=True)]))
         return
     if args.settings:
         path = find(args.settings)
@@ -482,9 +521,18 @@ def main():
             sys.exit(f"The backup cannot be read: {type(err).__name__}")
         return
     if args.list:
+        given = titles()
         for path in backups() + backups("-before-restore"):
             info = path.stat()
-            print(f"{path.name}  {info.st_size / 1e6:.1f} MB  {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.st_mtime))}")
+            print(f"{path.name}  {info.st_size / 1e6:.1f} MB  {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.st_mtime))}  {given.get(path.name, '')}".rstrip())
+        return
+    if args.rename:
+        with take_lock("spotify-dac-backup.lock", "Another backup or restore is running, waiting for its end"):
+            name, title = args.rename, args.title.strip()
+            if name not in [path.name for path in backups(*KEEP)]:
+                sys.exit("There is no such backup. See: sudo dac-backup --list")
+            check_title(title, name)
+            set_title(name, title)
         return
     if args.delete:
         # both locks, as for a restore: one that is being put back must stay
@@ -513,7 +561,11 @@ def main():
         if chosen:
             restore_command(args, *chosen)
         else:
+            title = args.title.strip()
+            check_title(title)
             path = make_backup(args.auto, args.before)
+            if title:
+                set_title(path.name, title)
             remove_old(path)
             say(f"Saved: {path} ({path.stat().st_size / 1e6:.1f} MB)")
 

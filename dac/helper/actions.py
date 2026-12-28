@@ -82,6 +82,18 @@ def setup_go_back(name):
     return wizard.go_back(text(name, "The name of the backup"))
 
 
+def backup_save(title=""):
+    return wizard.save(text(title, "The name"))
+
+
+def backup_rename(name, title):
+    return wizard.rename(text(name, "The backup"), text(title, "The name"))
+
+
+def backup_look(name):
+    return wizard.look_into(text(name, "The name of the backup"))
+
+
 def backup_delete(name):
     return wizard.delete(text(name, "The name of the backup"))
 
@@ -137,7 +149,9 @@ ACTIONS = {
     "setup_done": wizard.done,
     "setup_backups": wizard.backups,
     "setup_go_back": setup_go_back,
-    "backup_save": wizard.save,
+    "backup_save": backup_save,
+    "backup_rename": backup_rename,
+    "backup_look": backup_look,
     "backup_delete": backup_delete,
     "soloist_check": soloist.check,
     "soloist_update": soloist.update,

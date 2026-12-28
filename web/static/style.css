@@ -108,6 +108,9 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
 :root[data-theme="dark"] .btn.danger { color: #1b0b0a; }
 .btn.wide { display: block; width: 100%; }
 .btn.small { min-height: 40px; padding: 6px 16px; border-radius: 20px; font-size: 15px; color: var(--accent); }
+.btn.small.bad { color: var(--bad); }
+.backup-actions { display: flex; gap: 8px; margin: 12px 0 8px; }
+.backup-actions .btn { flex: 1; }
 .btn.small:disabled { color: var(--muted); opacity: 1; background: none; }
 .icon-btn:active, .text-btn:active { opacity: 0.5; }
 .btn:active, .main-control:active { transform: scale(0.97); }
@@ -263,6 +266,7 @@ main { padding: var(--top) var(--gutter) calc(var(--tabs) + var(--mini) + var(--
   margin: calc(-1 * var(--top)) calc(-1 * var(--gutter)) 8px; padding: var(--top) 8px 0; background: var(--glass);
   -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
 }
+.part-head { column-gap: 10px; }
 .part-head h1 { font-size: 17px; font-weight: 600; text-align: center; }
 .part-head > :last-child { justify-self: end; }
 .back { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); }

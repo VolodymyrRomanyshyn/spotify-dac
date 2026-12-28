@@ -81,7 +81,16 @@ def post_backup(req):
 
 
 def post_backup_save(req):
-    return 200, helper.call("backup_save")
+    return 200, helper.call("backup_save", title=req.json().get("title", ""))
+
+
+def post_backup_rename(req):
+    return 200, helper.call("backup_rename", name=req.json().get("name"), title=req.json().get("title"))
+
+
+def post_backup_look(req):
+    """The settings in it, without the secrets."""
+    return 200, helper.call("backup_look", name=req.json().get("name"))
 
 
 def post_backup_delete(req):
@@ -99,5 +108,7 @@ ROUTES = {
     ("GET", "/api/setup/backups"): get_backups,
     ("POST", "/api/setup/backups"): post_backup,
     ("POST", "/api/setup/backups/save"): post_backup_save,
+    ("POST", "/api/setup/backups/look"): post_backup_look,
+    ("POST", "/api/setup/backups/rename"): post_backup_rename,
     ("POST", "/api/setup/backups/delete"): post_backup_delete,
 }

@@ -366,3 +366,12 @@ function showPassword(fields) {
   box.append(input, el("span", "", fields.length > 1 ? "Show passwords" : "Show password"));
   return box;
 }
+// Where the key for Spotify comes from. For the setup, and for the form in Settings.
+function soloistLink() {
+  const link = el("a", "row link");
+  link.href = "https://developer.spotify.com/dashboard/soloist";
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.append(icon("key", 24), rowText("Get your key from Spotify", "Sign in there, copy the key, and come back here"), icon("outside", 18));
+  return link;
+}

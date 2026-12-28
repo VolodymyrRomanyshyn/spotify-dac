@@ -125,19 +125,22 @@ soloist ctl -w 127.0.0.1:9090 now   # now playing
 
 Settings live in `/etc/spotify-dac/config`. The API key is in
 `/etc/spotify-dac/soloist.env`, mode 640. Most settings can be changed on the web
-interface's Settings page; the sound card is changed with `sudo dac settings`.
+interface's Settings page; the sound card is changed there in Setup and backup, or with `sudo dac settings`.
 
 ## Backup
 
 `sudo dac-backup` saves everything that belongs to this project in `/var/backups/spotify-dac`: the settings, the
 passwords, the Spotify login, the stations, the Wi-Fi networks, the programs and the services. The newest 5 backups
-are kept. An update makes one by itself. They hold the API key and the Wi-Fi passwords, so only root can read them.
+are kept, and also the newest 5 that the box makes by itself before an update and before a setup in the app. They hold the API key and the Wi-Fi passwords, so only root can read them.
 
 ```bash
 sudo dac-backup --list
 sudo dac-backup --restore latest          # asks first, and says at the end how to undo it
 sudo dac-backup --restore latest --wifi   # the Wi-Fi networks too
 ```
+
+In the app, Settings > Setup and backup lists them. "Go back" there brings back the settings only, not the programs, the stations or the
+Spotify login.
 
 A backup is on the same SD card as the box, so it does not help when the card breaks, and it can only be put back
 on the box it was made on. System packages are not part of it.

@@ -1,0 +1,87 @@
+# The setup
+
+A box from the SD card image does not know its sound card, its password or what it plays. The app asks: it opens with the setup until the
+questions are answered. Later the same pages are in **Settings > Setup and backup > Set up again**, with the answers of today filled in.
+
+| Page | Address | What it does |
+|---|---|---|
+| Welcome | `#/setup` | only on a new box |
+| Six questions | `#/setup/name`, `sound`, `sources`, `password`, `look`, `extras` | each page asks the box whether its answers are possible before the next one opens |
+| Is this right? | `#/setup/check` | all answers; a tap changes one. "Set up again" begins here |
+| Setting up your box | `#/setup/work` | what the box does now. It goes on by itself, also after the restart |
+| Now listen, Do you hear it?, No sound? | `#/setup/listen`, `hear`, `silent` | a short, quiet melody through the chosen card |
+| The sound card does not answer | `#/setup/no-card` | everything else is saved. Look again, choose another card, or go on without it |
+| Ready | `#/setup/ready` | the short address, and the full one in case it does not open |
+
+The port is not asked, and neither are updates and the volume: they keep their values and are in Settings.
+
+## Which boxes open with it
+
+`/var/lib/spotify-dac-setup/wizard.json` says how far a box is: `new` (nobody has answered yet) or `listen` (the box is set up, and the question
+whether the music can be heard is open). **Without this file the box is set up.** Only the first start of the image writes `new`. An installation,
+an update and going back never do. So a box that was installed before does not get the setup by an update.
+
+`sudo dac settings` answers the same questions in the terminal, and ends the setup of the app too.
+
+## How it works
+
+The rules are those of the installer; the page has none of its own. `dac/wizard.py` runs in the helper (root) and checks every value again.
+Then it starts `dac setup` as a service of its own, like an update: the 11 steps, only what is needed, a backup first, and the way back when
+something does not work. The box restarts only for another card on the pins.
+
+- **The sound card** (`dac/soundcard.py`): a card on the pins tells its name in its own chip, a USB card is in `/proc/asound/cards`. Not all cards
+  have such a chip: then the user chooses.
+- **The answers** go to the service in `/run/spotify-dac-setup-answers.json`. Only root can read it, it is in memory, and the service deletes it at once.
+  They are never in a command, a log, a progress text or an error text.
+- **In the browser** the answers are kept until the box is set up, because the way to the Spotify key leads to another website. Passwords and the key
+  are not among them: after a reload they must be typed again.
+
+What can happen in the middle:
+
+| | |
+|---|---|
+| the browser is closed | the box goes on. The next page that opens shows how far it is |
+| power cut | the next start finishes the work or goes back, as after an update |
+| a second phone | sees the same progress. It cannot start a second setup, or go over one that is done |
+| something does not work | the box has its old settings again, stays reachable, and the page says what was wrong |
+| a new password | ends every sign-in. The page that has set it signs in again by itself; other phones are asked |
+
+## Saved settings
+
+Before each setup and each update the box saves itself with `dac-backup --auto`. The newest 5 of these are kept, and they never push out the 5 that
+somebody made with `sudo dac-backup`. Settings > Setup and backup lists both kinds. **Go back** brings back name, sound card, sources, passwords, case and
+pins. It does not touch the programs, the stations or the Spotify login; for all of it there is `sudo dac-backup --restore`. Going back is a run
+like the setup, with a backup of its own first, so it can be undone too. Where updates come from and the port are never taken from a backup.
+
+## Security
+
+**Before the setup is done** a new box has no password, so everybody in the home network can open the setup, not only its owner. A stranger can
+
+- answer the questions first: a name, a card, an own key for Spotify, an own password. The owner is then locked out, notices it at once, and writes
+  the card again. Nothing of the owner is on the box at this time but the Wi-Fi password, and no page shows that;
+- change what every app without a password lets everybody change, such as the volume and the Wi-Fi networks.
+
+A stranger cannot read a key or a password (the box never sends one), run a program, or change where updates come from: these are not among the
+answers, and the helper refuses every other name. Other websites cannot use the setup through the owner's browser: the server refuses them, as for every change.
+
+To close this time: put a password in `spotify-dac.conf` on the card (`WEB_PASSWORD`). Then the box asks for it from the first moment.
+
+**Once the box has a password** every address of the setup needs the sign-in, like the rest of the app. The setup is not a way around it: "forgotten"
+does not exist here, only `sudo dac settings` on the box itself.
+
+**With "No password"** everybody in the network can open the setup again and change everything, also set a password. The page says so where it is chosen.
+
+The first connection is `https` with a certificate that the box has made itself. The browser cannot check it, so somebody who controls the home
+network could stand in between. This is the same for the whole app.
+
+## Requests
+
+| Request | |
+|---|---|
+| `GET /api/setup` | how far the box is, the answers of today (no secrets), the cards it has found |
+| `POST /api/setup/check` | `{answers}` of the pages so far; an error is a sentence for the user |
+| `POST /api/setup/start` | `{answers, state}`; 409 when the box is not in this state any more, or already works |
+| `POST /api/setup/sound` | plays the melody; answers when it is over |
+| `POST /api/setup/done` | the last question has its answer |
+| `GET /api/setup/backups` | the saved settings |
+| `POST /api/setup/backups` | `{name, confirm: true}` goes back to one |

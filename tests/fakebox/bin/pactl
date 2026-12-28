@@ -1,5 +1,6 @@
 #!/bin/sh
 case "$*" in
   "list sink-inputs") printf 'Sink Input #7\n\tCorked: no\n\tapplication.name = "soloist"\n' ;;
+  "list short sinks") [ -f "$FAKEBOX/no-dac" ] || printf '55\talsa_output.usb-Topping_E30-00.analog-stereo\tPipeWire\n56\talsa_output.platform-soc_sound.stereo\tPipeWire\n' ;;
   subscribe) exec sleep 3600 ;;
 esac

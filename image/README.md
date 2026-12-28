@@ -15,10 +15,12 @@ It is for the Pi 3, 4 and 5 (64 bit), and private for now: see [the plan](../doc
 3. Open the new file `spotify-dac.rpi-imager-manifest` with a double click. Imager shows only this list then.
 4. Choose your Pi, then "Media player OS", then "Spotify DAC", and the card. In the settings, enter the computer name, a user, and your Wi-Fi.
    Do not leave out the user: without one the box waits 10 minutes before it sets itself up.
-5. Only when you need more than a USB DAC, radio and AirPlay: open `spotify-dac.conf` on the card and fill it in. It has the sound card
-   on the pins, the Spotify key, the password of the app and the hotspot.
-6. Put the card into the Pi and start it. After about 3 minutes (5 with a sound card on the pins), open `http://COMPUTER-NAME.local`.
+5. Put the card into the Pi and start it. After about 3 minutes, open `http://COMPUTER-NAME.local`.
    It leads to the full address, `https://COMPUTER-NAME.local:8443`.
+6. The app asks six short questions: name, sound card, what you want to play, password, look and extras. Then the box is ready.
+
+You can also answer before the first start: `spotify-dac.conf` on the card has the same settings. A password there closes the app from the
+first moment; without it, everybody in your network can open the questions before you do ([more](../docs/web-ui/setup.md#security)).
 
 All this is also on the card, in `OPEN-ME.txt`, for somebody who has only the card.
 

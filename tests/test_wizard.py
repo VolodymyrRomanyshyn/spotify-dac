@@ -17,6 +17,8 @@ os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
 import test_setup  # noqa: E402
 from dac import paths, settings, soundcard, system, wizard  # noqa: E402
+from dac.setup import steps  # noqa: E402
+from test_live_page import ENGINE  # noqa: E402
 
 KEY = "soloist-key-1234"
 HASH = f"scrypt${'0a' * 16}${'0b' * 32}"  # this Mac may have no scrypt
@@ -366,6 +368,21 @@ class SetupPage(test_setup.FakeBox):
             with self.assertRaises(system.ApiError):
                 wizard._password_of(text)
         self.assertEqual(json.loads(wizard._password_of('{"use_password": false, "more": 1}')), {"use_password": False})
+
+
+class PageScriptTests(unittest.TestCase):
+    @unittest.skipUnless(ENGINE, "needs Node or macOS")
+    def test_what_the_page_says(self):
+        stages = [kind.id for kind in steps.STEPS]
+        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as script:
+            script.write("if (typeof print === 'undefined') globalThis.print = console.log;\n")
+            script.write("globalThis.document = { getElementById() { return { addEventListener() {} }; } };\n")
+            script.write(f"const CARD_IDS = {json.dumps([soundcard.USB, *(overlay for overlay, _ in soundcard.HATS)])}, STAGES = {json.dumps(stages)};\n")
+            for path in (HERE.parent / "web/static/setup.js", HERE / "setup_page.js"):
+                script.write(path.read_text(encoding="utf-8"))
+            script.flush()
+            done = subprocess.run([ENGINE, script.name], capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.stdout + done.stderr).strip(), "done")
 
 
 if __name__ == "__main__":

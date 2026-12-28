@@ -2,8 +2,7 @@ HOW TO OPEN YOUR MUSIC BOX
 ==========================
 
 1. Put this card into the Pi and switch it on.
-2. Wait about 3 minutes: at its first start the box sets itself up.
-   With a sound card on the pins it restarts once: then wait about 5 minutes.
+2. Wait about 3 minutes: at its first start the box prepares itself.
 3. Take a phone or a computer in the SAME network (the same Wi-Fi), open the
    browser, and type:
 
@@ -22,6 +21,9 @@ HOW TO OPEN YOUR MUSIC BOX
       Chrome, Edge:  "Advanced", then "Proceed" or "Continue"
       Safari:        "Show Details", then "visit this website"
       Firefox:       "Advanced", then "Accept the Risk and Continue"
+
+5. The app asks six short questions, such as the name and the sound card.
+   Then the box is ready. With a sound card on the pins it restarts once.
 
 
 YOU DO NOT KNOW THE NAME ANY MORE?

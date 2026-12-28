@@ -1,0 +1,34 @@
+// The setup page and Settings > Setup and backup, without a browser: what the page says while the box works. See test_wizard.py, which gives it the lists of the box.
+function is(what, found, wanted) { if (JSON.stringify(found) !== JSON.stringify(wanted)) throw new Error(what + ": " + JSON.stringify(found) + ", not " + JSON.stringify(wanted)); }
+
+function now(run, plan, reached) {
+  const { tasks, at } = setupScreen.progress({ run: Object.assign({ kind: "setup", state: "running", stage: null, restart: false }, run) }, plan || {}, reached || 0);
+  return [at, tasks.length, tasks[at][0]];
+}
+(function () {
+  is("the cards that can be chosen", setupScreen.CARDS.map(function (card) { return card[0]; }), CARD_IDS);
+
+  // every stage of the box has its line, in the order in which they come
+  let last = 0;
+  STAGES.forEach(function (stage) {
+    const [at] = now({ stage }, { spotify: true, restart: true });
+    if (at < last) throw new Error(stage + " goes back on the page");
+    last = at;
+  });
+  is("it begins", now({ stage: "system" }), [0, 4, "save"]);
+  is("the player is a line of its own only when it is wanted", now({ stage: "switch" }, { spotify: true }), [3, 5, "sound"]);
+  is("a second phone does not know what was asked", now({ stage: "soloist" }), [2, 5, "spotify"]);
+  is("the restart", now({ state: "installed", restart: true }), [3, 5, "restart"]);
+  is("after the restart", now({ state: "installed" }, { restart: true }), [4, 5, "check"]);
+  is("without a restart", now({ state: "installed" }), [3, 4, "check"]);
+  is("a step is not undone on the page", now({ stage: "system" }, { restart: true }, 2), [2, 5, "sound"]);
+  is("going back", setupScreen.progress({ run: { kind: "restore", state: "running", stage: "backup" } }, {}, 0).tasks[1][1], "Bring back the settings");
+
+  const today = new Date(); today.setHours(9, 5, 0, 0);
+  const day = 86400;
+  is("today", backupScreen.when(today / 1000), "Today, 09:05");
+  is("yesterday", backupScreen.when(today / 1000 - day), "Yesterday, 09:05");
+  is("what it was for", backupScreen.what({ kind: "auto", before: "sound card" }), "Before: sound card");
+  is("one from before", backupScreen.what({ kind: "older", before: "" }), "Saved earlier");
+  print("done");
+})();

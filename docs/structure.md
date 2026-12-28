@@ -29,6 +29,8 @@ dac/                        the backend, one Python package
   network.py                Wi-Fi, the hotspot, and what watches the network; this and the next three run in the helper
   apply.py                  makes the services follow a changed setting
   console.py                what a connected screen shows above the login line
+  soundcard.py              which sound card the box has, and the melody of the setup
+  wizard.py                 the setup page of the app: checks its answers, starts the setup, goes back to saved settings
   updates.py, soloist.py    updates of the app and of Soloist, as the app shows them
   updater.py                the program dac-update: Soloist and the system packages
   cli.py                    the command "dac"
@@ -40,6 +42,7 @@ dac/                        the backend, one Python package
     services.py             which services run, when they restart, and whether they work
     source.py               git, and what a version consists of
     questions.py            the dialogs
+    state.py                whether the box waits for the setup page
     record.py               what the app shows about an update; one at a time
 files/                      systemd, PipeWire, WirePlumber and NetworkManager files
 web/static/                 the app
@@ -61,9 +64,10 @@ On a box:
 /run/spotify-dac-helper/socket        where the web server asks the helper
 /run/issue.d/spotify-dac.issue        the text for a connected screen; /run/spotify-dac-console/ has its lock and how far the first start is
 /etc/NetworkManager/dispatcher.d/90-spotify-dac   looks at this text again when the network changes
-/var/lib/spotify-dac-setup/           only during a download or a switch: what to do, so that it can be repaired or finished after a power cut
+/var/lib/spotify-dac-setup/           during a download or a switch: what to do, so that it can be repaired or finished after a power cut; wizard.json
+                                      while the box waits for the setup page
 /var/lib/soloist/                     the Spotify login
-/var/backups/spotify-dac/             backups
+/var/backups/spotify-dac/             backups: 5 of a person, 5 of the box itself (-auto)
 /var/log/spotify-dac-install.log      what each installation and update did
 ```
 

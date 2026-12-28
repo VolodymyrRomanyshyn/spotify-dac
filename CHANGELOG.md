@@ -4,6 +4,12 @@ The app shows these notes in Settings > Updates. How to write them and how to ra
 
 ## Unreleased
 
+- A new box from the SD card image asks six short questions in the app: name, sound card, what you want to play, password, look and extras. Then it is ready.
+- The app finds your sound card, sets it up, and plays a short melody so that you hear whether it works.
+- Settings has a new part, Setup and backup: answer the questions again, for example for a new DAC, or change the password of the app.
+- The box saves its settings by itself before each change of the setup, and you can go back to them in the app.
+- The form for the Spotify key has a link to the page where you get the key.
+
 ## 1.1.0 (2026-12-28)
 
 - A shorter address: type http:// and the name of the box with .local behind it, and the app opens. The full address still works.

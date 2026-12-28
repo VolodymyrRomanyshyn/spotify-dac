@@ -62,6 +62,23 @@ class SpotifyStartTests(unittest.TestCase):
         self.now += 0.9
         self.assertEqual(self.event("volume_changed", volume=100), 25)
 
+    def test_a_playing_that_was_not_heard_here_is_no_first_sound(self):
+        """It is from the device before, or shows for a moment while playback comes. The first Play is later."""
+        here, away = ("device_changed", {"is_active": True}), ("device_changed", {"is_active": False})
+        playing, paused = ("playback_changed", {"status": "playing"}), ("playback_changed", {"status": "paused"})
+        for before in ((("playback_state", {"status": "playing", "is_active": False}), here, paused), (here, playing, paused),
+                       (here, playing, away, here, paused), (here, playing, ("playback_changed", {"status": "buffering"}))):
+            with self.subTest(before):
+                self.guard.lost()
+                for kind, fields in before:
+                    self.event(kind, **fields)
+                    self.now += 0.2
+                self.now += 7
+                self.assertFalse(self.guard.starting())
+                self.event("playback_changed", status="playing")
+                self.now += 0.9
+                self.assertEqual(self.event("volume_changed", volume=100), 25)
+
     def test_playback_that_comes_playing_has_one_start(self):
         for first, second in ((("playback_changed", {"status": "playing"}), ("device_changed", {"is_active": True})),
                               (("device_changed", {"is_active": True}), ("playback_changed", {"status": "playing"}))):

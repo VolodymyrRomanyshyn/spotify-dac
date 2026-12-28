@@ -190,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(400, "the body ended too early")
                 length -= len(part)
                 yield part
-        except TimeoutError:
+        except (TimeoutError, socket.timeout):  # two different errors before Python 3.10
             raise ApiError(408, "This took too long. Try again.")
         finally:
             self.connection.settimeout(wait)

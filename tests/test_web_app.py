@@ -115,6 +115,12 @@ class PageTests(unittest.TestCase):
             self.assertLess(time.monotonic() - start, 3)
         self.assertEqual(self._post("/api/setup/file/look", b"x" * 900_000), 400)  # both places are free
 
+    def test_a_body_that_does_not_come_gets_an_answer(self):
+        with unittest.mock.patch.object(server, "BODY_SECONDS", 0.5), \
+                socket.create_connection(self.httpd.server_address, timeout=5) as link:
+            link.sendall(b"POST /api/setup/file/look HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 900000\r\n\r\nxx")
+            self.assertIn(b" 408 ", link.recv(65536).split(b"\r\n")[0])
+
     def _post(self, path, body):
         connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=5)
         self.addCleanup(connection.close)

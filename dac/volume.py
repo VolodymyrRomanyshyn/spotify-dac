@@ -81,7 +81,8 @@ class Level:
 
 # When playback comes to this device, Spotify sends a level of its own about 0.1 s later (56% was seen while 25% was
 # in use). When it comes paused, that level comes only with the first sound: 100% was seen 0.9 s after somebody pressed Play,
-# and 8 s after playback had come here. So the first sound begins these seconds again. Nobody chose that level now, so for START_SECONDS every other level is answered with the saved one.
+# and 8 s after playback had come here. So the first sound begins these seconds again. Nobody chose that level now, so for
+# START_SECONDS every other level is answered with the saved one.
 # Soloist does not say who changed the level: a change in the Spotify app in these seconds is undone too.
 START_SECONDS = 3
 START_TRIES = 10  # answers in one start, so two sides that disagree do not go on for ever
@@ -113,6 +114,8 @@ class StartGuard:
             self._active = active
         elif kind in ("playback_state", "playback_changed"):
             self._playing = event.get("status") == "playing"
+            if not self._playing and self.starting():
+                self._heard = False  # the "playing" before was of another device, or only for a moment: the first sound is still to come
             if self._playing and self._active and not self._heard:
                 self._heard = True
                 self._begin()

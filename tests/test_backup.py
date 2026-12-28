@@ -487,6 +487,12 @@ class BackupTests(unittest.TestCase):
         self.tool("--title", "one more")
         found = [entry["title"] for entry in json.loads(self.tool("--list", "--json"))]
         self.assertEqual(sorted(found), ["name lost"] * 7 + ["one more"])
+        for _ in range(7):  # it is repaired: later ones are counted as always, and there can be names again
+            self.tool()
+        found = [entry["title"] for entry in json.loads(self.tool("--list", "--json"))]
+        self.assertEqual(sorted(found), [""] * 5 + ["name lost"] * 7 + ["one more"])
+        titles.write_text(json.dumps({**json.loads(titles.read_text()), **{path.name: "name lost" for path in self.stored()}}))
+        self.tool("--rename", self.stored()[0].name, "--title", "found again")
 
     def test_a_rename_needs_the_title(self):
         self.tool("--title", "mine")
@@ -499,6 +505,7 @@ class BackupTests(unittest.TestCase):
         with open(self.root / "run/spotify-dac-backup.lock", "a") as backup:
             fcntl.flock(backup, fcntl.LOCK_EX)
             self.assertIn("Another backup is being saved", self.tool("--delete", self.stored()[0].name, code=3))
+            self.assertIn("Another backup is being saved", self.tool("--rename", self.stored()[0].name, "--title", "x", code=3))
         self.assertEqual(len(self.stored()), 1)
 
     def test_one_is_deleted(self):

@@ -20,6 +20,7 @@ import socket
 import ssl
 import sys
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -82,6 +83,7 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' https:; style-src 'self'; script-src 'self'",
 }
 HANDSHAKE_SECONDS = 15
+BODY_SECONDS = 60  # for a big body, all of it
 FILE_BODIES = threading.BoundedSemaphore(2)  # in the memory at the same time
 
 
@@ -174,9 +176,20 @@ class Handler(BaseHTTPRequestHandler):
                 traceback.print_exc()
 
     def _body(self, length):
-        body = self.rfile.read(length) if length else b""
+        """All of it in BODY_SECONDS: one that sends a byte now and then must not keep a place for hours."""
+        parts, end, wait = [], time.monotonic() + BODY_SECONDS, self.connection.gettimeout()
+        try:
+            while length:
+                self.connection.settimeout(max(0.01, end - time.monotonic()))
+                part = self.rfile.read1(min(length, 65536))
+                if not part:
+                    raise ApiError(400, "the body ended too early")
+                parts.append(part)
+                length -= len(part)
+        finally:
+            self.connection.settimeout(wait)
         self._unread = False
-        return body
+        return b"".join(parts)
 
     def _skip(self, length):
         """A body that is refused, without keeping it: a browser that is still sending does not read the answer. length: 0 for one that is too long."""

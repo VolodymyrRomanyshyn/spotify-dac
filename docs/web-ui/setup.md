@@ -58,7 +58,7 @@ somebody made with `sudo dac-backup`. Settings > Setup and backup lists both kin
 stay empty. A tap on a backup shows the settings in it, and which ones are others today. Of a key or a password it only says whether there is one.
 **Rename** gives it a name later, also one that the box has made. A backup with a name is never deleted by the box itself; there can be 20 of them.
 **Delete** deletes one for good, after a question. The names are in `titles.json` next to the backups. If that
-file is damaged, every backup is called "name lost" and stays, because nobody knows which ones had a name. A version from before the names does not
+file is damaged, every backup that is there then is called "name lost" and stays, because nobody knows which ones had a name. A version from before the names does not
 know them, and deletes old backups by its own count.
 
 While the box is being set up or updated, saving and deleting are refused (409): a backup would be a mixture of two states, and the
@@ -85,19 +85,21 @@ the password nobody can open the file.
 Without a password of the app everybody in the network can ask for this file, and choose its password. So the key for Spotify and the password of the
 hotspot are only in it when the app has a password: the app never shows them, and the file must not be a way around that. The page says so.
 
-A stranger could also set a password first, take the file, and remove the password again. So the box notes which secrets it had before the app got its
+A stranger could also set a password first, take the file, and remove the password again. So the box notes the secrets that it had before the app got its
 password (`/etc/spotify-dac/not-for-a-file.json`, only for root), and leaves these out as well, until somebody types them again: who does that knows them.
-The same goes for a key that "Go back" brings from a backup on the box. The page says what was left out. If the key and the password are set in the same
+It notes the values, as hashes, not the names: so a secret that comes back later, by "Go back" or after a run that failed, is still left out.
+A key that "Go back" brings from a backup on the box is noted too. The page says what was left out. If the key and the password are set in the same
 run of the setup, nothing is left out.
 
 The download asks for the password of the app once more, and the helper checks it: a phone that is signed in may be a borrowed one.
+This does not stop somebody who has taken over the web interface itself: that one sees the password when it is typed.
 
 What is in a file is not believed, whoever has made it (`dac/backup_file.py`):
 
 - only the settings in the list `SAVED` are taken, and each has to pass the same checks as an answer on a page;
 - a password of the app is only taken as the hash that the app writes, a station only as the page for stations would save it;
 - it can never say where updates come from, or which port the app has;
-- it is at most 700 KB, and is read only after the sign-in, two at a time.
+- it is at most 700 KB, and is read only after the sign-in, two at a time, each in at most 60 seconds.
 
 Before the box gives a file away it checks it in the same way, so that nobody finds out on a new card that no box takes it.
 

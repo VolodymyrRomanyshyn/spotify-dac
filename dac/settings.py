@@ -4,8 +4,10 @@ This module is the only one that reads and writes that file, for the app and for
 KEY="value" on each line, because systemd and the shell scripts read it too. Which services follow a setting is in
 setup/services.py.
 """
+import hmac
 import json
 import re
+import secrets
 import socket
 from typing import Callable, NamedTuple
 
@@ -304,39 +306,61 @@ def hotspot_password():
 
 
 def write_api_key(key):
-    write_secret(paths.API_KEY, f'SOLOIST_API_KEY="{key}"\n')
-    _was_typed("SOLOIST_API_KEY")
+    _write_typed(paths.API_KEY, "SOLOIST_API_KEY", key)
 
 
 def write_hotspot_password(password):
-    write_secret(paths.HOTSPOT, f'HOTSPOT_PASSWORD="{password}"\n')
-    _was_typed("HOTSPOT_PASSWORD")
+    _write_typed(paths.HOTSPOT, "HOTSPOT_PASSWORD", password)
 
 
-OWN_SECRETS = {"SOLOIST_API_KEY": paths.API_KEY, "HOTSPOT_PASSWORD": paths.HOTSPOT}
+def _write_typed(path, key, value):
+    with files.settings_lock():
+        write_secret(path, f'{key}="{value}"\n')
+        note_secrets(typed={key: value})
 
 
-def not_for_a_file():
-    """The secrets that were on the box before the app got its password. On an open box anybody can set a password, and must not find
-    them in a downloaded backup then. Each is free again when somebody types it: who does that knows it."""
+# ---------- the secrets that a downloaded backup leaves out ----------
+# On a box without a password of the app anybody can set one, and must not find the secrets of the owner in a downloaded backup then. So the box
+# notes each secret that was there before, and each that comes out of a backup on the box. It notes the value, as a hash: whatever is put back
+# later, and in whatever order, is still noted. Only who types that same value takes it off the list, and knows it already.
+
+def secrets_now():
+    return {"SOLOIST_API_KEY": api_key(), "HOTSPOT_PASSWORD": hotspot_password()}
+
+
+def _noted():
+    """(salt, hashes), or None when the file is damaged: then nothing is known, and every secret is left out."""
     text = files.read(paths.NOT_FOR_A_FILE)
     if text is None:
-        return set()
+        return secrets.token_hex(16), set()
     try:
-        return {key for key in json.loads(text) if key in OWN_SECRETS}
-    except (ValueError, TypeError):
-        return set(OWN_SECRETS)
+        found = json.loads(text)
+        bytes.fromhex(found["salt"])
+        return found["salt"], {str(entry) for entry in found["hashes"]}
+    except (ValueError, TypeError, KeyError):
+        return None
 
 
-def not_for_a_file_text(keys):
-    return json.dumps(sorted(keys)) + "\n" if keys else None
+def _hash(salt, key, value):
+    return hmac.new(bytes.fromhex(salt), f"{key}={value}".encode("utf-8"), "sha256").hexdigest()
 
 
-def _was_typed(key):
-    with files.settings_lock():
-        left = not_for_a_file()
-        if key in left:
-            write_secret(paths.NOT_FOR_A_FILE, not_for_a_file_text(left - {key}))
+def for_a_file(key, value):
+    """Whether a downloaded backup may have this secret. Read the secret first: the note is always there before the secret is."""
+    noted = _noted()
+    return noted is not None and _hash(noted[0], key, value) not in noted[1]
+
+
+def note_secrets(add=(), typed=()):
+    """Both {key: value}. Whoever calls this holds files.settings_lock()."""
+    noted = _noted()
+    salt, before = noted or (secrets.token_hex(16), set())
+    if noted is None:
+        add = {**secrets_now(), **dict(add)}
+    hashes = before | {_hash(salt, key, value) for key, value in dict(add).items() if value}
+    hashes -= {_hash(salt, key, value) for key, value in dict(typed).items()}
+    if noted is None or hashes != before:
+        write_secret(paths.NOT_FOR_A_FILE, json.dumps({"salt": salt, "hashes": sorted(hashes)}) + "\n")
 
 
 FOR_THE_APP = 0o640  # root writes, and the user that runs Soloist and the web interface can read

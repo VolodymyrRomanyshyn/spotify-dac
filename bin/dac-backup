@@ -232,6 +232,19 @@ def titles():
         return {path.name: LOST for path in backups(*KEEP)}
 
 
+def repair_titles():
+    """Once, before anything is added: only those that are there now may have had a title. Later ones are counted and deleted as always."""
+    path = ROOT / STORE / TITLES
+    try:
+        damaged = not all(isinstance(text, str) for text in json.loads(path.read_text(encoding="utf-8")).values())
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, AttributeError):
+        damaged = True
+    if damaged:
+        write_titles(titles())
+
+
 def refuse(text):
     """The app shows this text to its user."""
     print(text, file=sys.stderr)
@@ -242,12 +255,15 @@ def check_title(title, name=None):
     """name: of the backup that gets it, when it is there already."""
     if len(title) > MOST_LETTERS or not title.isprintable():
         sys.exit(f"A title has at most {MOST_LETTERS} letters, in one line.")
-    if title and len(titles().keys() - {name}) >= MOST_TITLES:
+    if title and len([other for other, text in titles().items() if other != name and text != LOST]) >= MOST_TITLES:
         refuse(f"There are {MOST_TITLES} backups with a name, and these are never deleted by themselves. Delete one first.")
 
 
 def set_title(name, title):
-    found = {**titles(), name: title}
+    write_titles({**titles(), name: title})
+
+
+def write_titles(found):
     new = ROOT / STORE / (TITLES + ".new")
     new.unlink(missing_ok=True)
     with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
@@ -544,7 +560,8 @@ def main():
             print(f"{path.name}  {info.st_size / 1e6:.1f} MB  {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.st_mtime))}  {given.get(path.name, '')}".rstrip())
         return
     if args.rename:
-        with take_lock("spotify-dac-backup.lock", "Another backup or restore is running, waiting for its end"):
+        with take_lock("spotify-dac-backup.lock"):
+            repair_titles()
             name, title = args.rename, args.title.strip()
             if name not in [path.name for path in backups(*KEEP)]:
                 sys.exit("There is no such backup. See: sudo dac-backup --list")
@@ -578,6 +595,7 @@ def main():
         if chosen:
             restore_command(args, *chosen)
         else:
+            repair_titles()
             title = (args.title or "").strip()
             check_title(title)
             path = make_backup(args.auto, args.before)

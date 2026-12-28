@@ -32,29 +32,31 @@ def _password(value):
 
 
 def _owner(password):
-    """The secrets go into the file, so the helper asks for the password of the app itself: a phone that is signed in may be a borrowed
-    one, and the web interface may be in the hands of somebody else."""
+    """The secrets go into the file, so the password of the app is asked for once more: a phone that is signed in may be a borrowed one.
+    Returns what is stored about it."""
     with _guesses:
-        if not auth.check_password(password, auth.settings().get("password", "")):
+        stored = auth.settings()
+        if stored.get("use_password") and not auth.check_password(password, stored.get("password", "")):
             time.sleep(1)  # slows down guessing
             raise ApiError(403, "This is not the password of the app.")
+    return stored
 
 
 def make(password, app_password=""):
     """{name, file, without}: the settings of now. file: base64. without: the secrets that the box has and the file has not. Without a password
     of the app that is all of them: everybody in the network can ask for this file, with a password that they choose. The app never shows
-    them, and this must not be a way to them. For the same reason see settings.not_for_a_file()."""
+    them, and this must not be a way to them. For the same reason some are left out later too: see settings.note_secrets()."""
     _password(password)
+    stored = _owner(app_password)  # first of all: it may take long, and what is read before it would be old
     wizard.not_while_it_works()
-    left_out = settings.not_for_a_file() if wizard.has_password() else set(settings.OWN_SECRETS)
-    if wizard.has_password():
-        _owner(app_password)
-    values, now, own = settings.current(), time.time(), {"SOLOIST_API_KEY": settings.api_key(), "HOTSPOT_PASSWORD": settings.hotspot_password()}
-    content = {"version": VERSION, "at": int(now), "settings": {key: values[key] for key in SAVED},
-               "api_key": "" if "SOLOIST_API_KEY" in left_out else own["SOLOIST_API_KEY"],
-               "hotspot_password": "" if "HOTSPOT_PASSWORD" in left_out else own["HOTSPOT_PASSWORD"],
-               "password": files.read(paths.PASSWORD), "stations": stations.load()}
-    wizard.not_while_it_works()  # one that began meanwhile may have put in other secrets than those that left_out is about
+    values, now, own = settings.current(), time.time(), settings.secrets_now()
+    text = files.read(paths.PASSWORD)
+    if auth.settings() != stored:
+        raise ApiError(409, "The password of the app has changed meanwhile. Try again.")
+    given = {key: value if stored.get("use_password") and settings.for_a_file(key, value) else "" for key, value in own.items()}
+    content = {"version": VERSION, "at": int(now), "settings": {key: values[key] for key in SAVED}, "api_key": given["SOLOIST_API_KEY"],
+               "hotspot_password": given["HOTSPOT_PASSWORD"], "password": text, "stations": stations.load()}
+    wizard.not_while_it_works()  # half of the settings may be those of a run that has begun meanwhile
     try:
         _checked(content)  # else the owner finds out on the new card that no box takes the file
     except ApiError as err:
@@ -66,7 +68,7 @@ def make(password, app_password=""):
         raise ApiError(502, str(err))
     name = re.sub(r"[^a-z0-9]+", "-", values["DEVICE_NAME"].lower()).strip("-") or "music-box"
     return {"name": f"{name}-{time.strftime('%Y-%m-%d', time.localtime(now))}.backup", "file": base64.b64encode(locked).decode("ascii"),
-            "without": sorted(key for key in left_out if own[key])}
+            "without": sorted(key for key in own if own[key] != given[key])}
 
 
 def _open(file, password):

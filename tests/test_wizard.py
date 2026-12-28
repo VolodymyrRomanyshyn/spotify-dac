@@ -50,6 +50,9 @@ class BoxFolder(unittest.TestCase):
             patch = unittest.mock.patch.object(paths, name, value)
             patch.start()
             self.addCleanup(patch.stop)
+        patch = unittest.mock.patch.object(auth, "AUTH_FILE", paths.PASSWORD)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def write(self, name, text=""):
         path = self.root / name
@@ -727,6 +730,49 @@ class FileTests(BoxFolder):
             with self.assertRaises(system.ApiError) as error:
                 backup_file.make(password)
             self.assertEqual(error.exception.status, 400)
+
+    def make_while(self, happens):
+        """A file is asked for, and something happens while the password of the app is looked at: wrong guesses can make that last."""
+        def check_password(password, stored):
+            happens()
+            return True
+        with unittest.mock.patch.object(auth, "check_password", check_password), unittest.mock.patch.object(backup_file, "_checked"), \
+                unittest.mock.patch.object(backup_file.stations, "load", list):
+            made = backup_file.make(self.PASSWORD, "x")
+        return json.loads(sealed.unseal(base64.b64decode(made["file"]), self.PASSWORD))
+
+    def test_secrets_that_come_back_while_a_file_is_asked_for(self):
+        self.write("etc/spotify-dac/web.json", json.dumps({"use_password": True, "password": HASH}))
+        self.write("etc/spotify-dac/hotspot.env", 'HOTSPOT_PASSWORD="hot-spot-1"\n')
+        settings.write_api_key("key-of-a-stranger")
+
+        def go_back():
+            settings.note_secrets({"SOLOIST_API_KEY": KEY})
+            settings.write_secret(paths.API_KEY, f'SOLOIST_API_KEY="{KEY}"\n')
+        self.assertEqual(self.make_while(lambda: None)["api_key"], "key-of-a-stranger")
+        self.assertEqual(self.make_while(go_back)["api_key"], "")
+        settings.write_api_key("key-of-a-stranger")  # that does not take the other one off the list
+        go_back()
+        found = self.make_while(lambda: None)
+        self.assertEqual((found["api_key"], found["hotspot_password"]), ("", "hot-spot-1"))
+        settings.write_api_key(KEY)  # who types it knows it
+        self.assertEqual(self.make_while(lambda: None)["api_key"], KEY)
+        with self.assertRaises(system.ApiError) as error:
+            self.make_while(lambda: self.write("etc/spotify-dac/web.json", '{"use_password": false}'))
+        self.assertEqual(error.exception.status, 409)
+
+    def test_a_damaged_list_of_the_secrets_leaves_all_out(self):
+        self.write("etc/spotify-dac/web.json", json.dumps({"use_password": True, "password": HASH}))
+        self.write("etc/spotify-dac/hotspot.env", 'HOTSPOT_PASSWORD="hot-spot-1"\n')
+        settings.write_api_key(KEY)
+        for text in ("{", "[]", "{}", '{"salt": 5, "hashes": []}'):
+            self.write("etc/spotify-dac/not-for-a-file.json", text)
+            self.assertFalse(settings.for_a_file("SOLOIST_API_KEY", KEY))
+            settings.write_api_key(KEY)
+            found = self.make_while(lambda: None)
+            self.assertEqual((found["api_key"], found["hotspot_password"]), (KEY, ""))
+        self.assertNotIn("hot-spot-1", paths.NOT_FOR_A_FILE.read_text())
+        self.assertEqual(paths.NOT_FOR_A_FILE.stat().st_mode & 0o777, 0o600)
 
     def test_openssl_does_not_get_the_key_in_its_words(self):
         """Everybody on the box can see the words of a command."""

@@ -26,7 +26,7 @@ NOT_FROM_A_BACKUP = {"SOURCE_DIR", "WEB_PORT", "DAC_SINK_PATTERN"}  # where upda
 HASH = re.compile(r"scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}")
 BACKUP = Path(__file__).resolve().parents[1] / "bin/dac-backup"
 BACKUP_SECONDS, SAVE_SECONDS = 120, 280  # the app waits 300 for the helper. A slow card, and another backup before it
-TITLE_LETTERS, MOST_TITLES, REFUSED = 40, 20, 3  # as in bin/dac-backup
+TITLE_LETTERS, MOST_TITLES, REFUSED, LOST = 40, 20, 3, "name lost"  # as in bin/dac-backup
 
 
 def has_password():
@@ -195,7 +195,7 @@ def _title_for(title, others):
     title = title.strip()
     if len(title) > TITLE_LETTERS or not title.isprintable():
         raise ApiError(400, f"A name has at most {TITLE_LETTERS} letters, in one line.")
-    if title and len([entry for entry in others if entry["title"]]) >= MOST_TITLES:
+    if title and len([entry for entry in others if entry["title"] not in ("", LOST)]) >= MOST_TITLES:
         raise ApiError(409, f"You have {MOST_TITLES} backups with a name, and these always stay. Delete one first.")
     return title
 

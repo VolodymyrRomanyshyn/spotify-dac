@@ -700,7 +700,7 @@ const backupScreen = (function () {
         setTimeout(function () { URL.revokeObjectURL(address); }, 60000);
         if (closed && made.without.length) {
           const names = made.without.map(function (key) { return key === "SOLOIST_API_KEY" ? "the key for Spotify" : "the password of the hotspot"; }).join(" and ");
-          toast("Without " + names + ": the box had it before the app had a password. Type it again in Settings, then download again.", "bad");
+          toast("Without " + names + ": it was on the box before the app had a password, or came out of a backup. Type it again in Settings, then download again.", "bad");
         }
       } });
   }
@@ -708,7 +708,10 @@ const backupScreen = (function () {
     const down = el("button", "row"), up = el("a", "row link");
     down.type = "button";
     down.append(icon("update", 24), rowText("Download a backup", "A file for a new card"), icon("chevron", 18));
-    down.addEventListener("click", download);
+    down.addEventListener("click", async function () {
+      await app.loadDevice();  // the app may have got its password after this page was opened
+      download();
+    });
     up.href = "#/setup/restore";
     up.append(icon("refresh", 24), rowText("Restore a file"), icon("chevron", 18));
     return [down, up];

@@ -104,6 +104,10 @@ def checked(items):
     return cleaned
 
 
+def as_text(cleaned):
+    return json.dumps(cleaned, ensure_ascii=False, indent=2) + "\n"
+
+
 def save(items):
     """Saves the whole list. The old file is copied to a backup first."""
     cleaned = checked(items)
@@ -111,5 +115,5 @@ def save(items):
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         shutil.copy(target, target.with_name(target.name + ".bak-" + time.strftime("%Y%m%d%H%M%S")))
-    files.write(target, json.dumps(cleaned, ensure_ascii=False, indent=2) + "\n")
+    files.write(target, as_text(cleaned))
     return cleaned

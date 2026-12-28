@@ -87,6 +87,25 @@ class PageTests(unittest.TestCase):
         self.assertFalse(json.loads(body)["ok"])
 
 
+    def test_a_big_body_only_after_the_sign_in(self):
+        """It is not kept, but read to its end: else the browser does not get the answer."""
+        kept, body, path = [], b"x" * 900_000, "/api/setup/file/look"
+        real = server.Handler._body
+        with unittest.mock.patch.object(server.auth, "settings", lambda: {"use_password": True, "password": "x"}), \
+                unittest.mock.patch.object(server.Handler, "_body", lambda handler, length: kept.append(length) or real(handler, length)):
+            self.assertEqual(self._post(path, body), 401)
+        self.assertEqual(kept, [])
+        self.assertEqual(self._post(path, body), 400)  # no password of the app: it is read, and is no JSON
+        with server.FILE_BODIES, server.FILE_BODIES:
+            self.assertEqual(self._post(path, body), 503)
+        self.assertEqual(self._post(path, body), 400)
+
+    def _post(self, path, body):
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("POST", path, body)
+        return connection.getresponse().status
+
     def test_one_connection_for_many_requests(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=5)
         self.addCleanup(connection.close)

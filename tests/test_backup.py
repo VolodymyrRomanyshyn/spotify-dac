@@ -470,14 +470,36 @@ class BackupTests(unittest.TestCase):
         titles = self.root / "var/backups/spotify-dac/titles.json"
         for text in ("{", "[]", '{"%s": 5}' % name, "null"):
             titles.write_text(text)
-            self.assertEqual(json.loads(self.tool("--list", "--json"))[0]["title"], "")
+            self.assertEqual(json.loads(self.tool("--list", "--json"))[0]["title"], "name lost")
         titles.write_text(json.dumps({name: "mine"}))
         store = titles.parent
         for number in range(19):
             (store / f"20200101-0000{number:02}.tar.gz").write_bytes(b"x")
         titles.write_text(json.dumps({path.name: "old" for path in store.glob("*.tar.gz")}))
-        self.assertIn("Delete one first", self.tool("--title", "one more", code=1))
+        self.assertIn("Delete one first", self.tool("--title", "one more", code=3))
         self.tool("--rename", name, "--title", "another title")  # it has one already
+
+    def test_damaged_titles_do_not_delete_a_backup(self):
+        for number in range(7):
+            self.tool("--title", f"number {number}")
+        titles = self.root / "var/backups/spotify-dac/titles.json"
+        titles.write_text("")
+        self.tool("--title", "one more")
+        found = [entry["title"] for entry in json.loads(self.tool("--list", "--json"))]
+        self.assertEqual(sorted(found), ["name lost"] * 7 + ["one more"])
+
+    def test_a_rename_needs_the_title(self):
+        self.tool("--title", "mine")
+        self.tool("--rename", self.stored()[0].name, code=2)
+        self.assertEqual(json.loads(self.tool("--list", "--json"))[0]["title"], "mine")
+
+    def test_a_delete_does_not_wait_with_the_lock_of_the_setup(self):
+        """As long as it holds that lock, the box says that it is being updated."""
+        self.tool()
+        with open(self.root / "run/spotify-dac-backup.lock", "a") as backup:
+            fcntl.flock(backup, fcntl.LOCK_EX)
+            self.assertIn("Another backup is being saved", self.tool("--delete", self.stored()[0].name, code=3))
+        self.assertEqual(len(self.stored()), 1)
 
     def test_one_is_deleted(self):
         self.tool()
@@ -494,7 +516,7 @@ class BackupTests(unittest.TestCase):
         name, store = self.stored()[0].name, self.root / "var/backups/spotify-dac"
         for file in (".unfinished", ".restoring"):
             (store / file).write_text(name)
-            self.assertIn("still needs this backup", self.tool("--delete", name, code=1))
+            self.assertIn("still needs this backup", self.tool("--delete", name, code=3))
             self.assertTrue((store / name).exists())
             (store / file).unlink()
 

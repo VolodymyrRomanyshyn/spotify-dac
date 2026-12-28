@@ -45,6 +45,8 @@ class Box:
         # "setup": the setup page of the app has started this. "restore": it goes back to saved settings. None: something else
         self.kind = None
         self.password_file = None  # the whole web.json, from a backup
+        self.stations = None       # the whole list, from a downloaded backup
+        self.typed = True          # False: the secrets come from a backup on the box, and who asks for that need not know them
 
     def set_answers(self, given):
         self.answers = {key: value for key, value in given.items() if key in settings.ANSWERS}
@@ -278,13 +280,19 @@ def failed_early(box, run, reason):
 
 
 def undo_settings(box, undo):
-    """Puts back the settings, the API key and the boot settings that this run has changed."""
+    """Puts back the settings, the secrets, the stations and the boot settings that this run has changed."""
     if undo.get("settings"):
         with files.settings_lock():
             settings.write(undo["settings"])
     box.given = {}
     for name, text in undo.get("secrets", {}).items():
         settings.write_secret(paths.CONF / name, text)
+    listed = undo.get("stations")
+    if listed and files.read(paths.STATIONS) == listed["new"]:  # else somebody has changed the list since
+        if listed["old"] is None:
+            files.remove(paths.STATIONS)
+        else:
+            files.write(paths.STATIONS, listed["old"])
     if undo.get("boot") and files.read(paths.boot_config()) != undo["boot"]:
         BootConfig.write(undo["boot"])
         box.reboot = undo["boot_id"] != record.boot_id()  # after a power cut the box has started with the new ones

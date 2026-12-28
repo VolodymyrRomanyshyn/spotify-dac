@@ -4,6 +4,7 @@ This module is the only one that reads and writes that file, for the app and for
 KEY="value" on each line, because systemd and the shell scripts read it too. Which services follow a setting is in
 setup/services.py.
 """
+import json
 import re
 import socket
 from typing import Callable, NamedTuple
@@ -304,10 +305,38 @@ def hotspot_password():
 
 def write_api_key(key):
     write_secret(paths.API_KEY, f'SOLOIST_API_KEY="{key}"\n')
+    _was_typed("SOLOIST_API_KEY")
 
 
 def write_hotspot_password(password):
     write_secret(paths.HOTSPOT, f'HOTSPOT_PASSWORD="{password}"\n')
+    _was_typed("HOTSPOT_PASSWORD")
+
+
+OWN_SECRETS = {"SOLOIST_API_KEY": paths.API_KEY, "HOTSPOT_PASSWORD": paths.HOTSPOT}
+
+
+def not_for_a_file():
+    """The secrets that were on the box before the app got its password. On an open box anybody can set a password, and must not find
+    them in a downloaded backup then. Each is free again when somebody types it: who does that knows it."""
+    text = files.read(paths.NOT_FOR_A_FILE)
+    if text is None:
+        return set()
+    try:
+        return {key for key in json.loads(text) if key in OWN_SECRETS}
+    except (ValueError, TypeError):
+        return set(OWN_SECRETS)
+
+
+def not_for_a_file_text(keys):
+    return json.dumps(sorted(keys)) + "\n" if keys else None
+
+
+def _was_typed(key):
+    with files.settings_lock():
+        left = not_for_a_file()
+        if key in left:
+            write_secret(paths.NOT_FOR_A_FILE, not_for_a_file_text(left - {key}))
 
 
 FOR_THE_APP = 0o640  # root writes, and the user that runs Soloist and the web interface can read

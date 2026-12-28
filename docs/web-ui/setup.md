@@ -57,7 +57,8 @@ somebody made with `sudo dac-backup`. Settings > Setup and backup lists both kin
 **Save a backup now** does the same as `sudo dac-backup`, without the setup and without a restart, and asks for a name, such as "sound card e30". It may
 stay empty. A tap on a backup shows the settings in it, and which ones are others today. Of a key or a password it only says whether there is one.
 **Rename** gives it a name later, also one that the box has made. A backup with a name is never deleted by the box itself; there can be 20 of them.
-**Delete** deletes one for good, after a question. The names are in `titles.json` next to the backups. A version from before the names does not
+**Delete** deletes one for good, after a question. The names are in `titles.json` next to the backups. If that
+file is damaged, every backup is called "name lost" and stays, because nobody knows which ones had a name. A version from before the names does not
 know them, and deletes old backups by its own count.
 
 While the box is being set up or updated, saving and deleting are refused (409): a backup would be a mixture of two states, and the
@@ -83,17 +84,25 @@ the password nobody can open the file.
 
 Without a password of the app everybody in the network can ask for this file, and choose its password. So the key for Spotify and the password of the
 hotspot are only in it when the app has a password: the app never shows them, and the file must not be a way around that. The page says so.
-One way stays: on a box without a password a stranger can set one first, and then has a box with a password. The owner is locked out by that, and notices it.
+
+A stranger could also set a password first, take the file, and remove the password again. So the box notes which secrets it had before the app got its
+password (`/etc/spotify-dac/not-for-a-file.json`, only for root), and leaves these out as well, until somebody types them again: who does that knows them.
+The same goes for a key that "Go back" brings from a backup on the box. The page says what was left out. If the key and the password are set in the same
+run of the setup, nothing is left out.
+
+The download asks for the password of the app once more, and the helper checks it: a phone that is signed in may be a borrowed one.
 
 What is in a file is not believed, whoever has made it (`dac/backup_file.py`):
 
 - only the settings in the list `SAVED` are taken, and each has to pass the same checks as an answer on a page;
 - a password of the app is only taken as the hash that the app writes, a station only as the page for stations would save it;
 - it can never say where updates come from, or which port the app has;
-- it is at most 700 KB, and is opened only after the sign-in, one at a time.
+- it is at most 700 KB, and is read only after the sign-in, two at a time.
+
+Before the box gives a file away it checks it in the same way, so that nobody finds out on a new card that no box takes it.
 
 The page first shows what is in the file, without the secrets. The rest is a run like "Go back", with a backup first. The list of stations is replaced;
-it comes back when the run fails. The old list also stays next to it, as after every change of the stations.
+the old one is in that backup, and comes back when the run fails or the power goes.
 
 ## Security
 
@@ -132,7 +141,7 @@ network could stand in between. This is the same for the whole app.
 | `POST /api/setup/backups/save` | `{title}` makes a backup now; answers with the new list |
 | `POST /api/setup/backups/look` | `{name}`: the settings in it, without the secrets |
 | `POST /api/setup/backups/rename` | `{name, title}`; answers with the new list |
-| `POST /api/setup/file` | `{password}`: `{name, file}`, the file as base64 |
-| `POST /api/setup/file/look` | `{file, password}`: what is in it, without the secrets |
+| `POST /api/setup/file` | `{password, app_password}`: `{name, file, without}`, the file as base64, and the secrets that are left out of it |
+| `POST /api/setup/file/look` | `{file, password}`: what is in it, without the secrets; `missing`: those that it needs and has not |
 | `POST /api/setup/file/restore` | `{file, password, mark, confirm: true}` starts the run |
 | `POST /api/setup/backups/delete` | `{name, confirm: true}` deletes one; answers with the new list |

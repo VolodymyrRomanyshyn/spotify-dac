@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import unittest.mock
@@ -19,6 +20,7 @@ os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 import fakes  # noqa: E402
 import test_setup  # noqa: E402
 from dac import backup_file, paths, sealed, settings, soundcard, system, wizard  # noqa: E402
+from dac.api import auth  # noqa: E402
 from dac.setup import steps  # noqa: E402
 from test_live_page import ENGINE  # noqa: E402
 
@@ -504,6 +506,7 @@ class SetupPage(test_setup.FakeBox):
     # ---------- the file for a new card ----------
 
     def test_a_new_card_becomes_the_old_box(self):
+        HASH = auth.hash_password("of the owner")
         web, mine = self.root / "etc/spotify-dac/web.json", [{"id": "mine", "name": "Mine", "url": "http://example.com/a", "genre": "", "logo": "", "fallback": []}]
         stations_file = self.root / paths.STATIONS.relative_to(paths.ROOT)
         fresh = self.config()
@@ -513,7 +516,7 @@ class SetupPage(test_setup.FakeBox):
         web.write_text(json.dumps({"use_password": True, "password": HASH}) + "\n")
         stations_file.parent.mkdir(parents=True, exist_ok=True)
         stations_file.write_text(json.dumps(mine))
-        made = self.ask("file_make", "open sesame")
+        made = self.ask("file_make", "open sesame", "of the owner")
         self.assertRegex(made["name"], r"^kitchen-\d{4}-\d\d-\d\d\.backup$")
         for secret in (KEY, HASH, "very secret 1", "Kitchen"):
             self.assertNotIn(secret.encode(), base64.b64decode(made["file"]))
@@ -565,6 +568,103 @@ class SetupPage(test_setup.FakeBox):
             self.assertEqual(self.ask("file_restore", made, "open sesame", self.mark()), {"started": True})
             self.dac("setup", ok=False)
             self.assertEqual(stations_file.read_text() if stations_file.exists() else None, before)
+
+
+    # ---- the secrets of a box that was open ----
+
+    SECRETS = {"HOTSPOT_ENABLED": "yes", "HOTSPOT_PASSWORD": "very secret 1", "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY}
+    BOTH = ["HOTSPOT_PASSWORD", "SOLOIST_API_KEY"]
+
+    def start_file(self, **content):
+        """Starts to restore a file that somebody has made on their own."""
+        file = json.dumps({"version": 1, "at": 1, "settings": {}, "stations": [], **content}).encode()
+        self.assertEqual(self.ask("file_restore", base64.b64encode(sealed.seal(file, "open sesame")).decode(), "open sesame", self.mark()), {"started": True})
+
+    def close(self, password):
+        """Sets a password of the app as a stranger can do it. This Python may have no scrypt for "dac setup"."""
+        self.start_file(password=json.dumps({"use_password": True, "password": auth.hash_password(password)}))
+        self.dac("setup")
+
+    def in_a_file(self, app_password):
+        made = self.ask("file_make", "open sesame", app_password)
+        content = json.loads(sealed.unseal(base64.b64decode(made["file"]), "open sesame"))
+        return content["api_key"], content["hotspot_password"], made["without"]
+
+    def test_a_stranger_cannot_close_the_box_to_get_its_secrets(self):
+        self.set_up(self.SECRETS)
+        self.close("of a stranger")
+        self.assertEqual(self.in_a_file("of a stranger"), ("", "", self.BOTH))
+        # a run that types another key and fails: the old one is back, and still left out
+        (self.root / "opt/spotify-dac/current/bin/BROKEN").write_text("nespi-fan\n")
+        self.set_up({"SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": "another-key-5678", "FAN_ENABLED": "yes"}, ok=False)
+        (self.root / "opt/spotify-dac/current/bin/BROKEN").unlink()
+        self.assertIn(KEY, (self.root / "etc/spotify-dac/soloist.env").read_text())
+        self.assertEqual(self.in_a_file("of a stranger"), ("", "", self.BOTH))
+        # the owner types the same key again
+        self.set_up({"SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY})
+        self.assertEqual(self.in_a_file("of a stranger"), (KEY, "", ["HOTSPOT_PASSWORD"]))
+
+    def test_an_older_key_out_of_a_backup_is_left_out_too(self):
+        self.set_up(self.SECRETS)
+        name = self.ask("save", "")["backups"][0]["name"]
+        self.set_up({"SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": "another-key-5678"})
+        self.close("of a stranger")
+        self.set_up({"SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": "key-of-a-stranger"})
+        self.assertEqual(self.in_a_file("of a stranger"), ("key-of-a-stranger", "", ["HOTSPOT_PASSWORD"]))
+        saved = self.root / "etc/spotify-dac/web.json"
+        text = saved.read_text()
+        self.assertEqual(self.ask("go_back", name), {"started": True})
+        self.dac("setup")
+        self.assertIn(KEY, (self.root / "etc/spotify-dac/soloist.env").read_text())
+        saved.write_text(text)  # the backup had no password: closed again, in whatever way
+        self.assertEqual(self.in_a_file("of a stranger"), ("", "", self.BOTH))
+
+    def test_the_file_needs_the_password_of_the_app(self):
+        self.close("of the owner")
+        for wrong in ("", "another one"):
+            self.assertEqual(self.ask("file_make", "open sesame", wrong)["status"], 403)
+
+    # ---- the stations of a file ----
+
+    LISTS = [[{"id": name, "name": name, "url": f"http://example.com/{name}", "genre": "", "logo": "", "fallback": []}] for name in ("mine", "new")]
+
+    def stations_of_a_file(self):
+        """The box has the station "mine", and starts to restore a file that differs only in its station "new"."""
+        file, (mine, new) = self.root / paths.STATIONS.relative_to(paths.ROOT), self.LISTS
+        file.write_text(json.dumps(new))
+        made = self.ask("file_make", "open sesame")["file"]
+        file.write_text(json.dumps(mine))
+        self.assertEqual(self.ask("file_restore", made, "open sesame", self.mark()), {"started": True})
+        return file
+
+    def test_the_backup_before_a_file_has_the_old_stations(self):
+        file = self.stations_of_a_file()
+        self.dac("setup")
+        self.assertEqual(json.loads(file.read_text()), self.LISTS[1])
+        newest = max((self.root / "var/backups/spotify-dac").glob("*-auto.tar.gz"))
+        with tarfile.open(newest) as tar:
+            self.assertEqual(json.load(tar.extractfile("etc/spotify-dac/radio.json")), self.LISTS[0])
+
+    def test_a_power_cut_puts_the_stations_back(self):
+        for later in (None, [{**self.LISTS[0][0], "id": "later"}]):  # what another phone has saved meanwhile stays
+            (self.fake / "cut").write_text("dac-update\n")
+            file = self.root / paths.STATIONS.relative_to(paths.ROOT)
+            file.write_text(json.dumps(self.LISTS[0]))
+            self.start_file(settings={"SPOTIFY_ENABLED": "yes"}, api_key=KEY, stations=self.LISTS[1])  # Soloist is downloaded after the settings
+            self.dac("setup", ok=False)
+            self.assertEqual(json.loads(file.read_text()), self.LISTS[1])
+            if later:
+                file.write_text(json.dumps(later))
+            self.boot()
+            self.assertIn("as it was before", self.ask("look")["run"]["reason"])
+            self.assertEqual(json.loads(file.read_text()), later or self.LISTS[0])
+
+    def test_no_file_that_no_box_would_take(self):
+        file = self.root / paths.STATIONS.relative_to(paths.ROOT)
+        file.write_text(json.dumps([{**self.LISTS[0][0], "name": "x" * 61}]))
+        refused = self.ask("file_make", "open sesame")
+        self.assertEqual((refused["status"], refused["error"]),
+                         (409, "The box cannot make a file that works: station 'mine': name must be 1-60 characters"))
 
 
 @unittest.skipIf(paths.ROOT == Path("/"), "only without a real box")
@@ -635,12 +735,14 @@ class FileTests(BoxFolder):
         def run(command, **more):
             seen.append((command, more))
             return real(command, **more)
-        with unittest.mock.patch.object(sealed.subprocess, "run", run):
+        keys = bytes(range(32)), bytes(range(32, 64))
+        with unittest.mock.patch.object(sealed.subprocess, "run", run), unittest.mock.patch.object(sealed, "_keys", lambda *_: keys):
             sealed.seal(b"content", self.PASSWORD)
-        key, _ = sealed._keys(self.PASSWORD, b"x" * 16)
         self.assertEqual(len(seen), 2)  # locks it, and looks whether it opens again
-        self.assertNotIn(self.PASSWORD, " ".join(seen[0][0]))
-        self.assertRegex(" ".join(seen[0][0]), r"-pass fd:\d+$")
+        for command, more in seen:
+            for secret in (self.PASSWORD, keys[0].hex(), keys[1].hex()):
+                self.assertNotIn(secret, " ".join(map(str, command)) + str(more.get("env")))
+            self.assertRegex(" ".join(command), r"-pass fd:\d+$")
 
 
 class PageScriptTests(unittest.TestCase):

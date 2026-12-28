@@ -4,7 +4,7 @@ import shutil
 import sys
 import time
 
-from .. import files, paths, settings, updater
+from .. import files, paths, settings, stations, updater
 from ..api import auth
 from . import record, services, source, versions
 from .engine import SetupError, Step
@@ -157,6 +157,10 @@ class Settings(Step):
             todo.append("write the hotspot password")
         if self.password_text(box) is not None:
             todo.append("write the setting of the web password")
+        if self.left_out(box) != settings.not_for_a_file():
+            todo.append("write which secrets a downloaded backup leaves out")
+        if self.stations_text(box) not in (None, files.read(paths.STATIONS)):
+            todo.append("replace the list of stations")
         if not (paths.CERTIFICATE.exists() and paths.CERTIFICATE_KEY.exists()):
             todo.append("make a certificate")
         if settings.closed_to_the_app():
@@ -188,7 +192,28 @@ class Settings(Step):
             return json.dumps({"use_password": True, "password": auth.hash_password(password)}) + "\n"
         return None
 
+    @classmethod
+    def left_out(cls, box):
+        """What settings.not_for_a_file() is to say after this run."""
+        given = {key for key in settings.OWN_SECRETS if box.answers.get(key)}
+        now = {"SOLOIST_API_KEY": box.old_key, "HOTSPOT_PASSWORD": settings.hotspot_password()}
+        left = settings.not_for_a_file()
+        if box.typed:
+            left -= given
+        else:
+            left |= {key for key in given if box.answers[key] != now[key]}
+        text = cls.password_text(box)
+        if text and json.loads(text)["use_password"] and not auth.settings().get("use_password"):  # the box was open until now
+            left |= {key for key, value in now.items() if value} - (given if box.typed else set())
+        return left
+
+    @staticmethod
+    def stations_text(box):
+        """What the list of stations is to be; None when it stays."""
+        return None if box.stations is None else stations.as_text(box.stations)
+
     def do(self, box):
+        left_out = self.left_out(box)  # it compares with what is still there now
         with files.settings_lock():  # the app may save a setting at any moment
             old, new = settings.stored(), box.values
             box.changed_settings = {key for key, value in new.items() if old.get(key) != value} if old else set(new)
@@ -202,12 +227,19 @@ class Settings(Step):
             box.changed_settings.add("SOLOIST_API_KEY")
         if self.hotspot_text(box) not in (None, files.read(paths.HOTSPOT)):
             self.write_secret(box, paths.HOTSPOT, self.hotspot_text(box))
+        if left_out != settings.not_for_a_file():
+            self.write_secret(box, paths.NOT_FOR_A_FILE, settings.not_for_a_file_text(left_out))
         password = self.password_text(box)
-        if password is not None:
+        if password is not None:  # after the line before: from now on somebody may ask for a file with the secrets
             self.write_secret(box, paths.PASSWORD, password)
         if not (paths.CERTIFICATE.exists() and paths.CERTIFICATE_KEY.exists()):
             self.make_certificate(box)
         settings.open_to_the_app()
+        text, old = self.stations_text(box), files.read(paths.STATIONS)
+        if text not in (None, old):
+            if box.was_installed:
+                box.remember(stations={"old": old, "new": text})
+            stations.save(box.stations)
         if not paths.STATIONS.exists():
             files.write(paths.STATIONS, (box.origin / "radio/stations.default.json").read_bytes())
         if box.was_installed and box.changed_settings - {"SOURCE_DIR"}:

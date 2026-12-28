@@ -100,8 +100,8 @@ def post_backup_delete(req):
 
 
 def post_file(req):
-    """The settings of now as a file that only its password opens."""
-    return 200, helper.call("file_make", password=req.json().get("password"))
+    """The settings of now as a file that only its password opens. app_password: when the app has one."""
+    return 200, helper.call("file_make", password=req.json().get("password"), app_password=req.json().get("app_password", ""))
 
 
 def post_file_look(req):

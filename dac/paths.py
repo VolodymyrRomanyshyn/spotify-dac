@@ -15,6 +15,7 @@ API_KEY = CONF / "soloist.env"
 HOTSPOT = CONF / "hotspot.env"
 PASSWORD = CONF / "web.json"
 STATIONS = CONF / "radio.json"
+NOT_FOR_A_FILE = CONF / "not-for-a-file.json"  # the secrets that a downloaded backup leaves out; see settings.not_for_a_file()
 CERTIFICATE, CERTIFICATE_KEY = CONF / "web/cert.pem", CONF / "web/key.pem"
 
 STATE = real("/var/lib/spotify-dac")

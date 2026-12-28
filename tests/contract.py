@@ -129,9 +129,9 @@ CHANGES = [  # the mark "now" stands for the one of GET /api/setup
     ("POST", "/api/setup/backups/rename", {"name": "20270110-120000-auto.tar.gz", "title": "first"}, 200, SAVED),
     ("POST", "/api/setup/backups/delete", {"name": "20270110-120000-auto.tar.gz", "confirm": True}, 200, SAVED),
     # the file "now" stands for the one of POST /api/setup/file
-    ("POST", "/api/setup/file", {"password": "long enough"}, 200, {"name": str, "file": str}),
+    ("POST", "/api/setup/file", {"password": "long enough"}, 200, {"name": str, "file": str, "without": list}),
     ("POST", "/api/setup/file/look", {"file": "now", "password": "long enough"}, 200, {
-        "at": int, "answers": SETUP_ANSWERS, "card": str, "password": (bool, None), "api_key_set": bool, "hotspot_password_set": bool, "stations": int}),
+        "at": int, "answers": SETUP_ANSWERS, "card": str, "password": (bool, None), "api_key_set": bool, "hotspot_password_set": bool, "stations": int, "missing": list}),
     ("POST", "/api/setup/file/restore", {"file": "now", "password": "long enough", "mark": "now", "confirm": True}, 202, {"started": bool}),
     ("POST", "/api/code/update", {"confirm": True}, 202, {"started": bool}),
     ("POST", "/api/code/rollback", {"confirm": True}, 202, {"started": bool}),

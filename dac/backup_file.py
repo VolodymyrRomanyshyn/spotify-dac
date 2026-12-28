@@ -11,6 +11,7 @@ import threading
 import time
 
 from . import files, paths, sealed, settings, soundcard, stations, wizard
+from .api import auth
 from .setup.box import Box
 from .settings import SettingError
 from .system import ApiError
@@ -20,30 +21,52 @@ SAVED = (*wizard.KEYS, "UPDATE_TRIGGER", "DEFAULT_VOLUME", "SOLOIST_UPDATE_AFTER
 PASSWORD_LENGTHS = range(8, 201)
 VERSION = 1
 FOREIGN = "This file cannot be used"
+_guesses = threading.Lock()
 _opens = threading.Lock()  # one at a time: each takes the box half a second and 32 MB
 
 
 def _password(value):
     if len(value) not in PASSWORD_LENGTHS:
-        raise ApiError(400, f"Use at least {PASSWORD_LENGTHS[0]} characters for the password of the file.")
+        raise ApiError(400, f"The password of the file has {PASSWORD_LENGTHS[0]} to {PASSWORD_LENGTHS[-1]} characters.")
     return value
 
 
-def make(password):
-    """{name, file}: the settings of now. file: base64. Without a password of the app everybody in the network can ask for this file, with
-    a password that they choose. So the secrets are left out then: the app never shows them, and this must not be a way to them."""
+def _owner(password):
+    """The secrets go into the file, so the helper asks for the password of the app itself: a phone that is signed in may be a borrowed
+    one, and the web interface may be in the hands of somebody else."""
+    with _guesses:
+        if not auth.check_password(password, auth.settings().get("password", "")):
+            time.sleep(1)  # slows down guessing
+            raise ApiError(403, "This is not the password of the app.")
+
+
+def make(password, app_password=""):
+    """{name, file, without}: the settings of now. file: base64. without: the secrets that the box has and the file has not. Without a password
+    of the app that is all of them: everybody in the network can ask for this file, with a password that they choose. The app never shows
+    them, and this must not be a way to them. For the same reason see settings.not_for_a_file()."""
     _password(password)
     wizard.not_while_it_works()
-    values, now, closed = settings.current(), time.time(), wizard.has_password()
-    content = {"version": VERSION, "at": int(now), "settings": {key: values[key] for key in SAVED}, "api_key": settings.api_key() if closed else "",
-               "hotspot_password": settings.hotspot_password() if closed else "", "password": files.read(paths.PASSWORD), "stations": stations.load()}
+    left_out = settings.not_for_a_file() if wizard.has_password() else set(settings.OWN_SECRETS)
+    if wizard.has_password():
+        _owner(app_password)
+    values, now, own = settings.current(), time.time(), {"SOLOIST_API_KEY": settings.api_key(), "HOTSPOT_PASSWORD": settings.hotspot_password()}
+    content = {"version": VERSION, "at": int(now), "settings": {key: values[key] for key in SAVED},
+               "api_key": "" if "SOLOIST_API_KEY" in left_out else own["SOLOIST_API_KEY"],
+               "hotspot_password": "" if "HOTSPOT_PASSWORD" in left_out else own["HOTSPOT_PASSWORD"],
+               "password": files.read(paths.PASSWORD), "stations": stations.load()}
+    wizard.not_while_it_works()  # one that began meanwhile may have put in other secrets than those that left_out is about
+    try:
+        _checked(content)  # else the owner finds out on the new card that no box takes the file
+    except ApiError as err:
+        raise ApiError(409, err.message.replace(FOREIGN, "The box cannot make a file that works"))
     try:
         with _opens:
             locked = sealed.seal(json.dumps(content).encode("utf-8"), password)
     except sealed.SealedError as err:
         raise ApiError(502, str(err))
     name = re.sub(r"[^a-z0-9]+", "-", values["DEVICE_NAME"].lower()).strip("-") or "music-box"
-    return {"name": f"{name}-{time.strftime('%Y-%m-%d', time.localtime(now))}.backup", "file": base64.b64encode(locked).decode("ascii")}
+    return {"name": f"{name}-{time.strftime('%Y-%m-%d', time.localtime(now))}.backup", "file": base64.b64encode(locked).decode("ascii"),
+            "without": sorted(key for key in left_out if own[key])}
 
 
 def _open(file, password):
@@ -107,10 +130,14 @@ def look(file, password):
     asked = _checked(content)
     given = asked["answers"]
     values = {**settings.current(), **given}  # what is not in it stays as it is
+    # what is asked for in the file, and is neither in it nor here
+    missing = [key for key, there in (("SOLOIST_API_KEY", values["SPOTIFY_ENABLED"] != "yes" or settings.api_key() or "SOLOIST_API_KEY" in given),
+                                      ("HOTSPOT_PASSWORD", content["settings"].get("HOTSPOT_ENABLED") == values["HOTSPOT_ENABLED"])) if not there]
     at = content.get("at")
     return {"at": at if isinstance(at, int) and 0 < at < 2 ** 33 else 0, "answers": {key: values[key] for key in wizard.KEYS}, "card": soundcard.of(values),
             "password": json.loads(asked["password"])["use_password"] if "password" in asked else None,
-            "api_key_set": "SOLOIST_API_KEY" in given, "hotspot_password_set": "HOTSPOT_PASSWORD" in given, "stations": len(asked["stations"])}
+            "api_key_set": "SOLOIST_API_KEY" in given, "hotspot_password_set": "HOTSPOT_PASSWORD" in given, "stations": len(asked["stations"]),
+            "missing": missing}
 
 
 def restore(file, password, seen):

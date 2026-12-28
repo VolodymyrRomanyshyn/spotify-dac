@@ -94,8 +94,8 @@ def backup_look(name):
     return wizard.look_into(text(name, "The name of the backup"))
 
 
-def file_make(password):
-    return backup_file.make(text(password, "The password of the file"))
+def file_make(password, app_password=""):
+    return backup_file.make(text(password, "The password of the file"), text(app_password, "The password of the app"))
 
 
 def file_look(file, password):

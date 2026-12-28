@@ -25,8 +25,8 @@ PASSWORD_LENGTH = 8
 NOT_FROM_A_BACKUP = {"SOURCE_DIR", "WEB_PORT", "DAC_SINK_PATTERN"}  # where updates come from, and the address of the open page
 HASH = re.compile(r"scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}")
 BACKUP = Path(__file__).resolve().parents[1] / "bin/dac-backup"
-BACKUP_SECONDS = 120
-TITLE_LETTERS, MOST_TITLES = 40, 20  # as in bin/dac-backup
+BACKUP_SECONDS, SAVE_SECONDS = 120, 280  # the app waits 300 for the helper. A slow card, and another backup before it
+TITLE_LETTERS, MOST_TITLES, REFUSED = 40, 20, 3  # as in bin/dac-backup
 
 
 def has_password():
@@ -159,8 +159,10 @@ def done():
 
 # ---------- the backups ----------
 
-def _backup(*args, failed="The backups cannot be read. See: sudo dac-backup --list"):
-    code, out, err = run([sys.executable, "-B", str(BACKUP), *args], timeout=BACKUP_SECONDS)
+def _backup(*args, failed="The backups cannot be read. See: sudo dac-backup --list", timeout=BACKUP_SECONDS):
+    code, out, err = run([sys.executable, "-B", str(BACKUP), *args], timeout=timeout)
+    if code == REFUSED:
+        raise ApiError(409, err.strip().splitlines()[-1])
     if code != 0:
         print(f"setup: dac-backup: {err.strip()}", flush=True)  # what it prints may be a password: only its errors
         raise ApiError(502, failed)
@@ -202,7 +204,8 @@ def save(title):
     """A backup of a person, as "sudo dac-backup" makes it: of everything, not only of the settings. One with a title is never deleted
     by itself."""
     not_while_it_works()
-    _backup("--title=" + _title_for(title, _saved()), failed="The backup did not work. Check the free disk space of the box.")
+    _backup("--title=" + _title_for(title, _saved()), timeout=SAVE_SECONDS,
+            failed="The backup did not work. Check the free disk space of the box.")
     return backups()
 
 
@@ -215,7 +218,7 @@ def rename(name, title):
 def delete(name):
     _known(name)
     not_while_it_works()
-    _backup("--delete", name, failed="This backup was not deleted. The box may still need it: restart the box and try again.")
+    _backup("--delete", name, failed="This backup was not deleted. Restart the box and try again.")
     return backups()
 
 
@@ -260,7 +263,7 @@ def go_back(name):
         value = settings.parse(found.get(file, "")).get(key)
         if value:  # one that came later stays
             given[key] = value
-    asked = {"answers": given}
+    asked = {"answers": given, "from_the_box": True}
     if "web.json" in found:
         asked["password"] = password_of(found["web.json"])
     try:

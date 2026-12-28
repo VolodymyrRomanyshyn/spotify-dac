@@ -9,7 +9,7 @@ const setupScreen = (function () {
   const POLL_MS = 1500, ANSWER_MS = 8000;
   const CARD_MS = 25000;          // a sound card is there a moment after the box
   const KEEP_MS = 3600000;        // how long the answers of a second setup are kept
-  const FILE_BYTES = 700 * 1024;  // as in dac/sealed.py
+  const FILE_BYTES = 700 * 1024, FILE_MS = 45000;  // the size as in dac/sealed.py
   const LOST_MS = 300000;         // a box that restarts is back long before
   // the ids are those of dac/soundcard.py
   const CARDS = [
@@ -219,7 +219,7 @@ const setupScreen = (function () {
           const mine = turn, chosen = file.input.files[0];
           if (!chosen) throw new Error("Choose the file first.");
           if (chosen.size > FILE_BYTES) throw new Error("This is not a backup of a music box");
-          const data = await read(chosen), found = await api("/api/setup/file/look", { body: { file: data, password: one.input.value }, timeout: ANSWER_MS });
+          const data = await read(chosen), found = await api("/api/setup/file/look", { body: { file: data, password: one.input.value }, timeout: FILE_MS });
           const now = await api("/api/setup", { timeout: ANSWER_MS });
           if (mine !== turn) return;
           info = now;
@@ -236,9 +236,18 @@ const setupScreen = (function () {
         const row = el("div", "row");
         row.append(rowText(line[0], line[2]), el("span", "row-value", line[1]));
         return row;
-      }), (found.answers.SPOTIFY_ENABLED === "yes" && !found.api_key_set && !info.api_key_set ? "The key for Spotify is not in the file. Add it later in Settings, Sources. " : "Keys and passwords in the file come back too. ") + "The Wi-Fi stays as it is now." + (isNew ? "" : " Your list of stations is replaced."))],
+      }), (found.api_key_set || found.hotspot_password_set || found.password ? "Keys and passwords in the file come back too. " : "") +
+        (found.missing.includes("SOLOIST_API_KEY") ? "The key for Spotify is not in the file. Add it later in Settings, Sources. " : "") +
+        (found.missing.includes("HOTSPOT_PASSWORD") ? "The hotspot stays off, because its password is not in the file. " : "") + "The Wi-Fi stays as it is now." + (isNew ? "" : " Your list of stations is replaced."))],
       next: restart ? "Restore and restart" : "Restore", async onNext() {
-        await api("/api/setup/file/restore", { body: { file: backup.file, password: backup.password, mark: info.mark, confirm: true }, timeout: ANSWER_MS });
+        const mine = turn;
+        try {
+          await api("/api/setup/file/restore", { body: { file: backup.file, password: backup.password, mark: info.mark, confirm: true }, timeout: FILE_MS });
+        } catch (err) {  // it may have begun, and only the answer was lost
+          const now = await api("/api/setup", { timeout: ANSWER_MS }).catch(function () { return null; });
+          if (!now || !now.run || now.run.kind !== "restore" || now.run.state !== "running") throw err;
+        }
+        if (mine !== turn) return;
         backup = null;
         store.set(DRAFT, JSON.stringify({ state: info.state, mark: info.mark, at: Date.now(), step: "work", restart }));  // the answers of before are of no use now
         goTo("work");
@@ -566,6 +575,7 @@ const setupScreen = (function () {
     shown = null;
     info = answers = null;
     secrets = {};
+    backup = null;
     trail = [];
     page.replaceChildren();
     if (app.device) theme.setAccent(app.device.accent_light, app.device.accent_dark);
@@ -666,7 +676,7 @@ const backupScreen = (function () {
     line.addEventListener("click", function () {
       const name = field("Name", { maxlength: 40, autocomplete: "off", placeholder: "sound card e30" }, "You can leave this empty. A backup with a name stays until you delete it.");
       openForm({ title: "Save a backup", fields: [name], busyText: "Saving ...", async save() {
-        list(await api("/api/setup/backups/save", { body: { title: name.input.value }, timeout: 180000 }));
+        list(await api("/api/setup/backups/save", { body: { title: name.input.value }, timeout: 300000 }));
         toast("Saved");
       } });
     });
@@ -674,12 +684,13 @@ const backupScreen = (function () {
   }
   function download() {
     const one = field("Password for the file", { type: "password", autocomplete: "new-password", maxlength: 200 }, "At least 8 characters. Without it nobody can open the file, not even you.");
-    openForm({ title: "Download", saveLabel: "Download", busyText: "The box locks the file ...", fields: [one, showPassword([one])],
-      note: (app.device && app.device.password ? "The file has your settings, stations, passwords and the key for Spotify in it, so it is locked."
+    const closed = !!(app.device && app.device.password), own = field("Password of the app", { type: "password", autocomplete: "current-password" }, "The one that you sign in with.");
+    openForm({ title: "Download", saveLabel: "Download", busyText: "The box locks the file ...", fields: closed ? [own, one, showPassword([own, one])] : [one, showPassword([one])],
+      note: (closed ? "The file has your settings, stations, passwords and the key for Spotify in it, so it is locked."
         : "The file has your settings and stations in it. The key for Spotify and the password of the hotspot are left out, because the app has no password: anybody in your network could take them.") +
         " Keep it on your computer: with it, a new card becomes this box again.",
       async save() {
-        const made = await api("/api/setup/file", { body: { password: one.input.value }, timeout: ANSWER_MS });
+        const made = await api("/api/setup/file", { body: { password: one.input.value, app_password: closed ? own.input.value : "" }, timeout: ANSWER_MS });
         const link = el("a"), address = URL.createObjectURL(new Blob([Uint8Array.from(atob(made.file), function (c) { return c.charCodeAt(0); })], { type: "application/octet-stream" }));
         link.href = address;
         link.download = made.name;
@@ -687,6 +698,10 @@ const backupScreen = (function () {
         link.click();
         link.remove();
         setTimeout(function () { URL.revokeObjectURL(address); }, 60000);
+        if (closed && made.without.length) {
+          const names = made.without.map(function (key) { return key === "SOLOIST_API_KEY" ? "the key for Spotify" : "the password of the hotspot"; }).join(" and ");
+          toast("Without " + names + ": the box had it before the app had a password. Type it again in Settings, then download again.", "bad");
+        }
       } });
   }
   function fileRows() {

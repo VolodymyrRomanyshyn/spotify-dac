@@ -95,35 +95,19 @@ def take_answers():
     return json.loads(text) if text else None
 
 
-def install_with(items, box):
-    """items: the stations of a downloaded backup. They come first, so that a power cut does not lose them, and go again when the rest fails."""
-    if items is None:
-        return setup.install(box)
-    before, done = files.read(paths.STATIONS), False
-    try:
-        stations.save(items)
-        done = setup.install(box)
-    finally:
-        if not done and before is None:
-            files.remove(paths.STATIONS)
-        elif not done:
-            files.write(paths.STATIONS, before)
-    return done
-
-
 def set_up(asked):
     """With the answers of the setup page, or the settings of a backup. The box restarts by itself when that is needed."""
     if asked is None:
         raise SetupError("There are no answers.", "This command is for the app. To change the settings here: sudo dac settings")
     try:
         box = setup.Box(HERE, asked["answers"])
-        box.kind, box.password_file = asked["kind"], asked.get("password")
+        box.kind, box.password_file, box.stations, box.typed = asked["kind"], asked.get("password"), asked.get("stations"), not asked.get("from_the_box")
         box.check_settings()
     except (SetupError, settings.SettingError) as err:
         not_started(err)
         raise
     with record.take():
-        done = install_with(asked.get("stations"), box)
+        done = setup.install(box)
     if done and record.needs_restart(record.read()):
         box.commands.run("systemctl", "reboot")
     return done

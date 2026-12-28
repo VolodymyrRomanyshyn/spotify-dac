@@ -45,6 +45,8 @@ MAX_SETTINGS = 100_000
 TITLES = "titles.json"  # {name of a backup: its title}
 MOST_TITLES = 20
 MOST_LETTERS = 40
+LOST = "name lost"  # the title of each when the file with the titles is damaged
+REFUSED = 3         # the exit code when the text is for the user of the app; as in dac/wizard.py
 MANIFEST = "manifest.json"
 UPDATE = "update"  # this one has no kind in its name: a version from before the kinds must find it, after going back to that version
 MAX_FILE = 300_000_000  # the biggest one that we have is Soloist with some 30 MB
@@ -218,12 +220,22 @@ def unfinished():
 
 
 def titles():
-    """Of the backups that are still there."""
+    """Of the backups that are still there. When the file is damaged nobody knows which had one: then all have, so that none is deleted."""
     try:
         found = json.loads((ROOT / STORE / TITLES).read_text(encoding="utf-8"))
-        return {path.name: found[path.name] for path in backups(*KEEP) if isinstance(found.get(path.name), str)}
-    except (OSError, ValueError, AttributeError):
+        if any(not isinstance(text, str) for text in found.values()):
+            raise ValueError("a title is no text")
+        return {path.name: found[path.name] for path in backups(*KEEP) if path.name in found}
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError, AttributeError):
+        return {path.name: LOST for path in backups(*KEEP)}
+
+
+def refuse(text):
+    """The app shows this text to its user."""
+    print(text, file=sys.stderr)
+    sys.exit(REFUSED)
 
 
 def check_title(title, name=None):
@@ -231,7 +243,7 @@ def check_title(title, name=None):
     if len(title) > MOST_LETTERS or not title.isprintable():
         sys.exit(f"A title has at most {MOST_LETTERS} letters, in one line.")
     if title and len(titles().keys() - {name}) >= MOST_TITLES:
-        sys.exit(f"There are {MOST_TITLES} backups with a title, and these are never deleted by themselves. Delete one first.")
+        refuse(f"There are {MOST_TITLES} backups with a name, and these are never deleted by themselves. Delete one first.")
 
 
 def set_title(name, title):
@@ -351,8 +363,8 @@ def put_boot_file(new, target):
     return True
 
 
-def take_lock(name, waiting):
-    """Released when it is closed, or when this program ends."""
+def take_lock(name, waiting=None):
+    """Released when it is closed, or when this program ends. waiting: what to say meanwhile; without it nobody waits."""
     (ROOT / "run").mkdir(exist_ok=True)
     # who can read it can hold it, and stop all backups and updates: so it is never there with other rights
     lock = os.fdopen(os.open(ROOT / "run" / name, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8")
@@ -360,6 +372,9 @@ def take_lock(name, waiting):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
+        if waiting is None:  # with the lock of the setup in hand: as long as that is held the box says that it is being updated
+            lock.close()
+            refuse("Another backup is being saved. Try again in a minute.")
         say(waiting)
         fcntl.flock(lock, fcntl.LOCK_EX)
     return lock
@@ -495,7 +510,7 @@ def main():
     parser.add_argument("--list", action="store_true", help="show the backups")
     parser.add_argument("--restore", metavar="NAME", help='the name of a backup, or "latest"')
     parser.add_argument("--wifi", action="store_true", help="with --restore: the Wi-Fi networks too")
-    parser.add_argument("--title", default="", help="make a backup with this title: it stays until it is deleted")
+    parser.add_argument("--title", help="make a backup with this title: it stays until it is deleted")
     parser.add_argument("--rename", metavar="NAME", help='give this backup the title of --title, "" for none')
     parser.add_argument("--delete", metavar="NAME", help="delete this backup for good")
     parser.add_argument("--yes", action="store_true", help="with --restore: do not ask")
@@ -506,6 +521,8 @@ def main():
     parser.add_argument("--settings", metavar="NAME", help=argparse.SUPPRESS)     # prints the settings of a backup, with their secrets
     parser.add_argument("--finish", action="store_true", help=argparse.SUPPRESS)  # after a power cut
     args = parser.parse_args()
+    if args.rename and args.title is None:
+        parser.error('--rename needs --title, "" for none')
     if str(ROOT) == "/" and os.geteuid() != 0:
         sys.exit("Run with sudo: sudo dac-backup")
 
@@ -537,7 +554,7 @@ def main():
     if args.delete:
         # both locks, as for a restore: one that is being put back must stay
         with take_lock("spotify-dac-setup.lock", "An installation is running, waiting for its end"), \
-                take_lock("spotify-dac-backup.lock", "Another backup or restore is running, waiting for its end"):
+                take_lock("spotify-dac-backup.lock"):
             delete(args.delete)
         return
     if args.finish:
@@ -561,7 +578,7 @@ def main():
         if chosen:
             restore_command(args, *chosen)
         else:
-            title = args.title.strip()
+            title = (args.title or "").strip()
             check_title(title)
             path = make_backup(args.auto, args.before)
             if title:
@@ -583,7 +600,7 @@ def delete(name):
     if path is None:
         sys.exit("There is no such backup. See: sudo dac-backup --list")
     if path == unfinished() or (ROOT / STORE / RESTORING).exists():
-        sys.exit("A restore was cut off, and the box still needs this backup. Restart the box, or restore a backup first.")
+        refuse("A restore was cut off, and the box still needs this backup. Restart the box, or restore a backup first.")
     path.unlink()
     say(f"Deleted: {path.name}")
 

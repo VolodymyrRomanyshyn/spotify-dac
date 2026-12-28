@@ -40,13 +40,16 @@ const setupScreen = (function () {
     secrets = {};
     editing = false;
   }
-  function draft() {
-    let kept = null;
-    try { kept = JSON.parse(store.get(DRAFT)); } catch (e) { /* none */ }
-    // for a box that is set up it only bridges a short way to another page: later its settings may be others
-    return kept && (kept.state === "new" || Date.now() - kept.at < KEEP_MS) ? kept : null;
+  function draft() { try { return JSON.parse(store.get(DRAFT)); } catch (e) { return null; } }
+  // Whether these answers are still about the box as it is. On one that is set up they only bridge the way to another page and back:
+  // when a setting has changed meanwhile (the mark is another one), the page begins with the settings of now.
+  function fits(kept, found) {
+    if (!kept || kept.state !== found.state) return false;
+    return found.state === "new" || kept.mark === found.mark && Date.now() - kept.at < KEEP_MS;
   }
-  function keep(more) { if (answers) store.set(DRAFT, JSON.stringify(Object.assign({ state: info.state, at: Date.now(), step: shown, answers, editing }, more))); }
+  function keep(more) {
+    if (answers) store.set(DRAFT, JSON.stringify(Object.assign({ state: info.state, mark: info.mark, at: Date.now(), step: shown, answers, editing }, more)));
+  }
   function forget() { store.set(DRAFT, null); }
   function onPins() { return answers.card !== "" && answers.card !== "usb"; }
   function pinOf(key) { return key in answers.pins ? answers.pins[key] : info.pins[onPins() ? "hat" : "usb"][key]; }
@@ -289,13 +292,13 @@ const setupScreen = (function () {
       const play = SOURCES.filter(function (s) { return isOn(s[0]); }).map(function (s) { return s[1]; });
       const extras = [isOn("HOTSPOT_ENABLED") && "Hotspot", answers.CASE === "nespi" && "NESPi Case+", isOn("FAN_ENABLED") && "Fan"].filter(Boolean);
       const mode = MODES.find(function (m) { return m[0] === theme.choice(); })[1];
-      draw({ back: info.state === "new" ? "extras" : "/settings/setup", leave() { editing = false; }, head: "Check", title: "Is this right?", lead: "Tap a line to change it.", body: [group(null, [
+      draw({ back: { new: "extras", listen: "listen" }[info.state] || "/settings/setup", leave() { editing = false; }, head: "Check", title: "Is this right?", lead: "Tap a line to change it.", body: [group(null, [
         line("Name", answers.DEVICE_NAME, "name"), line("Sound card", cardName(answers.card), "sound"), line("Play", play.join(", ") || "Nothing", "sources"),
         line("Password", answers.lock ? "On" : "Off", "password"), line("Look", mode + ", " + answers.ACCENT_COLOR, "look"), line("Extras", extras.join(", ") || "None", "extras")],
       restarts() ? "The box restarts once for the sound card. This takes about two minutes." : "This takes about half a minute.")],
       next: "Set up the box", onNext: start });
     },
-    work() { work(turn); },
+    work,
     listen() {
       draw({ icon: "quiet", title: "Now listen", lead: "Turn on your amplifier. The box plays a short melody, quietly.", next: "Play the melody",
         onNext() { melody(); goTo("hear"); }, second: textButton("Skip", finish, "text-btn") });
@@ -352,7 +355,7 @@ const setupScreen = (function () {
   // ---- the box works ----
   async function start() {
     const restart = restarts(), spotify = isOn("SPOTIFY_ENABLED");
-    await api("/api/setup/start", { body: { answers: given(STEPS), state: info.state }, timeout: 20000 });
+    await api("/api/setup/start", { body: { answers: given(STEPS), mark: info.mark }, timeout: 20000 });
     keep({ step: "work", restart, spotify });
     goTo("work");
   }
@@ -371,7 +374,9 @@ const setupScreen = (function () {
     const at = Math.max(tasks.findIndex(function (task) { return task[0] === now; }), Math.min(reached, tasks.length - 1), 0);
     return { tasks, at };
   }
-  function work(mine) {
+  function work() {
+    clearTimeout(timer);
+    const mine = ++turn;
     const plan = draft() || {}, host = el("div");
     let rows = [], names = "", reached = 0, lostAt = null, cardSince = null, last = null;
     draw({ title: "Setting up your box", lead: "Leave the box switched on. This page goes on by itself, also after the restart.", body: [host] });
@@ -401,7 +406,7 @@ const setupScreen = (function () {
         lostAt = null;
         setText(lead, leadText);
         if (!found.run) {
-          if (!found.busy) { goTo(""); return; }
+          if (!found.busy) { replace(""); return; }
           setText(lead, "An update is running. The setup can begin when it is finished.");
         } else if (found.run.state === "failed") { failed(); return; }
         else {
@@ -409,7 +414,7 @@ const setupScreen = (function () {
           if (over && !found.works.card) cardSince = cardSince || Date.now();
           const late = cardSince && Date.now() - cardSince > CARD_MS, done = over && (found.works.card || late);
           paint(found, over && found.works.card);
-          if (done) { forget(); secrets = {}; await app.loadDevice(); if (mine === turn) goTo(found.works.card ? (found.run.kind === "restore" ? "ready" : "listen") : "no-card"); return; }
+          if (done) { forget(); secrets = {}; await app.loadDevice(); if (mine === turn) replace(found.works.card ? (found.run.kind === "restore" ? "ready" : "listen") : "no-card"); return; }
         }
         last = found;
       } catch (err) {
@@ -423,13 +428,23 @@ const setupScreen = (function () {
     look();
   }
   function failed() {
-    const restore = info.run.kind === "restore";
-    draw({ icon: "info", tone: "bad", title: "This did not work", lead: (info.run.reason || "") + " Nothing is lost.",
+    const restore = info.run.kind === "restore", mine = turn, seen = JSON.stringify(info.run);
+    // after a power cut it may be too early: the box finishes its work a moment after its start
+    async function again() {
+      try {
+        const found = await api("/api/setup", { timeout: ANSWER_MS });
+        if (mine !== turn) return;
+        if (JSON.stringify(found.run) !== seen) { work(); return; }
+      } catch (err) { /* it restarts, perhaps */ }
+      if (mine === turn) timer = setTimeout(again, POLL_MS);
+    }
+    timer = setTimeout(again, POLL_MS);
+    draw({ icon: "info", tone: "bad", title: "This did not work", lead: (info.run.reason || "") + (info.run.restart ? " The box restarts now." : " Nothing is lost."),
       next: restore ? "Back to Settings" : "Check my answers", onNext() { if (restore) app.go("settings/setup"); else { editing = true; goTo("check"); } },
       second: restore ? null : textButton("Try the same again", async function (event) {
         const button = event.currentTarget;  // after a reload of the page the passwords must be typed again, and the box says so
         button.disabled = true;
-        try { info = await api("/api/setup", { timeout: ANSWER_MS }); await start(); redraw(); } catch (err) { page.querySelector(".wizard-error").textContent = err.message; button.disabled = false; }
+        try { info = await api("/api/setup", { timeout: ANSWER_MS }); await start(); work(); } catch (err) { page.querySelector(".wizard-error").textContent = err.message; button.disabled = false; }
       }, "text-btn") });
   }
 
@@ -447,7 +462,7 @@ const setupScreen = (function () {
       await api("/api/setup/done", { method: "POST" });
       info = await api("/api/setup", { timeout: ANSWER_MS });
       await app.loadDevice();
-      goTo("ready");
+      replace("ready");
     } catch (err) { toast(err.message, "bad"); }
   }
 
@@ -456,7 +471,7 @@ const setupScreen = (function () {
   function redraw() { if (shown !== null && info) (pages[shown] || pages.welcome)(); }
   // Where the setup goes on, for an address without a page.
   function first() {
-    const kept = draft();
+    const kept = draft();  // only one that fits is left
     if (info.run && info.run.state === "running") return "work";
     if (info.state === "listen") return "listen";
     if (info.state !== "new") return "check";
@@ -464,11 +479,11 @@ const setupScreen = (function () {
     return kept && STEPS.concat("check").includes(kept.step) ? kept.step : "";
   }
   async function show(rest) {
-    const mine = ++turn, opened = shown === null;
+    const mine = ++turn, opened = shown === null || !info;
     clearTimeout(timer);
     shown = pages[rest] && rest !== "welcome" ? rest : "";
     if (trail[trail.length - 2] === shown) trail.pop(); else trail.push(shown);
-    if (opened || !info) {
+    if (opened) {
       trail = [shown];
       delete page.dataset.title;
       if (!info) draw({ title: "One moment", lead: "The box is asked what it has." });
@@ -480,12 +495,16 @@ const setupScreen = (function () {
         return;
       }
       if (mine !== turn) return;
-      const kept = draft();
-      if (kept && kept.state !== info.state) forget();  // of a setup that is over
+      const kept = draft(), running = info.run && info.run.state === "running";
+      if (!fits(kept, info) && !running) forget();
       begin();
-      if (draft() && kept.answers) { Object.assign(answers, kept.answers, kept.answers.card ? {} : { card: info.card }); editing = !!kept.editing; }
-      if (info.run && info.run.state === "running" && shown !== "work") { replace("work"); return; }
-      if (shown === "") { const target = first(); if (target) { if (target === "check" && !kept) editing = true; replace(target); return; } }
+      if (fits(kept, info) && kept.answers) { Object.assign(answers, kept.answers, kept.answers.card ? {} : { card: info.card }); editing = !!kept.editing; }
+      if (running && shown !== "work") { replace("work"); return; }
+    }
+    // the first page is only for a new box, and there too it goes on where it was
+    if (shown === "" && (opened || info.state !== "new")) {
+      const target = first();
+      if (target) { if (target === "check" && info.state !== "new") editing = true; replace(target); return; }
     }
     if (STEPS.includes(shown)) keep();
     if (!WITHOUT_ANSWERS.includes(shown)) preview();
@@ -496,6 +515,7 @@ const setupScreen = (function () {
   function hide() {
     turn++;
     clearTimeout(timer);
+    if (info && info.state !== "new") forget();  // "Set up again" was left
     shown = null;
     info = answers = null;
     secrets = {};
@@ -514,7 +534,7 @@ const setupScreen = (function () {
     return signsIn;
   }
 
-  return { show, hide, progress, CARDS, signIn,
+  return { show, hide, progress, fits, CARDS, signIn,
     chooses() { return shown !== null && !!answers; },       // the colour on the page is the one that is being chosen
     works() { return shown === "work"; } };                  // it says by itself that the box restarts
 })();

@@ -169,7 +169,7 @@ def set_up():
     asking = Settings.password_text(Box(None, given))
     if asking:
         paths.PASSWORD.write_text(asking)
-    if asked["kind"] == "setup":
+    if state.read() == state.NEW:
         state.write(state.LISTEN)
     tell(state="installed", stage=None, restart_box="boot-1" if before["AUDIO_OUTPUT"] != given.get("AUDIO_OUTPUT") else None)
     if before["AUDIO_OUTPUT"] != given.get("AUDIO_OUTPUT"):

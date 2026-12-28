@@ -67,7 +67,7 @@ On a box:
 /var/lib/spotify-dac-setup/           during a download or a switch: what to do, so that it can be repaired or finished after a power cut; wizard.json
                                       while the box waits for the setup page
 /var/lib/soloist/                     the Spotify login
-/var/backups/spotify-dac/             backups: 5 of a person, 5 of the box itself (-auto)
+/var/backups/spotify-dac/             backups: 5 of a person, 5 of the box itself
 /var/log/spotify-dac-install.log      what each installation and update did
 ```
 

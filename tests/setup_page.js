@@ -8,6 +8,15 @@ function now(run, plan, reached) {
 (function () {
   is("the cards that can be chosen", setupScreen.CARDS.map(function (card) { return card[0]; }), CARD_IDS);
 
+  // answers that were typed earlier: not when the box has changed since then
+  const typed = { state: null, mark: "a", at: Date.now() };
+  is("the same box", setupScreen.fits(typed, { state: null, mark: "a" }), true);
+  is("a setting was changed meanwhile", setupScreen.fits(typed, { state: null, mark: "b" }), false);
+  is("too long ago", setupScreen.fits(Object.assign({}, typed, { at: 1 }), { state: null, mark: "a" }), false);
+  is("a new box, after a try that failed", setupScreen.fits({ state: "new", mark: "a", at: 1 }, { state: "new", mark: "b" }), true);
+  is("set up meanwhile", setupScreen.fits({ state: "new", mark: "a", at: 1 }, { state: null, mark: "a" }), false);
+  is("nothing typed", setupScreen.fits(null, { state: "new", mark: "a" }), false);
+
   // every stage of the box has its line, in the order in which they come
   let last = 0;
   STAGES.forEach(function (stage) {

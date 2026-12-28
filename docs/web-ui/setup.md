@@ -18,8 +18,9 @@ The port is not asked, and neither are updates and the volume: they keep their v
 ## Which boxes open with it
 
 `/var/lib/spotify-dac-setup/wizard.json` says how far a box is: `new` (nobody has answered yet) or `listen` (the box is set up, and the question
-whether the music can be heard is open). **Without this file the box is set up.** Only the first start of the image writes `new`. An installation,
-an update and going back never do. So a box that was installed before does not get the setup by an update.
+whether the music can be heard is open; every phone is asked it then). **Without this file the box is set up.** Only the first start of the image writes `new`. An installation,
+an update and going back never do. "Set up again" does not write it either: only the page that did it plays the melody, no other phone is
+led into the setup. So a box that was installed before does not get the setup by an update.
 
 `sudo dac settings` answers the same questions in the terminal, and ends the setup of the app too.
 
@@ -27,23 +28,25 @@ an update and going back never do. So a box that was installed before does not g
 
 The rules are those of the installer; the page has none of its own. `dac/wizard.py` runs in the helper (root) and checks every value again.
 Then it starts `dac setup` as a service of its own, like an update: the 11 steps, only what is needed, a backup first, and the way back when
-something does not work. The box restarts only for another card on the pins.
+something does not work. The box restarts only when a card on the pins comes, goes or becomes another one.
 
 - **The sound card** (`dac/soundcard.py`): a card on the pins tells its name in its own chip, a USB card is in `/proc/asound/cards`. Not all cards
   have such a chip: then the user chooses.
-- **The answers** go to the service in `/run/spotify-dac-setup-answers.json`. Only root can read it, it is in memory, and the service deletes it at once.
+- **The answers** go to the service in `/run/spotify-dac-setup-answers.json`. Only root can read it, it is in memory, and the service deletes it before it does anything else.
   They are never in a command, a log, a progress text or an error text.
 - **In the browser** the answers are kept until the box is set up, because the way to the Spotify key leads to another website. Passwords and the key
-  are not among them: after a reload they must be typed again.
+  are not among them: after a reload they must be typed again. On a box that is set up they are dropped when its settings have changed meanwhile.
 
 What can happen in the middle:
 
 | | |
 |---|---|
 | the browser is closed | the box goes on. The next page that opens shows how far it is |
-| power cut | the next start finishes the work or goes back, as after an update |
-| a second phone | sees the same progress. It cannot start a second setup, or go over one that is done |
-| something does not work | the box has its old settings again, stays reachable, and the page says what was wrong |
+| power cut | the next start finishes the work or goes back, as after an update. The page waits for the end of it. When the old boot settings came back, the box restarts once more |
+| a second phone | sees the same progress. It cannot start a second setup. When the settings have changed since it opened the page, it must load the page again |
+| a wrong key for Spotify | everything else is set up. The last page says that Spotify does not run |
+| a service that did not run before | does not stop the setup, unless its own settings are changed |
+| something else does not work | the box has its old settings again, stays reachable, and the page says what was wrong |
 | a new password | ends every sign-in. The page that has set it signs in again by itself; other phones are asked |
 
 ## Saved settings
@@ -51,7 +54,10 @@ What can happen in the middle:
 Before each setup and each update the box saves itself with `dac-backup --auto`. The newest 5 of these are kept, and they never push out the 5 that
 somebody made with `sudo dac-backup`. Settings > Setup and backup lists both kinds. **Go back** brings back name, sound card, sources, passwords, case and
 pins. It does not touch the programs, the stations or the Spotify login; for all of it there is `sudo dac-backup --restore`. Going back is a run
-like the setup, with a backup of its own first, so it can be undone too. Where updates come from and the port are never taken from a backup.
+like the setup, with a backup of its own first, so it can be undone too. Where updates come from and the port are never taken from a backup. A backup without a
+password file, from a box that never had one, leaves the password of today: going back must not open a box by accident.
+
+The backup before an update has no "-auto" in its name. So the version before finds it too, after `sudo dac rollback`.
 
 ## Security
 
@@ -80,7 +86,7 @@ network could stand in between. This is the same for the whole app.
 |---|---|
 | `GET /api/setup` | how far the box is, the answers of today (no secrets), the cards it has found |
 | `POST /api/setup/check` | `{answers}` of the pages so far; an error is a sentence for the user |
-| `POST /api/setup/start` | `{answers, state}`; 409 when the box is not in this state any more, or already works |
+| `POST /api/setup/start` | `{answers, mark}`, with the mark of `GET /api/setup`; 409 when it is another one by now, or when the box already works |
 | `POST /api/setup/sound` | plays the melody; answers when it is over |
 | `POST /api/setup/done` | the last question has its answer |
 | `GET /api/setup/backups` | the saved settings |

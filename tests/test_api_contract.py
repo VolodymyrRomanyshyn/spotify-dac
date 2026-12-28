@@ -49,8 +49,10 @@ class ContractTests(unittest.TestCase):
             self.server.stdout.close()
             shutil.rmtree(self.box, ignore_errors=True)
 
-    def ask(self, *args, **kwargs):
-        return contract.ask(self.address, *args, **kwargs)
+    def ask(self, method, path, body=None, **kwargs):
+        if isinstance(body, dict) and body.get("mark") == "now":
+            body = {**body, "mark": contract.ask(self.address, "GET", "/api/setup")[1].get("data", {}).get("mark", "")}
+        return contract.ask(self.address, method, path, body, **kwargs)
 
     def check(self, method, path, body, status, shape):
         got, answer, headers = self.ask(method, path, body)

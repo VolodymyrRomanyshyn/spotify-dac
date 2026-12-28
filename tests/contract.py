@@ -76,7 +76,7 @@ GET = {
                       "hat": bool, "hat_pins": [int]},
     "/api/soloist": SOLOIST,
     "/api/code/status": CODE,
-    "/api/setup": {"state": TEXT_OR_NONE, "busy": bool, "run": OrNone({"kind": str, "state": str, "stage": TEXT_OR_NONE, "reason": TEXT_OR_NONE, "restart": bool}),
+    "/api/setup": {"state": TEXT_OR_NONE, "mark": str, "busy": bool, "run": OrNone({"kind": str, "state": str, "stage": TEXT_OR_NONE, "reason": TEXT_OR_NONE, "restart": bool}),
                    "answers": {key: str for key in ("DEVICE_NAME", "SPOTIFY_ENABLED", "RADIO_ENABLED", "AIRPLAY_ENABLED", "ACCENT_COLOR", "AUDIO_OUTPUT",
                                                     "AUDIO_HAT_OVERLAY", "HOTSPOT_ENABLED", "CASE", "FAN_ENABLED")},
                    "password": bool, "api_key_set": bool, "hotspot_password_set": bool, "card": str, "cards_found": [{"id": str, "title": str}],
@@ -89,7 +89,7 @@ GET = {
 GET_SLOW = {"/api/code/update": CODE}
 
 # method, address, what the app sends, the status and the form of the answer
-CHANGES = [
+CHANGES = [  # the mark "now" stands for the one of GET /api/setup
     ("POST", "/api/login", {"password": "anything"}, 200, {"password": bool}),
     ("POST", "/api/logout", None, 200, {}),
     ("POST", "/api/spotify/control", {"action": "pause"}, 200, {"action": str}),
@@ -116,7 +116,7 @@ CHANGES = [
     ("POST", "/api/network/hotspot-allowed", {"allowed": True}, 200, HOTSPOT),
     ("POST", "/api/network/hotspot-password", {"password": "new-hot-pass"}, 200, HOTSPOT),
     ("POST", "/api/setup/check", {"answers": {"DEVICE_NAME": "Kitchen"}}, 200, {}),
-    ("POST", "/api/setup/start", {"answers": {"DEVICE_NAME": "Kitchen", "WEB_USE_PASSWORD": "no"}, "state": None}, 202, {"started": bool}),
+    ("POST", "/api/setup/start", {"answers": {"DEVICE_NAME": "Kitchen", "WEB_USE_PASSWORD": "no"}, "mark": "now"}, 202, {"started": bool}),
     ("POST", "/api/setup/sound", None, 200, {}),
     ("POST", "/api/setup/done", None, 200, {}),
     ("POST", "/api/setup/backups", {"name": "20270110-120000-auto.tar.gz", "confirm": True}, 202, {"started": bool}),
@@ -134,8 +134,8 @@ REFUSALS = [
     ("POST", "/api/hardware", {"power_pin": 14, "led_pin": 14}, 400), ("POST", "/api/network/save", {"name": "Home", "password": "short"}, 400),
     ("POST", "/api/network/save", {"name": "Far away", "password": "long-enough"}, 404),
     ("POST", "/api/network/hotspot-password", {"password": "short"}, 400), ("POST", "/api/code/update", {}, 400),
-    ("POST", "/api/setup/check", {"answers": {"SOURCE_DIR": "/tmp"}}, 400), ("POST", "/api/setup/start", {"answers": {}, "state": "new"}, 409),
-    ("POST", "/api/setup/start", {"answers": {"WEB_USE_PASSWORD": "yes", "WEB_PASSWORD": "short"}, "state": None}, 400),
+    ("POST", "/api/setup/check", {"answers": {"SOURCE_DIR": "/tmp"}}, 400), ("POST", "/api/setup/start", {"answers": {}, "mark": "old"}, 409),
+    ("POST", "/api/setup/start", {"answers": {"WEB_USE_PASSWORD": "yes", "WEB_PASSWORD": "short"}, "mark": "now"}, 400),
     ("POST", "/api/setup/backups", {"name": "../config", "confirm": True}, 404), ("POST", "/api/setup/backups", {"name": "x"}, 400),
 ]
 

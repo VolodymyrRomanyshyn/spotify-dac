@@ -3,13 +3,10 @@ import re
 import shutil
 import subprocess
 
-from .. import files, paths, settings
+from .. import files, paths, settings, soundcard
 
 TITLE = "Spotify DAC installer"
-HATS = [("iqaudio-dacplus", "IQaudIO DAC+ / Raspberry Pi DAC+ (on the GPIO pins)"),
-        ("hifiberry-dacplus", "HiFiBerry DAC+ / DAC2 Pro, PiFi DAC+ (on the GPIO pins)"),
-        ("hifiberry-dac", "HiFiBerry DAC / MiniAmp (on the GPIO pins)"),
-        ("hifiberry-digi", "HiFiBerry Digi+ / PiFi Digi+ (S/PDIF, on the GPIO pins)")]
+HATS = [(overlay, f"{title}, on the GPIO pins") for overlay, title in soundcard.HATS]
 
 
 class Cancelled(Exception):
@@ -83,11 +80,7 @@ def ask_all(box):
     old = "usb" if values["AUDIO_OUTPUT"] == "usb" else values["AUDIO_HAT_OVERLAY"]
     card = menu("Sound card. The headphone jack and HDMI sound are turned off.", old, [("usb", "USB DAC (Topping E30 ...)" + usb_cards()), *HATS])
     values["AUDIO_OUTPUT"], values["AUDIO_HAT_OVERLAY"] = ("usb", "") if card == "usb" else ("hat", card)
-    if values["AUDIO_OUTPUT"] == "hat":
-        free = settings.defaults(box.hostname, hat=True)
-        for key in ("POWER_PIN", "RESET_PIN", "FAN_PIN"):
-            if values[key].isdigit() and int(values[key]) in settings.HAT_PINS:
-                values[key] = free[key]
+    values.update(settings.moved_pins(values, box.hostname))
 
     before = values["CASE"]
     values["CASE"] = menu("Case:", values["CASE"], [("nespi", "RetroFlag NESPi Case+ (power switch, reset button, LED, fan)"), ("none", "Another case, or none")])

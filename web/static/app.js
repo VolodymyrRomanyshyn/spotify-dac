@@ -2,7 +2,7 @@
 // A screen is an object with show(rest) and hide(); "rest" is what follows its name in the address (#/settings/wifi).
 (function () {
   const $ = function (id) { return document.getElementById(id); };
-  const screens = { playing: playingScreen, stations: stationsScreen, settings: settingsScreen };
+  const screens = { playing: playingScreen, stations: stationsScreen, settings: settingsScreen, setup: setupScreen };
   const TABS = [["playing", "Playing", "playing"], ["stations", "Stations", "radio"], ["settings", "Settings", "settings"]];
   const scrolls = {};      // how far each screen was scrolled, by address
   let current = null;      // {name, rest, address}
@@ -30,10 +30,19 @@
   tabLinks.settings.append(warningDot);
 
   // ---- screens ----
-  function go(address) { location.hash = "#/" + address; }
+  // replaces: the back button of the browser does not lead to the page that is open now
+  function go(address, replaces) {
+    if (!replaces) { location.hash = "#/" + address; return; }
+    history.replaceState(null, "", "#/" + address);
+    open();
+  }
   function open() {
     if (signingIn) return;  // the app starts again after the sign-in
-    const parts = location.hash.replace(/^#\/?/, "").split("/");
+    let parts = location.hash.replace(/^#\/?/, "").split("/");
+    if (app.device && app.device.setup && parts[0] !== "setup") {  // the box waits for its setup, whatever was asked for
+      parts = ["setup"];
+      history.replaceState(null, "", "#/setup");
+    }
     let name = screens[parts[0]] ? parts[0] : "playing";
     if (name === "stations" && live.state.ready && !live.state.features.radio) name = "playing";
     const rest = name === parts[0] ? parts.slice(1).join("/") : "";
@@ -47,6 +56,7 @@
     current = { name, rest, address };
     Object.keys(screens).forEach(function (key) {
       $("view-" + key).hidden = key !== name;
+      if (!tabLinks[key]) return;  // the setup has no tab
       tabLinks[key].classList.toggle("active", key === name);
       if (key === name) tabLinks[key].setAttribute("aria-current", "page"); else tabLinks[key].removeAttribute("aria-current");
     });
@@ -66,7 +76,7 @@
     const state = live.state;
     const source = live.playingSource() || state.lastActive;
     const view = source && state.features[source] ? live.describe(source) : null;
-    mini.hidden = !view || !current || current.name === "playing";
+    mini.hidden = !view || !current || current.name === "playing" || current.name === "setup";
     document.body.classList.toggle("has-mini", !mini.hidden);
     if (mini.hidden) { miniKey = null; return; }
     const key = JSON.stringify([view.source, view.title, view.sub, view.cover, view.station && view.station.id, view.action, view.playing, view.waiting]);
@@ -102,7 +112,8 @@
   document.body.append(away);
   function drawAbsence() {
     if (signingIn) return;  // it would lie over the sign-in form
-    const absence = live.absence(), covers = !!(absence && absence.title);
+    // the setup says by itself that the box restarts
+    const absence = setupScreen.works() ? null : live.absence(), covers = !!(absence && absence.title);
     $("offline").hidden = !absence || covers;
     if (absence && !covers) {
       setText($("offline"), absence.line);
@@ -133,15 +144,16 @@
     try { showDevice(await api("/api/device")); } catch (err) { /* no answer: it is asked again */ }
   }
   function showDevice(device) {
-    theme.setAccent(device.accent_light, device.accent_dark);
+    if (!setupScreen.chooses()) theme.setAccent(device.accent_light, device.accent_dark);
     store.set("deviceName", device.name);
     app.device = device;
     document.title = device.name;
     setText(brand.firstChild, device.name);
     if (current && screens[current.name].draw) screens[current.name].draw(live.state);
+    if (device.setup && current && current.name !== "setup") open();
     // the box was updated while the app was open: take the new files, but not in the middle of something
     if (filesVersion && device.version !== filesVersion && !document.querySelector("dialog[open]") 
-      && !updatesScreen.busy() && !stationsScreen.busy() && !settingsScreen.busy()) location.reload();
+      && !setupScreen.chooses() && !updatesScreen.busy() && !stationsScreen.busy() && !settingsScreen.busy()) location.reload();
     filesVersion = filesVersion || device.version;
   }
 
@@ -187,7 +199,7 @@
     document.body.append(form);
     password.input.focus();
   }
-  window.addEventListener("signin-needed", showSignIn);
+  window.addEventListener("signin-needed", async function () { if (!await setupScreen.signIn()) showSignIn(); });
 
   window.app = { go, device: null, loadDevice };
 
@@ -203,8 +215,8 @@
   window.addEventListener("hashchange", open);
   live.onDevice(showDevice);
   live.start();
-  open();
-  loadDevice();
+  // a browser that has never seen the box waits for the first answer: it may be a new box, which opens with the setup
+  if (store.get("deviceName")) { open(); loadDevice(); } else loadDevice().then(open);
   live.loadStations();
   // the box tells it by itself. Then only a new version is looked at again, which waits for the end of what the user does
   setInterval(function () {

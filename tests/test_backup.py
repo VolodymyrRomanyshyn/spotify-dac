@@ -408,6 +408,140 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(len(names), 5)
         self.assertEqual(sorted(line.split()[0] for line in self.tool("--list").splitlines()), names)
 
+    def test_its_own_backups_do_not_push_out_those_of_a_person(self):
+        store = self.root / "var/backups/spotify-dac"
+        self.tool()
+        mine = self.stored()[0]
+        for number in range(7):
+            self.tool("--auto", "--before", f"change {number}")
+        self.assertTrue(mine.exists())
+        self.assertEqual(len([path for path in store.iterdir() if path.name.endswith("-auto.tar.gz")]), 5)
+        for _ in range(6):
+            self.tool()
+        self.assertEqual(len([path for path in store.iterdir() if path.name.endswith("-auto.tar.gz")]), 5)
+        self.assertFalse(mine.exists())
+
+    def test_the_one_before_an_update_is_found_by_the_version_before(self):
+        """That version knows names without a kind only. It still counts as one of the box."""
+        self.tool()
+        mine = self.stored()[0]
+        for number in range(7):
+            self.tool("--auto", "--before", "update")
+        self.assertTrue(mine.exists())
+        names = [path.name for path in self.stored()]
+        self.assertEqual((len(names), [name for name in names if "auto" in name]), (6, []))
+        found = json.loads(self.tool("--list", "--json"))
+        self.assertEqual([entry["kind"] for entry in found], ["auto"] * 5 + ["by-hand"])
+
+    def test_the_list_for_the_app(self):
+        self.tool()
+        self.tool("--auto", "--before", "sound card, name")
+        broken = self.root / "var/backups/spotify-dac/20200101-000000.tar.gz"
+        broken.write_bytes(b"x")
+        found = json.loads(self.tool("--list", "--json"))
+        self.assertEqual([(entry["kind"], entry["before"]) for entry in found], [("auto", "sound card, name"), ("by-hand", "")])
+        self.assertIn("-auto.tar.gz", found[0]["name"])
+        self.assertIn(found[0]["name"], self.tool("--list"))
+
+    def test_one_with_a_title_stays(self):
+        self.tool("--title", "sound card e30")
+        self.tool("--auto", "--before", "name")
+        first, second = (entry["name"] for entry in reversed(json.loads(self.tool("--list", "--json"))))
+        self.tool("--rename", second, "--title", "before the party")
+        for _ in range(7):
+            self.tool()
+            self.tool("--auto")
+        found = {entry["name"]: entry["title"] for entry in json.loads(self.tool("--list", "--json"))}
+        self.assertEqual((found[first], found[second], len(found)), ("sound card e30", "before the party", 12))
+        self.assertIn("sound card e30", self.tool("--list"))
+        self.tool("--rename", first, "--title", "")
+        self.tool()
+        self.assertNotIn(first, [path.name for path in self.stored()])  # it is an old one like the others again
+        self.assertEqual((self.root / "var/backups/spotify-dac/titles.json").stat().st_mode & 0o777, 0o600)
+
+    def test_a_title_that_is_none(self):
+        self.tool()
+        name = self.stored()[0].name
+        self.assertIn("another name", self.tool("--rename", name, "--title", "name lost", code=3))  # those are not counted
+        for title in ("x" * 41, "two\nlines"):
+            self.tool("--rename", name, "--title", title, code=1)
+            self.tool("--title", title, code=1)
+        self.tool("--rename", "../../../etc/passwd", "--title", "x", code=1)
+        self.assertEqual(len(self.stored()), 1)
+        titles = self.root / "var/backups/spotify-dac/titles.json"
+        for text in ("{", "[]", '{"%s": 5}' % name, "null"):
+            titles.write_text(text)
+            self.assertEqual(json.loads(self.tool("--list", "--json"))[0]["title"], "name lost")
+        titles.write_text(json.dumps({name: "mine"}))
+        store = titles.parent
+        for number in range(19):
+            (store / f"20200101-0000{number:02}.tar.gz").write_bytes(b"x")
+        titles.write_text(json.dumps({path.name: "old" for path in store.glob("*.tar.gz")}))
+        self.assertIn("Delete one first", self.tool("--title", "one more", code=3))
+        self.tool("--rename", name, "--title", "another title")  # it has one already
+
+    def test_damaged_titles_do_not_delete_a_backup(self):
+        for number in range(7):
+            self.tool("--title", f"number {number}")
+        titles = self.root / "var/backups/spotify-dac/titles.json"
+        titles.write_text("")
+        self.tool("--title", "one more")
+        found = [entry["title"] for entry in json.loads(self.tool("--list", "--json"))]
+        self.assertEqual(sorted(found), ["name lost"] * 7 + ["one more"])
+        for _ in range(7):  # it is repaired: later ones are counted as always, and there can be names again
+            self.tool()
+        found = [entry["title"] for entry in json.loads(self.tool("--list", "--json"))]
+        self.assertEqual(sorted(found), [""] * 5 + ["name lost"] * 7 + ["one more"])
+        titles.write_text(json.dumps({**json.loads(titles.read_text()), **{path.name: "name lost" for path in self.stored()}}))
+        self.tool("--rename", self.stored()[0].name, "--title", "found again")
+
+    def test_a_rename_needs_the_title(self):
+        self.tool("--title", "mine")
+        self.tool("--rename", self.stored()[0].name, code=2)
+        self.assertEqual(json.loads(self.tool("--list", "--json"))[0]["title"], "mine")
+
+    def test_a_delete_does_not_wait_with_the_lock_of_the_setup(self):
+        """As long as it holds that lock, the box says that it is being updated."""
+        self.tool()
+        with open(self.root / "run/spotify-dac-backup.lock", "a") as backup:
+            fcntl.flock(backup, fcntl.LOCK_EX)
+            self.assertIn("Another backup is being saved", self.tool("--delete", self.stored()[0].name, code=3))
+            self.assertIn("Another backup is being saved", self.tool("--rename", self.stored()[0].name, "--title", "x", code=3))
+        self.assertEqual(len(self.stored()), 1)
+
+    def test_one_is_deleted(self):
+        self.tool()
+        self.tool("--auto", "--before", "name")
+        kept, gone = sorted((path.name for path in self.stored()), key=lambda name: "-auto" in name)
+        for name in ("latest", "../../../etc/spotify-dac/config", "20200101-000000.tar.gz"):
+            self.tool("--delete", name, code=1)
+        self.assertEqual(len(self.stored()), 2)
+        self.tool("--delete", gone)
+        self.assertEqual([path.name for path in self.stored()], [kept])
+
+    def test_the_one_that_a_cut_off_restore_needs_is_not_deleted(self):
+        self.tool()
+        name, store = self.stored()[0].name, self.root / "var/backups/spotify-dac"
+        for file in (".unfinished", ".restoring"):
+            (store / file).write_text(name)
+            self.assertIn("still needs this backup", self.tool("--delete", name, code=3))
+            self.assertTrue((store / name).exists())
+            (store / file).unlink()
+
+    def test_only_the_settings_of_a_backup(self):
+        self.write("etc/spotify-dac/web.json", '{"use_password": false}')
+        self.tool("--auto")
+        self.write("etc/spotify-dac/config", "later")
+        name = self.stored()[0].name
+        self.assertEqual(json.loads(self.tool("--settings", name)), {"config": 'DEVICE_NAME="Kitchen"\n', "web.json": '{"use_password": false}'})
+        self.assertIn("no such backup", self.tool("--settings", "../../etc/hostname", code=1))
+
+    def test_one_of_its_own_can_be_put_back(self):
+        self.tool("--auto")
+        self.write("etc/spotify-dac/config", "later")
+        self.tool("--restore", "latest", "--yes")
+        self.assertEqual(self.read("etc/spotify-dac/config"), 'DEVICE_NAME="Kitchen"\n')
+
     def test_the_second_backup_of_a_second_is_the_newer_one(self):
         store = self.root / "var/backups/spotify-dac"
         store.mkdir(parents=True)

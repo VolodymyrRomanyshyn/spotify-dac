@@ -64,6 +64,7 @@ case "$me" in
   uname) echo aarch64 ;;
   curl) case "$call" in *http_code*) if [ ! -f "$FAKE/active/spotify-dac-web" ]; then printf 000
       else case "$call" in */api/*) printf 401 ;; *) printf 200 ;; esac; fi ;; esac ;;
-  openssl) while [ $# -gt 0 ]; do case "$1" in -keyout|-out) echo "made by openssl" > "$2" ;; esac; shift; done ;;
+  openssl) if [ "$1" = enc ]; then exec /usr/bin/openssl "$@"; fi  # for the backup file: a real one
+    while [ $# -gt 0 ]; do case "$1" in -keyout|-out) echo "made by openssl" > "$2" ;; esac; shift; done ;;
 esac
 exit 0

@@ -6,7 +6,7 @@ import inspect
 import threading
 import time
 
-from .. import apply, network, settings, soloist, stations, updates
+from .. import apply, backup_file, network, settings, soloist, stations, updates, wizard
 from ..system import ApiError, run, systemctl
 
 SCREENS = {"save_settings": ("config",), "save_hardware": ("hardware",)}
@@ -72,6 +72,44 @@ def throttled():
     return out.strip() if rc == 0 else ""
 
 
+# ---------- the setup page ----------
+
+def setup_start(answers, seen):
+    return wizard.start(answers, text(seen, "mark"))
+
+
+def setup_go_back(name):
+    return wizard.go_back(text(name, "The name of the backup"))
+
+
+def backup_save(title=""):
+    return wizard.save(text(title, "The name"))
+
+
+def backup_rename(name, title):
+    return wizard.rename(text(name, "The backup"), text(title, "The name"))
+
+
+def backup_look(name):
+    return wizard.look_into(text(name, "The name of the backup"))
+
+
+def file_make(password, app_password=""):
+    return backup_file.make(text(password, "The password of the file"), text(app_password, "The password of the app"))
+
+
+def file_look(file, password):
+    return backup_file.look(text(file, "The file"), text(password, "The password of the file"))
+
+
+def file_restore(file, password, seen):
+    return backup_file.restore(text(file, "The file"), text(password, "The password of the file"), text(seen, "mark"))
+
+
+def backup_delete(name):
+    return wizard.delete(text(name, "The name of the backup"))
+
+
 # ---------- the network ----------
 
 def setup_page_used():
@@ -117,6 +155,19 @@ ACTIONS = {
     "update_look": updates.look,
     "update": updates.update,
     "rollback": updates.rollback,
+    "setup_look": wizard.look,
+    "setup_check": wizard.check_answers,
+    "setup_start": setup_start,
+    "setup_done": wizard.done,
+    "setup_backups": wizard.backups,
+    "setup_go_back": setup_go_back,
+    "backup_save": backup_save,
+    "backup_rename": backup_rename,
+    "backup_look": backup_look,
+    "backup_delete": backup_delete,
+    "file_make": file_make,
+    "file_look": file_look,
+    "file_restore": file_restore,
     "soloist_check": soloist.check,
     "soloist_update": soloist.update,
 }

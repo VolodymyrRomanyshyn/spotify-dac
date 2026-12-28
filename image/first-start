@@ -16,7 +16,7 @@ sys.path.insert(0, str(SOURCE))
 
 from dac import console, files, paths, settings  # noqa: E402
 from dac.setup import box as setup  # noqa: E402
-from dac.setup import questions, record  # noqa: E402
+from dac.setup import questions, record, state  # noqa: E402
 
 CARD = paths.real("/boot/firmware/spotify-dac.conf")
 PROBLEM = CARD.with_name("spotify-dac-problem.txt")
@@ -133,6 +133,7 @@ def set_up():
     except settings.SettingError as err:
         tell(f"The box is not set up yet. There is a mistake in {CARD.name}: {err}.\nCorrect it, and start the box again.")
         return WRONG_ANSWERS
+    state.write(state.NEW)  # before the app runs: it opens with the setup. An installation or an update alone never does that
     if not install(answers):
         reason = (record.read() or {}).get("reason") or "The installer did not start."
         tell(f"The box is not set up yet: {reason}\nIt tries again by itself. Is it connected to the internet?")

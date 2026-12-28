@@ -4,7 +4,7 @@
 
     python3 -m unittest discover -s tests -p "test_*.py"
 
-`contract.py` lists what the app gets from each of the 36 routes it uses. `test_api_contract.py` asks the real server
+`contract.py` lists what the app gets from each of the 43 routes it uses. `test_api_contract.py` asks the real server
 for all of them, on the fake box in `fakebox/`. A new backend changes `fakebox/launch.py`, but not `contract.py`.
 The same list can be checked on a running box without a password for the web page; this only reads:
 
@@ -28,6 +28,12 @@ stands for the socket; the fake box has the real one.
 
 `test_setup.py` runs the real installer into a temporary folder, with the system programs of `fakeroot/`: first and second
 installation, update, errors in each step, power cuts, going back, updating from a version before the numbers with its own old programs, putting a backup back, and uninstalling. It takes some minutes; one part alone: `-p test_setup.py -k PowerCut`.
+
+`test_wizard.py` is about the setup page: which answers it takes, which sound card it finds, and a whole run on the box of `test_setup.py`, with
+errors, a power cut and going back to saved settings. `setup_page.js` looks at what the page says meanwhile. To see the pages of a new box
+in a browser, without a Pi (it prints the port):
+
+    python3 tests/fakebox/launch.py /tmp/new-box new
 
 `test_console.py` checks what a connected screen shows, and who writes it. `test_wifi.py` has the two servers of port 80.
 

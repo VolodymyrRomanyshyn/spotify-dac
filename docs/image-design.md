@@ -144,8 +144,8 @@ instead of questions. So nearly all of it is code that is tested already.
 | Hotspot | see below |
 | Updates, volume, port | the defaults of today |
 
-**What the app cannot do yet:** choose the sound card, and set its own password. Only the installer can. Both need a new action in
-the helper (the part that is root), so phase 2 needs a careful review.
+**The setup page** (phase 2) asks these questions in the app: [web-ui/setup.md](web-ui/setup.md). It also says what a stranger in the home network
+could do before it is finished. The hotspot for a box without Wi-Fi is not built yet.
 
 **A box without Wi-Fi**
 

@@ -9,6 +9,7 @@ from ..sources import FEATURE_KEYS, feature_on, installed  # noqa: F401  for the
 from ..system import ApiError, run  # noqa: F401
 
 MAX_BODY = 16 * 1024
+MAX_FILE_BODY = 1000 * 1024     # a downloaded backup, as base64. The helper takes 1 MB in one question
 MAX_STATIONS_BODY = 256 * 1024  # 200 stations of the catalogs are about 130 KB
 
 

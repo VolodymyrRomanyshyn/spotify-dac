@@ -20,6 +20,7 @@ import socket
 import ssl
 import sys
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,15 +29,18 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # so that this file can be started by its name
 
-from dac.api import auth, captive, config, events, hardware, leaving, playing, soloist, status, update, wifi  # noqa: E402
-from dac.api.common import MAX_BODY, MAX_STATIONS_BODY, ApiError, Request, check_host, check_origin, feature_on, length_of  # noqa: E402
+from dac.api import auth, captive, config, events, hardware, leaving, playing, setup, soloist, status, update, wifi  # noqa: E402
+from dac.api.common import MAX_BODY, MAX_FILE_BODY, MAX_STATIONS_BODY, ApiError, Request, check_host, check_origin, feature_on, length_of  # noqa: E402
 from dac.player import player  # noqa: E402
 
+BIG_BODIES = {("PUT", "/api/radio/stations"): MAX_STATIONS_BODY, ("POST", "/api/setup/file/look"): MAX_FILE_BODY,
+              ("POST", "/api/setup/file/restore"): MAX_FILE_BODY}
 STATIC = HERE.parent / "web" / "static"
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 ROUTES = {
     **wifi.ROUTES,
+    **setup.ROUTES,
     ("POST", "/api/login"): auth.login,
     ("POST", "/api/logout"): auth.logout,
     ("GET", "/api/status"): status.get_status,
@@ -79,6 +83,8 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' https:; style-src 'self'; script-src 'self'",
 }
 HANDSHAKE_SECONDS = 15
+BODY_SECONDS = 60  # for a big body, all of it
+FILE_BODIES = threading.BoundedSemaphore(2)  # in the memory at the same time
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -111,9 +117,10 @@ class Handler(BaseHTTPRequestHandler):
         handler = ROUTES.get((method, path))
         if handler is None and (method, path) != EVENTS:
             return self._json(404, {"ok": False, "error": "no such endpoint"})
+        length, one_of_two = 0, False
         try:
-            body = self._body(method, path)
-            req = Request(method, path, self.headers, body)
+            length = length_of(self.headers, BIG_BODIES.get((method, path), MAX_BODY))
+            req = Request(method, path, self.headers, self._body(length) if length <= MAX_BODY else b"")
             req.query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
             check_host(req)
             if events.feed.closed:  # a page that hears that the box goes must not get one more answer, as if it was back
@@ -122,6 +129,12 @@ class Handler(BaseHTTPRequestHandler):
                 check_origin(req)
             if (method, path) not in PUBLIC and not auth.is_authorized(req):
                 raise ApiError(401, "sign in first")
+            if self._unread:  # a big one, and only now it is known that somebody may send it
+                if length > MAX_STATIONS_BODY:
+                    one_of_two = FILE_BODIES.acquire(blocking=False)
+                    if not one_of_two:
+                        raise ApiError(503, "The box is looking at another backup. Try again in a minute.")
+                req.body = self._body(length)
             for prefix, feature, label in (("/api/spotify/", "spotify", "Spotify"), ("/api/radio/", "radio", "Radio")):
                 if path.startswith(prefix) and not feature_on(feature):
                     raise ApiError(404, f"{label} is turned off on this device")
@@ -136,10 +149,15 @@ class Handler(BaseHTTPRequestHandler):
             extra = result[2] if len(result) > 2 else {}
             self._json(status_code, {"ok": True, "data": data}, extra)
         except ApiError as err:
+            if self._unread and length and err.status != 408:  # length: 0 for one that is too long
+                self._skip(length)
             self._json(err.status, {"ok": False, "error": err.message})
         except Exception:  # keep the server up; details go to the journal only
             traceback.print_exc()
             self._json(500, {"ok": False, "error": "internal error, see the journal"})
+        finally:
+            if one_of_two:
+                FILE_BODIES.release()
 
     def _events(self, req):
         """Tells an open page the changes, until it leaves."""
@@ -158,11 +176,36 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:  # the answer has begun, so there is no other one
                 traceback.print_exc()
 
-    def _body(self, method, path):
-        length = length_of(self.headers, MAX_STATIONS_BODY if (method, path) == ("PUT", "/api/radio/stations") else MAX_BODY)
-        body = self.rfile.read(length) if length else b""
+    def _parts(self, length):
+        """The body in pieces, all of it in BODY_SECONDS: one that sends a byte now and then must not keep a place for hours."""
+        end, wait = time.monotonic() + BODY_SECONDS, self.connection.gettimeout()
+        try:
+            while length:
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError
+                self.connection.settimeout(left)
+                part = self.rfile.read1(min(length, 65536))
+                if not part:
+                    raise ApiError(400, "the body ended too early")
+                length -= len(part)
+                yield part
+        except (TimeoutError, socket.timeout):  # two different errors before Python 3.10
+            raise ApiError(408, "This took too long. Try again.")
+        finally:
+            self.connection.settimeout(wait)
         self._unread = False
-        return body
+
+    def _body(self, length):
+        return b"".join(self._parts(length))
+
+    def _skip(self, length):
+        """A body that is refused, without keeping it: a browser that is still sending does not read the answer."""
+        try:
+            for _ in self._parts(length):
+                pass
+        except ApiError:
+            pass  # the connection is closed after the answer
 
     def _json(self, code, payload, extra_headers=None):
         raw = json.dumps(payload).encode("utf-8")

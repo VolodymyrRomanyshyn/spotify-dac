@@ -13,10 +13,18 @@ from .. import files, paths
 
 START_SECONDS = 20    # from the button until the setup has its lock
 FINISH_SECONDS = 600  # after a power cut in the middle of the switch, the next start of the box finishes it
+BOOT_SECONDS = 300    # so long after its start the box may still be about to finish: it waits for the network first
 
 
 class Busy(Exception):
     """Another installation, update or going back is running."""
+
+
+def just_started():
+    try:
+        return float((files.read(paths.real("/proc/uptime")) or "").split()[0]) < BOOT_SECONDS
+    except (IndexError, ValueError):
+        return False
 
 
 def boot_id():
@@ -49,10 +57,10 @@ def settle(record):
     """A run that is over without a result has failed."""
     if not record or record["state"] != "running" or locked():
         return record
-    switching = paths.SWITCHING.exists()
-    if time.time() - record["at"] < (FINISH_SECONDS if switching else START_SECONDS):
+    unfinished = paths.SWITCHING.exists() or paths.UNDO.exists()
+    if time.time() - record["at"] < (FINISH_SECONDS if unfinished else START_SECONDS) or unfinished and just_started():
         return record
-    reason = ("It stopped in the middle. Restart the box to finish it." if switching
+    reason = ("It stopped in the middle. Restart the box to finish it." if unfinished
               else "It stopped before it was finished. Nothing was changed.")
     return dict(record, state="failed", reason=reason)
 

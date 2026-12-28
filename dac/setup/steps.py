@@ -1,14 +1,20 @@
 """The 11 steps of an installation or update. Nothing of the version in use is touched before the step "switch"."""
 import json
+import os
 import shutil
 import sys
 import time
 
-from .. import files, paths, settings, updater
+from .. import files, paths, settings, stations, updater
 from ..api import auth
 from . import record, services, source, versions
 from .engine import SetupError, Step
 
+# how the list of the backups calls what a run changes
+PARTS = {"DEVICE_NAME": "name", "AUDIO_OUTPUT": "sound card", "AUDIO_HAT_OVERLAY": "sound card", "SPOTIFY_ENABLED": "sources",
+         "RADIO_ENABLED": "sources", "AIRPLAY_ENABLED": "sources", "WEB_PASSWORD": "password", "ACCENT_COLOR": "colour",
+         "HOTSPOT_ENABLED": "hotspot", "CASE": "case", "FAN_ENABLED": "fan", "POWER_PIN": "pins", "RESET_PIN": "pins", "LED_PIN": "pins",
+         "POWER_EN_PIN": "pins", "FAN_PIN": "pins"}
 FREE_MB = 700  # packages, Soloist and a backup need much less
 
 
@@ -42,7 +48,26 @@ class Backup(Step):
         return ["save the present state"] if box.was_installed and box.changes_something(without=self) else []
 
     def do(self, box):
-        box.commands.must("The backup could not be made.", sys.executable, "-B", box.origin / "bin/dac-backup", timeout=900)
+        box.commands.must("The backup could not be made.", sys.executable, "-B", box.origin / "bin/dac-backup", "--auto", "--before", self.before(box),
+                          timeout=900)
+
+    @staticmethod
+    def before(box):
+        """What this run changes, for the list of the backups in the app. Never a value."""
+        if versions.linked(paths.CURRENT) != box.version.id:
+            return "update"
+        if box.kind == "restore":
+            return "going back"
+        parts = {part for key, part in PARTS.items() if key in box.given}
+        if not settings.pins_in_use(box.values):
+            parts.discard("pins")
+        if box.answers.get("SOLOIST_API_KEY", "") not in ("", box.old_key):
+            parts.add("sources")
+        if Settings.hotspot_text(box) not in (None, files.read(paths.HOTSPOT)):
+            parts.add("hotspot")
+        if Settings.password_text(box) is not None:
+            parts.add("password")
+        return ", ".join(part for part in dict.fromkeys(PARTS.values()) if part in parts) or "settings"
 
 
 class Packages(Step):
@@ -133,6 +158,10 @@ class Settings(Step):
             todo.append("write the hotspot password")
         if self.password_text(box) is not None:
             todo.append("write the setting of the web password")
+        if not all(settings.for_a_file(key, value) for key, value in self.typed(box).items()):
+            todo.append("let a downloaded backup have the secrets that were typed")
+        if self.stations_text(box) not in (None, files.read(paths.STATIONS)):
+            todo.append("replace the list of stations")
         if not (paths.CERTIFICATE.exists() and paths.CERTIFICATE_KEY.exists()):
             todo.append("make a certificate")
         if settings.closed_to_the_app():
@@ -150,6 +179,8 @@ class Settings(Step):
     @staticmethod
     def password_text(box):
         """What web.json is to be; None when it stays."""
+        if box.password_file is not None:
+            return None if box.password_file == files.read(paths.PASSWORD) else box.password_file
         use, password = box.answers.get("WEB_USE_PASSWORD"), box.answers.get("WEB_PASSWORD")
         stored = auth.settings() if paths.PASSWORD.exists() else {}
         if use == "yes" and not password and stored.get("broken"):
@@ -162,6 +193,28 @@ class Settings(Step):
             return json.dumps({"use_password": True, "password": auth.hash_password(password)}) + "\n"
         return None
 
+    @staticmethod
+    def typed(box):
+        """The secrets that somebody has typed for this run, or has brought in a file."""
+        return {key: box.answers[key] for key in settings.secrets_now() if box.answers.get(key)} if box.typed else {}
+
+    @staticmethod
+    def note_secrets(box, password):
+        """Before the secrets and the password are written: see settings.note_secrets()."""
+        now, add = settings.secrets_now(), {}
+        if password and json.loads(password)["use_password"] and not auth.settings().get("use_password"):  # the box was open until now
+            add = now
+            settings.note_secrets(add)
+        if not box.typed:
+            add = {key: box.answers[key] for key, value in now.items() if box.answers.get(key) not in (None, "", value)}
+        settings.note_secrets(add, Settings.typed(box))
+        os.sync()
+
+    @staticmethod
+    def stations_text(box):
+        """What the list of stations is to be; None when it stays."""
+        return None if box.stations is None else stations.as_text(box.stations)
+
     def do(self, box):
         with files.settings_lock():  # the app may save a setting at any moment
             old, new = settings.stored(), box.values
@@ -170,18 +223,25 @@ class Settings(Step):
                 before = settings.complete(old, box.hostname)
                 box.remember(settings={key: before[key] for key in box.changed_settings})
             settings.write(new)
-        key = box.answers.get("SOLOIST_API_KEY") or box.old_key
-        if not paths.API_KEY.exists() or key != box.old_key:
-            self.write_secret(box, paths.API_KEY, f'SOLOIST_API_KEY="{key}"\n')
-            box.changed_settings.add("SOLOIST_API_KEY")
-        if self.hotspot_text(box) not in (None, files.read(paths.HOTSPOT)):
-            self.write_secret(box, paths.HOTSPOT, self.hotspot_text(box))
-        password = self.password_text(box)
-        if password is not None:
-            self.write_secret(box, paths.PASSWORD, password)
+        with files.settings_lock():  # the app may save a key at any moment, too
+            password = self.password_text(box)
+            self.note_secrets(box, password)
+            key = box.answers.get("SOLOIST_API_KEY") or box.old_key
+            if not paths.API_KEY.exists() or key != box.old_key:
+                self.write_secret(box, paths.API_KEY, f'SOLOIST_API_KEY="{key}"\n')
+                box.changed_settings.add("SOLOIST_API_KEY")
+            if self.hotspot_text(box) not in (None, files.read(paths.HOTSPOT)):
+                self.write_secret(box, paths.HOTSPOT, self.hotspot_text(box))
+            if password is not None:
+                self.write_secret(box, paths.PASSWORD, password)
         if not (paths.CERTIFICATE.exists() and paths.CERTIFICATE_KEY.exists()):
             self.make_certificate(box)
         settings.open_to_the_app()
+        text, old = self.stations_text(box), files.read(paths.STATIONS)
+        if text not in (None, old):
+            if box.was_installed:
+                box.remember(stations={"old": old, "new": text})
+            stations.save(box.stations)
         if not paths.STATIONS.exists():
             files.write(paths.STATIONS, (box.origin / "radio/stations.default.json").read_bytes())
         if box.was_installed and box.changed_settings - {"SOURCE_DIR"}:
@@ -353,7 +413,7 @@ class Check(Step):
     id, name, always = "check", "Check that everything works", True
 
     def do(self, box):
-        names = box.must_work()
+        names = box.must_work(box.undo)
         services.check(box, names, after_change=box.switching)
         if not box.reboot and not services.sees_the_dac(box):
             box.warn("The DAC was not found. Is it switched on? It is used as soon as it is there.")

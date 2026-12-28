@@ -89,7 +89,7 @@ const settingsScreen = (function () {
   function editKey() {
     const key = field("API key", { type: "password", autocomplete: "off", maxlength: 200 });
     openForm({
-      title: "Spotify API key", fields: [key],
+      title: "Spotify API key", fields: [group(null, [soloistLink()]), key],
       note: "Paste the Soloist key from developer.spotify.com. It is saved on the box and is never shown again.",
       async save() {
         const value = key.input.value.trim();
@@ -236,7 +236,7 @@ const settingsScreen = (function () {
   })();
 
   // ---- the list ----
-  const PARTS = { status: statusScreen, sources, device, look, wifi: networkScreen, updates: updatesScreen, pins, about: aboutScreen };
+  const PARTS = { status: statusScreen, sources, device, look, wifi: networkScreen, updates: updatesScreen, pins, setup: backupScreen, about: aboutScreen };
   const links = {};
   function link(name, iconName, title, sub) {
     const row = el("a", "row link");
@@ -259,7 +259,8 @@ const settingsScreen = (function () {
     listHead,
     group(null, [link("status", "status", "Status", statusSub)]),
     group(null, [link("sources", "playing", "Sources", "Spotify, radio, AirPlay"), link("device", "device", "Name and volume", null), link("look", "look", "Appearance", null)]),
-    group(null, [link("wifi", "wifi", "Wi-Fi and hotspot", null), link("updates", "update", "Updates", null), link("pins", "chip", "Case and pins", null)]),
+    group(null, [link("wifi", "wifi", "Wi-Fi and hotspot", null), link("updates", "update", "Updates", null), link("pins", "chip", "Case and pins", null),
+      link("setup", "refresh", "Setup and backup", "Set up again, saved settings")]),
     group(null, [link("about", "info", "About", "Project, version, sound card")]),
     signOutGroup);
 

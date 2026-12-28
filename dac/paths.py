@@ -15,6 +15,7 @@ API_KEY = CONF / "soloist.env"
 HOTSPOT = CONF / "hotspot.env"
 PASSWORD = CONF / "web.json"
 STATIONS = CONF / "radio.json"
+NOT_FOR_A_FILE = CONF / "not-for-a-file.json"  # the secrets that a downloaded backup leaves out; see settings.note_secrets()
 CERTIFICATE, CERTIFICATE_KEY = CONF / "web/cert.pem", CONF / "web/key.pem"
 
 STATE = real("/var/lib/spotify-dac")
@@ -23,6 +24,7 @@ CHECKED = STATE / "code.check"            # when GitHub last answered
 SWITCHING = real("/var/lib/spotify-dac-setup/switching.json")  # there only while a version is being switched; not in STATE, which a restore replaces
 UNDO = SWITCHING.with_name("undo.json")   # there only between the first change of a run and its switch: what was before
 DOWNLOADING = SWITCHING.with_name("downloading")  # there only while git changes the project folder, which had no changes of its own
+WIZARD = SWITCHING.with_name("wizard.json")   # there only until the box is set up in the app; see setup/state.py
 RESTORING = real("/var/backups/spotify-dac/.restoring")  # there only while dac-backup puts a backup back
 RUN = real("/run")
 # what the web interface writes, as the user "soloist". Root must never write here, nor trust what is in it.
@@ -30,6 +32,7 @@ APP_STATE, APP_RUN = STATE / "app", RUN / "spotify-dac"
 HELPER_SOCKET = RUN / "spotify-dac-helper/socket"
 HOTSPOT_REQUEST = RUN / "spotify-dac-hotspot-request"  # written by nespi-power when the reset button was held
 LEAVING = RUN / "spotify-dac-leaving"          # written by nespi-power when the switch of the case was used
+ANSWERS = RUN / "spotify-dac-setup-answers.json"  # from the helper to "dac setup", which removes it: there may be passwords in it
 RECORD_FALLBACK = RUN / "spotify-dac-code.update"   # when the disk is full
 LOCK = RUN / "spotify-dac-setup.lock"
 LOG = real("/var/log/spotify-dac-install.log")

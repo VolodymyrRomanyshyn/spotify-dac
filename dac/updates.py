@@ -27,19 +27,21 @@ def _start(command):
         raise ApiError(500, "The update could not be started. Try again, or restart the box.")
 
 
-def _begin(stage, command, to=None):
+def begin(stage, command, to=None, kind=None, prepare=lambda: None):
+    """Starts "dac <command>". prepare(): what must be done before, when nothing else is running. An ApiError of it stops everything."""
     with _lock:
-        return _begin_alone(stage, command, to)
+        if record.running():
+            raise ApiError(409, "An update or a setup is already running")
+        prepare()
+        return _begin_alone(stage, command, to, kind)
 
 
-def _begin_alone(stage, command, to):
-    if record.running():
-        raise ApiError(409, "An update is already running")
+def _begin_alone(stage, command, to, kind):
     old = source.installed()
     try:  # so that the app has something to show until the setup writes the record itself
         before = record.read() or {}
         record.write({"state": "running", "stage": stage, "reason": None, "from": old.commit if old else None, "to": to,
-                      "at": int(time.time()), "restart_box": before.get("restart_box")})
+                      "at": int(time.time()), "kind": kind, "restart_box": before.get("restart_box")})
     except OSError as err:
         print(f"update: {err}", flush=True)
         raise ApiError(507, "The update cannot be saved on the box. Check the free disk space.")
@@ -95,7 +97,7 @@ def _status(names=None):
     busy = record.running()
     names = names or _Names()
     result = None
-    if last and not busy:
+    if last and not busy and not last.get("kind"):  # the setup page shows its own
         old, new = last.get("from"), last.get("to")
         result = {"state": last["state"], "reason": last.get("reason"), "works": last.get("works", False), "at": last["at"],
                   "from": _short(old), "to": _short(new), "from_name": names.beside(old, names.of(new)), "to_name": names.of(new),
@@ -216,11 +218,11 @@ def update():
         source.clone_folder()
     except SetupError as err:
         raise ApiError(409, err.reason)
-    return _begin("download", ["update"])
+    return begin("download", ["update"])
 
 
 def rollback():
     version = source.read_version(paths.PREVIOUS) if versions.linked(paths.PREVIOUS) else None
     if version is None:
         raise ApiError(409, "There is no version to go back to")
-    return _begin("back", ["rollback", "--yes"], to=version.commit)
+    return begin("back", ["rollback", "--yes"], to=version.commit)

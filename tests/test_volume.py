@@ -45,8 +45,49 @@ class SpotifyStartTests(unittest.TestCase):
         self.event("device_changed", is_active=True)
         self.now += 60
         self.event("device_changed", is_active=True)
-        self.event("playback_changed", status="playing")
         self.assertFalse(self.guard.starting())
+        self.event("playback_changed", status="playing")
+        self.now += 60
+        for status in ("playing", "paused", "playing"):
+            self.event("playback_changed", status=status)
+            self.assertFalse(self.guard.starting())
+
+    def test_playback_that_comes_paused_starts_with_its_first_sound(self):
+        """Seen on a box: 8 s after it had come, and 0.9 s after Play, Spotify set 100%."""
+        self.event("playback_state", status="paused", is_active=False)
+        self.event("device_changed", is_active=True)
+        self.now += 7
+        self.assertIsNone(self.event("volume_changed", volume=30))  # somebody turns it up before
+        self.event("playback_changed", status="playing")
+        self.now += 0.9
+        self.assertEqual(self.event("volume_changed", volume=100), 25)
+
+    def test_a_playing_that_was_not_heard_here_is_no_first_sound(self):
+        """It is from the device before, or shows for a moment while playback comes. The first Play is later."""
+        here, away = ("device_changed", {"is_active": True}), ("device_changed", {"is_active": False})
+        playing, paused = ("playback_changed", {"status": "playing"}), ("playback_changed", {"status": "paused"})
+        for before in ((("playback_state", {"status": "playing", "is_active": False}), here, paused), (here, playing, paused),
+                       (here, playing, away, here, paused), (here, playing, ("playback_changed", {"status": "buffering"}))):
+            with self.subTest(before):
+                self.guard.lost()
+                for kind, fields in before:
+                    self.event(kind, **fields)
+                    self.now += 0.2
+                self.now += 7
+                self.assertFalse(self.guard.starting())
+                self.event("playback_changed", status="playing")
+                self.now += 0.9
+                self.assertEqual(self.event("volume_changed", volume=100), 25)
+
+    def test_playback_that_comes_playing_has_one_start(self):
+        for first, second in ((("playback_changed", {"status": "playing"}), ("device_changed", {"is_active": True})),
+                              (("device_changed", {"is_active": True}), ("playback_changed", {"status": "playing"}))):
+            self.guard.lost()
+            self.event(first[0], **first[1])
+            self.event(second[0], **second[1])
+            self.now += self.v.START_SECONDS
+            self.event("playback_changed", status="playing")
+            self.assertFalse(self.guard.starting())
 
     def test_coming_back_is_a_new_start(self):
         for gone in (lambda: self.event("device_changed", is_active=False), self.guard.lost):

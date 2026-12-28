@@ -1,0 +1,6 @@
+#!/bin/sh
+# plays nothing, as fast as it can
+[ -f "$FAKEBOX/no-dac" ] && exit 1
+cat > /dev/null
+[ -f "$FAKEBOX/slow" ] && sleep 2
+exit 0

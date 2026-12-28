@@ -27,6 +27,7 @@ STATION = {"id": str, "name": str, "url": str, "genre": str, "logo": str, "fallb
 HOTSPOT = {"allowed": bool, "has_password": bool, "on": bool, "name": str}
 NEARBY = [{"name": str, "signal": int, "secure": bool, "saved": bool}]
 SOURCES = {"spotify": bool, "radio": bool, "airplay": bool}
+SETUP_PINS = {key: str for key in ("POWER_PIN", "RESET_PIN", "LED_PIN", "POWER_EN_PIN", "FAN_PIN")}
 PINS = {"POWER_PIN": int, "RESET_PIN": int, "LED_PIN": int}
 RESULT = OrNone({"state": str, "reason": TEXT_OR_NONE, "at": int, "from": TEXT_OR_NONE, "to": TEXT_OR_NONE})
 SOLOIST = {"available": bool, "installed": str, "version": TEXT_OR_NONE, "check": TEXT_OR_NONE, "latest": TEXT_OR_NONE,
@@ -57,6 +58,10 @@ STATUS = {
 EVENTS = "/api/events"
 CARD, SOLOIST_API = STATUS["dac"], STATUS["soloist"]["api"]
 
+SETUP_ANSWERS = {key: str for key in ("DEVICE_NAME", "SPOTIFY_ENABLED", "RADIO_ENABLED", "AIRPLAY_ENABLED", "ACCENT_COLOR", "AUDIO_OUTPUT",
+                                   "AUDIO_HAT_OVERLAY", "HOTSPOT_ENABLED", "CASE", "FAN_ENABLED")}
+SAVED = {"backups": [{"name": str, "at": int, "kind": str, "before": str, "title": str}]}
+
 GET = {
     "/api/now": {"features": SOURCES, "volume": int, "airplay": OrNone(dict(AIRPLAY, name=str)),
                  "spotify": OrNone(dict(SONG, status=TEXT_OR_NONE, position_ms=INT_OR_NONE)),
@@ -66,7 +71,7 @@ GET = {
     "/api/radio/catalog?q=rock": {"results": [{"id": str, "name": str, "description": str, "url": str, "logo": str,
                                                "fallback": [str], "source": str, "added": bool}]},
     "/api/status": STATUS,
-    "/api/device": {"name": str, "accent_light": str, "accent_dark": str, "password": bool, "version": str},
+    "/api/device": {"name": str, "accent_light": str, "accent_dark": str, "password": bool, "version": str, "setup": TEXT_OR_NONE},
     "/api/config": {"values": {"DEVICE_NAME": str, "DEFAULT_VOLUME": str}, "editable": {
         key: str for key in ("SPOTIFY_ENABLED", "RADIO_ENABLED", "AIRPLAY_ENABLED", "DEVICE_NAME", "SOLOIST_UPDATE_AFTER_DAYS",
                              "APT_UPGRADE_AFTER_DAYS", "DEFAULT_VOLUME", "ACCENT_COLOR")}, "api_key_set": bool},
@@ -75,13 +80,19 @@ GET = {
                       "hat": bool, "hat_pins": [int]},
     "/api/soloist": SOLOIST,
     "/api/code/status": CODE,
+    "/api/setup": {"state": TEXT_OR_NONE, "mark": str, "busy": bool, "run": OrNone({"kind": str, "state": str, "stage": TEXT_OR_NONE, "reason": TEXT_OR_NONE, "restart": bool}),
+                   "answers": SETUP_ANSWERS,
+                   "password": bool, "api_key_set": bool, "hotspot_password_set": bool, "card": str, "cards_found": [{"id": str, "title": str}],
+                   "pins": {"usb": SETUP_PINS, "hat": SETUP_PINS}, "fan": {"on": int, "off": int}, "accents": dict, "stations": int,
+                   "address": {"short": str, "full": str}, "works": {"card": bool, "spotify": YES_NO_UNKNOWN}},
+    "/api/setup/backups": SAVED,
     "/api/network": {"mode": str, "current": TEXT_OR_NONE, "ethernet": bool, "hotspot": HOTSPOT, "saved": [str], "nearby": NEARBY},
 }
 # asks GitHub, so it is not part of the check of a running box
 GET_SLOW = {"/api/code/update": CODE}
 
 # method, address, what the app sends, the status and the form of the answer
-CHANGES = [
+CHANGES = [  # the mark "now" stands for the one of GET /api/setup
     ("POST", "/api/login", {"password": "anything"}, 200, {"password": bool}),
     ("POST", "/api/logout", None, 200, {}),
     ("POST", "/api/spotify/control", {"action": "pause"}, 200, {"action": str}),
@@ -107,6 +118,21 @@ CHANGES = [
     ("POST", "/api/network/hotspot", {"on": True}, 200, HOTSPOT),
     ("POST", "/api/network/hotspot-allowed", {"allowed": True}, 200, HOTSPOT),
     ("POST", "/api/network/hotspot-password", {"password": "new-hot-pass"}, 200, HOTSPOT),
+    ("POST", "/api/setup/check", {"answers": {"DEVICE_NAME": "Kitchen"}}, 200, {}),
+    ("POST", "/api/setup/start", {"answers": {"DEVICE_NAME": "Kitchen", "WEB_USE_PASSWORD": "no"}, "mark": "now"}, 202, {"started": bool}),
+    ("POST", "/api/setup/sound", None, 200, {}),
+    ("POST", "/api/setup/done", None, 200, {}),
+    ("POST", "/api/setup/backups", {"name": "20270110-120000-auto.tar.gz", "confirm": True}, 202, {"started": bool}),
+    ("POST", "/api/setup/backups/save", {"title": "sound card e30"}, 200, SAVED),
+    ("POST", "/api/setup/backups/look", {"name": "20270110-120000-auto.tar.gz"}, 200,
+     {"answers": SETUP_ANSWERS, "card": str, "password": (bool, None), "api_key_set": bool, "hotspot_password_set": bool}),
+    ("POST", "/api/setup/backups/rename", {"name": "20270110-120000-auto.tar.gz", "title": "first"}, 200, SAVED),
+    ("POST", "/api/setup/backups/delete", {"name": "20270110-120000-auto.tar.gz", "confirm": True}, 200, SAVED),
+    # the file "now" stands for the one of POST /api/setup/file
+    ("POST", "/api/setup/file", {"password": "long enough"}, 200, {"name": str, "file": str, "without": list}),
+    ("POST", "/api/setup/file/look", {"file": "now", "password": "long enough"}, 200, {
+        "at": int, "answers": SETUP_ANSWERS, "card": str, "password": (bool, None), "api_key_set": bool, "hotspot_password_set": bool, "stations": int, "missing": list}),
+    ("POST", "/api/setup/file/restore", {"file": "now", "password": "long enough", "mark": "now", "confirm": True}, 202, {"started": bool}),
     ("POST", "/api/code/update", {"confirm": True}, 202, {"started": bool}),
     ("POST", "/api/code/rollback", {"confirm": True}, 202, {"started": bool}),
 ]
@@ -121,6 +147,16 @@ REFUSALS = [
     ("POST", "/api/hardware", {"power_pin": 14, "led_pin": 14}, 400), ("POST", "/api/network/save", {"name": "Home", "password": "short"}, 400),
     ("POST", "/api/network/save", {"name": "Far away", "password": "long-enough"}, 404),
     ("POST", "/api/network/hotspot-password", {"password": "short"}, 400), ("POST", "/api/code/update", {}, 400),
+    ("POST", "/api/setup/check", {"answers": {"SOURCE_DIR": "/tmp"}}, 400), ("POST", "/api/setup/start", {"answers": {}, "mark": "old"}, 409),
+    ("POST", "/api/setup/start", {"answers": {"WEB_USE_PASSWORD": "yes", "WEB_PASSWORD": "short"}, "mark": "now"}, 400),
+    ("POST", "/api/setup/backups", {"name": "../config", "confirm": True}, 404), ("POST", "/api/setup/backups", {"name": "x"}, 400),
+    ("POST", "/api/setup/file", {"password": "short"}, 400), ("POST", "/api/setup/file/look", {"file": "now", "password": "another one"}, 400),
+    ("POST", "/api/setup/file/look", {"file": "bm8=", "password": "long enough"}, 400), ("POST", "/api/setup/file/look", {"file": "?", "password": "long enough"}, 400),
+    ("POST", "/api/setup/file/restore", {"file": "now", "password": "long enough", "mark": "now"}, 400),
+    ("POST", "/api/setup/file/restore", {"file": "now", "password": "long enough", "mark": "old", "confirm": True}, 409),
+    ("POST", "/api/setup/backups/save", {"title": 1}, 400), ("POST", "/api/setup/backups/save", {"title": "x" * 41}, 400),
+    ("POST", "/api/setup/backups/look", {"name": "../config"}, 404), ("POST", "/api/setup/backups/rename", {"name": "../config", "title": "x"}, 404),
+    ("POST", "/api/setup/backups/delete", {"name": "../config", "confirm": True}, 404), ("POST", "/api/setup/backups/delete", {"name": "x"}, 400),
 ]
 
 

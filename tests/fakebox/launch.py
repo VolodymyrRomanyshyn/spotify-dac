@@ -1,16 +1,21 @@
-"""Starts the real web server on a fake box: python3 launch.py <folder>. Prints the port, serves until it is stopped.
+"""Starts the real web server on a fake box: python3 launch.py <folder> [new]. Prints the port, serves until it is stopped.
+
+With "new" it is a box from the image that nobody has set up. Its setup only looks real: it takes a few seconds, and with a card on the
+pins the box is away for a moment, as in a restart. With the name "Fail" it does not work. To look at the pages (web/static/setup.js).
 
 This file is the only part of the route tests that knows how the backend is built inside. When the backend is
 rebuilt, this file changes and tests/contract.py does not: the app must keep getting the same answers.
 """
-import glob
+import io
 import json
 import os
 import pwd
 import shutil
 import subprocess
 import sys
+import tarfile
 import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -18,7 +23,7 @@ PROJECT = HERE.parents[1]
 BOX = Path(sys.argv[1]).resolve()
 
 CONFIG = {"DEVICE_NAME": "Test box", "SPOTIFY_ENABLED": "yes", "RADIO_ENABLED": "yes", "AIRPLAY_ENABLED": "yes",
-          "ACCENT_COLOR": "grey", "AUDIO_OUTPUT": "hat", "CASE": "nespi", "FAN_ENABLED": "no", "UPDATE_TRIGGER": "poweroff",
+          "ACCENT_COLOR": "grey", "AUDIO_OUTPUT": "hat", "AUDIO_HAT_OVERLAY": "iqaudio-dacplus", "CASE": "nespi", "FAN_ENABLED": "no", "UPDATE_TRIGGER": "poweroff",
           "SOLOIST_UPDATE_AFTER_DAYS": "7", "APT_UPGRADE_AFTER_DAYS": "30", "DEFAULT_VOLUME": "25", "HOTSPOT_ENABLED": "yes",
           "POWER_PIN": "17", "RESET_PIN": "27", "LED_PIN": "14", "POWER_EN_PIN": "4", "FAN_PIN": "22",
           "SOURCE_DIR": str(BOX / "clone")}
@@ -54,6 +59,15 @@ NOTES = """# What is new
 ## 1.1.0
 - The first one.
 """
+
+
+NEW = "new" in sys.argv[2:]
+if NEW:
+    CONFIG.update(DEVICE_NAME="music-box", SPOTIFY_ENABLED="no", AUDIO_OUTPUT="usb", AUDIO_HAT_OVERLAY="", CASE="none", UPDATE_TRIGGER="boot", HOTSPOT_ENABLED="no", ACCENT_COLOR="blue",
+                  POWER_PIN="3", RESET_PIN="2", FAN_PIN="21")
+    FILES.update({"etc/config": "".join(f'{key}="{value}"\n' for key, value in CONFIG.items()), "etc/soloist.env": 'SOLOIST_API_KEY=""\n',
+                  "var/lib/spotify-dac-setup/wizard.json": '{"state": "new"}', "proc/sys/kernel/random/boot_id": "boot-1\n"})
+    del FILES["etc/hotspot.env"]
 
 
 def git(folder, *args):
@@ -98,6 +112,14 @@ def make_box():
 make_box()
 session = BOX / "run/user" / str(os.getuid())  # where the user "soloist" has the socket of mpv
 session.mkdir(parents=True)
+saved = BOX / "var/backups/spotify-dac/20270110-120000-auto.tar.gz"
+saved.parent.mkdir(parents=True)
+with tarfile.open(saved, "w:gz") as tar:
+    manifest = {"version": 1, "host": "box", "at": 1799582400, "before": "sound card, name", "absent": [], "units": {}}
+    for name, text in {"manifest.json": json.dumps(manifest), "etc/spotify-dac/config": 'DEVICE_NAME="Old name"\nRADIO_ENABLED="yes"\n'}.items():
+        info = tarfile.TarInfo(name)
+        info.size = len(text)
+        tar.addfile(info, io.BytesIO(text.encode()))
 os.environ.update(FAKEBOX=str(BOX), SPOTIFY_DAC_ROOT=str(BOX), PATH=f"{HERE / 'bin'}{os.pathsep}{os.environ['PATH']}",
                   SPOTIFY_DAC_SECONDS="0.01")
 (BOX / "run/spotify-dac").mkdir()
@@ -106,11 +128,16 @@ os.environ.update(FAKEBOX=str(BOX), SPOTIFY_DAC_ROOT=str(BOX), PATH=f"{HERE / 'b
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(PROJECT), str(HERE.parent)]
 import fakes  # noqa: E402
+fakes.scrypt_for_a_mac()
 from dac import server  # noqa: E402
-from dac import network, soloist, sources, updates  # noqa: E402
+from dac import network, paths, soloist, sources, updates  # noqa: E402
 from dac.api import status  # noqa: E402
 from dac.helper import server as helper  # noqa: E402
+from dac.setup import state  # noqa: E402
+from dac.setup.box import Box  # noqa: E402
+from dac.setup.steps import Settings  # noqa: E402
 
+port_line, sys.stdout = sys.stdout, sys.stderr  # the first line is the port, whatever the server says before
 me = pwd.getpwuid(os.getuid())
 pwd.getpwnam = lambda name: me  # the user "soloist" of the box
 sources.INSTALLED_CHECKS.update(dict.fromkeys(sources.INSTALLED_CHECKS, lambda: True))
@@ -118,9 +145,51 @@ soloist.UPDATER = str(HERE / "bin/dac-update")
 soloist.CHECK_FILE, soloist.RESULT_FILE = BOX / "state/soloist.check", BOX / "state/soloist.update"
 soloist.installed_version = lambda: "soloist 2.1.1.8 build 1798027372 (20261223) (test)"
 updates._start = lambda command: updates.record.write({"state": "installed", "at": 1, "reason": None, "from": None, "to": None})
+
+
+def set_up():
+    """What "dac setup" does, without a box."""
+    asked = json.loads(paths.ANSWERS.read_text())
+    paths.ANSWERS.unlink()
+    given, last = asked["answers"], updates.record.read()
+
+    def tell(**changes):
+        updates.record.write({**last, **changes, "at": int(time.time())})
+    for stage in ("system", "backup", "settings", "files", "boot", *(["soloist"] if given.get("SPOTIFY_ENABLED") == "yes" else []), "switch"):
+        tell(stage=stage)
+        time.sleep(0.8)
+    if given.get("DEVICE_NAME") == "Fail":
+        return tell(state="failed", stage=None, reason="The power switch of the case does not start. The box went back to the settings before, and everything works again.")
+    config, before = server.config.settings, server.config.settings.current()
+    config.write({key: value for key, value in given.items() if key in config.SETTINGS})
+    config.write({"DAC_SINK_PATTERN": config.current()["DAC_SINK_PATTERN"]})
+    if given.get("SOLOIST_API_KEY"):
+        config.write_api_key(given["SOLOIST_API_KEY"])
+    if given.get("HOTSPOT_PASSWORD"):
+        config.write_hotspot_password(given["HOTSPOT_PASSWORD"])
+    box = Box(None, given)
+    box.password_file = asked.get("password")
+    if asked.get("stations") is not None:
+        server.setup.stations.save(asked["stations"])
+    asking = Settings.password_text(box)
+    if asking:
+        paths.PASSWORD.write_text(asking)
+    if state.read() == state.NEW:
+        state.write(state.LISTEN)
+    tell(state="installed", stage=None, restart_box="boot-1" if before["AUDIO_OUTPUT"] != given.get("AUDIO_OUTPUT") else None)
+    if before["AUDIO_OUTPUT"] != given.get("AUDIO_OUTPUT"):
+        time.sleep(2)
+        answer, server.Handler._dispatch = server.Handler._dispatch, lambda handler, method: handler.connection.close()
+        time.sleep(4)
+        (BOX / "proc/sys/kernel/random/boot_id").write_text("boot-2\n")
+        server.Handler._dispatch = answer
+
+
+if NEW:
+    updates._start = lambda command: threading.Thread(target=set_up, daemon=True).start()
+    updates.record.locked = lambda: False
 network.DNS_CAPTIVE_CONF = str(BOX / "etc/dns/captive.conf")
 status.UPDATE_LOG = BOX / "var/log/spotify-dac-update.log"
-status.HAT = BOX / "proc/device-tree/hat"
 
 
 class ProcPath(type(Path())):
@@ -130,11 +199,7 @@ class ProcPath(type(Path())):
         return Path(str(BOX) + name if name.startswith("/proc/") else name)
 
 
-class ProcGlob:
-    glob = staticmethod(lambda pattern: glob.glob(str(BOX) + pattern))
-
-
-status.Path, status.glob = ProcPath, ProcGlob
+status.Path = ProcPath
 (BOX / "state").mkdir()
 phone = fakes.Soloist(status="playing", active=True)
 mpv = fakes.Mpv(session)
@@ -147,7 +212,7 @@ httpd = server.WebServer(("127.0.0.1", 0), server.Handler)
 server.player.start()  # the first answers come from Soloist, not from a player that is still connecting
 fakes.until(lambda: server.player.spotify.volume == server.player.level.percent and server.player.sound.plays() is not None)
 server.player.start = lambda: None
-print(httpd.server_address[1], flush=True)
+print(httpd.server_address[1], file=port_line, flush=True)
 try:
     server.serve(httpd)
 finally:

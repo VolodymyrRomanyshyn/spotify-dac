@@ -5,10 +5,15 @@
   sudo dac-backup --list                   show the backups
   sudo dac-backup --restore latest         put everything back (or the name of a backup); asks first
   sudo dac-backup --restore latest --wifi  the Wi-Fi networks too
+  sudo dac-backup --title "for the E30"    make a backup with a title of its own
+  sudo dac-backup --rename NAME --title T  give a backup a title, or another one ("" for none)
+  sudo dac-backup --delete NAME            delete one backup for good
 
 The backups are in /var/backups/spotify-dac, readable by root only: they hold the API key and the Wi-Fi passwords.
-The newest 5 are kept. Before a restore the present state is saved as well, as "...-before-restore", so that a restore
-can be undone; "latest" never means one of those. The time in the names is UTC.
+The newest 5 are kept, and the newest 5 that the box has made by itself before a change ("...-auto"). One with a title
+stays until somebody deletes it. Before a restore
+the present state is saved as well, as "...-before-restore", so that a restore can be undone; "latest" never means one of
+those. The time in the names is UTC.
 """
 import argparse
 import contextlib
@@ -33,9 +38,17 @@ from pathlib import Path
 ROOT = Path(os.environ.get("SPOTIFY_DAC_ROOT", "/"))  # another folder in the tests
 PROGRAM = Path(__file__).resolve()
 STORE = "var/backups/spotify-dac"
-KEEP, KEEP_BEFORE_RESTORE = 5, 2
-NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore)?\.tar\.gz")
+KEEP = {"": 5, "-auto": 5, "-before-restore": 2}  # of each kind: one that the box makes by itself never pushes out one that somebody has made
+NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore|-auto)?\.tar\.gz")
+SETTINGS = ("config", "soloist.env", "hotspot.env", "web.json")  # the files in etc/spotify-dac that --settings prints
+MAX_SETTINGS = 100_000
+TITLES = "titles.json"  # {name of a backup: its title}
+MOST_TITLES = 20
+MOST_LETTERS = 40
+LOST = "name lost"  # the title of each when the file with the titles is damaged
+REFUSED = 3         # the exit code when the text is for the user of the app; as in dac/wizard.py
 MANIFEST = "manifest.json"
+UPDATE = "update"  # this one has no kind in its name: a version from before the kinds must find it, after going back to that version
 MAX_FILE = 300_000_000  # the biggest one that we have is Soloist with some 30 MB
 MAX_NAME = 800          # with the folder that a backup is unpacked in, Linux allows 4096
 CHANGED = (errno.ELOOP, errno.ENXIO, errno.EAGAIN, errno.ENOTDIR)  # a file that has just become a link or a socket, or is locked
@@ -149,7 +162,10 @@ def unit_states():
     return {unit: [run("systemctl", "is-enabled", unit), run("systemctl", "is-active", unit)] for unit in UNITS}
 
 
-def make_backup(kind=""):
+def make_backup(auto=False, before="", kind=""):
+    """auto: the box makes it by itself. before: what is going to change, for the list in the app."""
+    if auto and before != UPDATE:
+        kind = "-auto"
     store = ROOT / STORE
     store.mkdir(parents=True, exist_ok=True)
     store.chmod(0o700)
@@ -158,7 +174,7 @@ def make_backup(kind=""):
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     taken = [int(NAME.fullmatch(p.name).group(3) or 1) for p in store.glob(stamp + "*.tar.gz") if NAME.fullmatch(p.name)]
     target = store / f"{stamp}{f'-{max(taken) + 1}' if taken else ''}{kind}.tar.gz"
-    manifest = {"version": 1, "host": socket.gethostname(), "at": int(time.time()),
+    manifest = {"version": 1, "host": socket.gethostname(), "at": int(time.time()), "before": before, "auto": auto,
                 "absent": [name for name in FILES if not there(name)],
                 "units": unit_states()}
     new = target.with_name(target.name + ".new")
@@ -185,11 +201,11 @@ def make_backup(kind=""):
     return target
 
 
-def backups(before_restore=False):
-    """The backups that were asked for, or those made before a restore. The newest first."""
+def backups(*kinds):
+    """The backups of these kinds (see KEEP); without one, all but those made before a restore. The newest first."""
     store = ROOT / STORE
     found = [(NAME.fullmatch(p.name), p) for p in (store.glob("*.tar.gz") if store.is_dir() else [])]
-    found = [(m.group(1), m.group(2), int(m.group(3) or 1), p) for m, p in found if m and bool(m.group(4)) == before_restore]
+    found = [(m.group(1), m.group(2), int(m.group(3) or 1), p) for m, p in found if m and (m.group(4) or "") in (kinds or ("", "-auto"))]
     return [entry[-1] for entry in sorted(found, reverse=True)]
 
 
@@ -203,10 +219,69 @@ def unfinished():
     return path if NAME.fullmatch(path.name) and path.is_file() else None
 
 
+def titles():
+    """Of the backups that are still there. When the file is damaged nobody knows which had one: then all have, so that none is deleted."""
+    try:
+        found = json.loads((ROOT / STORE / TITLES).read_text(encoding="utf-8"))
+        if any(not isinstance(text, str) for text in found.values()):
+            raise ValueError("a title is no text")
+        return {path.name: found[path.name] for path in backups(*KEEP) if path.name in found}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, AttributeError):
+        return {path.name: LOST for path in backups(*KEEP)}
+
+
+def repair_titles():
+    """Once, before anything is added: only those that are there now may have had a title. Later ones are counted and deleted as always."""
+    path = ROOT / STORE / TITLES
+    try:
+        damaged = not all(isinstance(text, str) for text in json.loads(path.read_text(encoding="utf-8")).values())
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, AttributeError):
+        damaged = True
+    if damaged:
+        write_titles(titles())
+
+
+def refuse(text):
+    """The app shows this text to its user."""
+    print(text, file=sys.stderr)
+    sys.exit(REFUSED)
+
+
+def check_title(title, name=None):
+    """name: of the backup that gets it, when it is there already."""
+    if len(title) > MOST_LETTERS or not title.isprintable():
+        sys.exit(f"A title has at most {MOST_LETTERS} letters, in one line.")
+    if title == LOST:  # those are not counted
+        refuse("Please choose another name.")
+    if title and len([other for other, text in titles().items() if other != name and text != LOST]) >= MOST_TITLES:
+        refuse(f"There are {MOST_TITLES} backups with a name, and these are never deleted by themselves. Delete one first.")
+
+
+def set_title(name, title):
+    write_titles({**titles(), name: title})
+
+
+def write_titles(found):
+    new = ROOT / STORE / (TITLES + ".new")
+    new.unlink(missing_ok=True)
+    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
+        json.dump({key: text for key, text in found.items() if text}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    new.rename(ROOT / STORE / TITLES)
+
+
 def remove_old(*needed):
-    """The needed ones stay in any case: after a wrong clock the newest backup may have the oldest name."""
+    """The needed ones stay in any case: after a wrong clock the newest backup may have the oldest name. Those with a title stay too,
+    and are not counted."""
     needed += (unfinished(),)
-    for old in backups()[KEEP:] + backups(before_restore=True)[KEEP_BEFORE_RESTORE:]:
+    titled = titles()
+    kinds = [(kind_of(path), path) for path in backups(*KEEP) if path.name not in titled]
+    for old in [path for kind, most in KEEP.items() for path in [path for found, path in kinds if found == kind][most:]]:
         if old not in needed:
             old.unlink()
 
@@ -239,6 +314,37 @@ def read_backup(path):
     if not manifest or manifest.get("version") != 1:
         raise ValueError("this is not a backup of dac-backup")
     return manifest
+
+
+def about(path):
+    """What the app shows of a backup, or None when it cannot be read. Its first file says it, so this is quick."""
+    try:
+        with tarfile.open(path, "r:gz") as tar:
+            first = tar.next()
+            manifest = json.load(tar.extractfile(first)) if first and first.name == MANIFEST and first.isreg() else {}
+        kind = NAME.fullmatch(path.name).group(4) or ("-auto" if manifest.get("auto") else "-by-hand" if "before" in manifest else "-older")
+        return {"name": path.name, "at": int(manifest["at"]), "kind": kind[1:],
+                "before": str(manifest.get("before", ""))}
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, tarfile.TarError, zlib.error):
+        return None
+
+
+def kind_of(path):
+    """Its place in KEEP. One that cannot be read counts as one of a person."""
+    kind = "-" + (about(path) or {"kind": ""})["kind"]
+    return kind if kind in KEEP else ""
+
+
+def settings_of(path):
+    """{name: text} of the settings in a backup."""
+    read_backup(path)
+    found = {}
+    with tarfile.open(path, "r:gz") as tar:
+        for member in tar:
+            folder, _, name = member.name.rpartition("/")
+            if folder == FOLDERS[0] and name in SETTINGS and member.isreg() and member.size <= MAX_SETTINGS:
+                found[name] = tar.extractfile(member).read().decode("utf-8")
+    return found
 
 
 def replace_folder(new, target):
@@ -275,8 +381,8 @@ def put_boot_file(new, target):
     return True
 
 
-def take_lock(name, waiting):
-    """Released when it is closed, or when this program ends."""
+def take_lock(name, waiting=None):
+    """Released when it is closed, or when this program ends. waiting: what to say meanwhile; without it nobody waits."""
     (ROOT / "run").mkdir(exist_ok=True)
     # who can read it can hold it, and stop all backups and updates: so it is never there with other rights
     lock = os.fdopen(os.open(ROOT / "run" / name, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8")
@@ -284,6 +390,9 @@ def take_lock(name, waiting):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
+        if waiting is None:  # with the lock of the setup in hand: as long as that is held the box says that it is being updated
+            lock.close()
+            refuse("Another backup is being saved. Try again in a minute.")
         say(waiting)
         fcntl.flock(lock, fcntl.LOCK_EX)
     return lock
@@ -419,16 +528,53 @@ def main():
     parser.add_argument("--list", action="store_true", help="show the backups")
     parser.add_argument("--restore", metavar="NAME", help='the name of a backup, or "latest"')
     parser.add_argument("--wifi", action="store_true", help="with --restore: the Wi-Fi networks too")
+    parser.add_argument("--title", help="make a backup with this title: it stays until it is deleted")
+    parser.add_argument("--rename", metavar="NAME", help='give this backup the title of --title, "" for none')
+    parser.add_argument("--delete", metavar="NAME", help="delete this backup for good")
     parser.add_argument("--yes", action="store_true", help="with --restore: do not ask")
+    # for the setup and for the app
+    parser.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)    # the box makes this one by itself
+    parser.add_argument("--before", default="", help=argparse.SUPPRESS)           # what is going to change
+    parser.add_argument("--json", action="store_true", help=argparse.SUPPRESS)    # with --list
+    parser.add_argument("--settings", metavar="NAME", help=argparse.SUPPRESS)     # prints the settings of a backup, with their secrets
     parser.add_argument("--finish", action="store_true", help=argparse.SUPPRESS)  # after a power cut
     args = parser.parse_args()
+    if args.rename and args.title is None:
+        parser.error('--rename needs --title, "" for none')
     if str(ROOT) == "/" and os.geteuid() != 0:
         sys.exit("Run with sudo: sudo dac-backup")
 
+    if args.list and args.json:
+        given, found = titles(), filter(None, map(about, backups(*KEEP)))
+        print(json.dumps([{**entry, "title": given.get(entry["name"], "")} for entry in sorted(found, key=lambda entry: entry["at"], reverse=True)]))
+        return
+    if args.settings:
+        path = find(args.settings)
+        try:
+            print(json.dumps(settings_of(path)))
+        except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as err:
+            sys.exit(f"The backup cannot be read: {type(err).__name__}")
+        return
     if args.list:
-        for path in backups() + backups(before_restore=True):
+        given = titles()
+        for path in backups() + backups("-before-restore"):
             info = path.stat()
-            print(f"{path.name}  {info.st_size / 1e6:.1f} MB  {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.st_mtime))}")
+            print(f"{path.name}  {info.st_size / 1e6:.1f} MB  {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.st_mtime))}  {given.get(path.name, '')}".rstrip())
+        return
+    if args.rename:
+        with take_lock("spotify-dac-backup.lock"):
+            repair_titles()
+            name, title = args.rename, args.title.strip()
+            if name not in [path.name for path in backups(*KEEP)]:
+                sys.exit("There is no such backup. See: sudo dac-backup --list")
+            check_title(title, name)
+            set_title(name, title)
+        return
+    if args.delete:
+        # both locks, as for a restore: one that is being put back must stay
+        with take_lock("spotify-dac-setup.lock", "An installation is running, waiting for its end"), \
+                take_lock("spotify-dac-backup.lock"):
+            delete(args.delete)
         return
     if args.finish:
         try:
@@ -451,18 +597,37 @@ def main():
         if chosen:
             restore_command(args, *chosen)
         else:
-            path = make_backup()
+            repair_titles()
+            title = (args.title or "").strip()
+            check_title(title)
+            path = make_backup(args.auto, args.before)
+            if title:
+                set_title(path.name, title)
             remove_old(path)
             say(f"Saved: {path} ({path.stat().st_size / 1e6:.1f} MB)")
 
 
-def choose(args):
-    """The backup and its manifest, after the question."""
+def find(name):
     found = backups()
-    path = (found[0] if found else None) if args.restore == "latest" else next(
-        (p for p in found + backups(before_restore=True) if p.name == args.restore), None)
+    path = (found[0] if found else None) if name == "latest" else next((p for p in backups(*KEEP) if p.name == name), None)
     if path is None:
         sys.exit("There is no such backup. See: sudo dac-backup --list")
+    return path
+
+
+def delete(name):
+    path = next((path for path in backups(*KEEP) if path.name == name), None)  # "latest" is not enough to delete something
+    if path is None:
+        sys.exit("There is no such backup. See: sudo dac-backup --list")
+    if path == unfinished() or (ROOT / STORE / RESTORING).exists():
+        refuse("A restore was cut off, and the box still needs this backup. Restart the box, or restore a backup first.")
+    path.unlink()
+    say(f"Deleted: {path.name}")
+
+
+def choose(args):
+    """The backup and its manifest, after the question."""
+    path = find(args.restore)
     try:
         manifest = read_backup(path)
     except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as err:
@@ -478,7 +643,7 @@ def restore_command(args, path, manifest):
     # a closed terminal does not stop a restore, and a stop from outside still starts the services
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, end_on_signal)
-    before = make_backup("-before-restore")
+    before = make_backup(kind="-before-restore")
     say(f"The present state is saved first: {before.name}")
     undo = f"sudo dac-backup --restore {(unfinished() or before).name}" + (" --wifi" if args.wifi else "")
     try:

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import unittest.mock
 from concurrent.futures import ThreadPoolExecutor
@@ -86,6 +87,45 @@ class PageTests(unittest.TestCase):
         self.assertEqual(response.status, 401)
         self.assertFalse(json.loads(body)["ok"])
 
+
+    def test_a_big_body_only_after_the_sign_in(self):
+        """It is not kept, but read to its end: else the browser does not get the answer."""
+        kept, body, path = [], b"x" * 900_000, "/api/setup/file/look"
+        real = server.Handler._body
+        with unittest.mock.patch.object(server.auth, "settings", lambda: {"use_password": True, "password": "x"}), \
+                unittest.mock.patch.object(server.Handler, "_body", lambda handler, length: kept.append(length) or real(handler, length)):
+            self.assertEqual(self._post(path, body), 401)
+        self.assertEqual(kept, [])
+        self.assertEqual(self._post(path, body), 400)  # no password of the app: it is read, and is no JSON
+        with server.FILE_BODIES, server.FILE_BODIES:
+            self.assertEqual(self._post(path, body), 503)
+        self.assertEqual(self._post(path, body), 400)
+
+    def test_a_slow_body_does_not_keep_its_place(self):
+        with unittest.mock.patch.object(server, "BODY_SECONDS", 0.5), \
+                socket.create_connection(self.httpd.server_address, timeout=5) as link:
+            link.sendall(b"POST /api/setup/file/look HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 900000\r\n\r\n")
+            start = time.monotonic()
+            try:
+                while time.monotonic() - start < 4:
+                    link.sendall(b"x")
+                    time.sleep(0.002)
+            except OSError:
+                pass
+            self.assertLess(time.monotonic() - start, 3)
+        self.assertEqual(self._post("/api/setup/file/look", b"x" * 900_000), 400)  # both places are free
+
+    def test_a_body_that_does_not_come_gets_an_answer(self):
+        with unittest.mock.patch.object(server, "BODY_SECONDS", 0.5), \
+                socket.create_connection(self.httpd.server_address, timeout=5) as link:
+            link.sendall(b"POST /api/setup/file/look HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 900000\r\n\r\nxx")
+            self.assertIn(b" 408 ", link.recv(65536).split(b"\r\n")[0])
+
+    def _post(self, path, body):
+        connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("POST", path, body)
+        return connection.getresponse().status
 
     def test_one_connection_for_many_requests(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=5)

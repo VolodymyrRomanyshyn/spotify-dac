@@ -9,6 +9,7 @@ computer when there is more. How the server works: [../web-ui-plan.md](../web-ui
 | Stations: my stations, and finding new ones | `#/stations`, `#/stations/find` | [stations.md](stations.md) |
 | Settings: a list, and one screen for each part | `#/settings`, `#/settings/<part>` | [config.md](config.md) |
 | Status, inside Settings | `#/settings/status` | [status.md](status.md) |
+| Setup: the questions of a new box | `#/setup`, `#/setup/<page>` | [setup.md](setup.md) |
 | Sign-in, only with a password | any | [sign-in.md](sign-in.md) |
 | Wi-Fi setup on the hotspot, a page of its own | `http://10.42.0.1` | [../network-settings.md](../network-settings.md) |
 
@@ -35,6 +36,7 @@ computer when there is more. How the server works: [../web-ui-plan.md](../web-ui
   something starts on Cancel.
 - **The address** has the open screen, so Back works and a screen can be bookmarked. The pages of the old interface
   (`/radio.html`, `/status.html`, `/settings.html`, `/network.html`) open the matching screen.
+- **The setup** has the screen for itself: no tabs, one question on each page. A new box opens with it, whatever the address says.
 - The Stations tab is hidden while the radio is off.
 
 ## Shared rules
@@ -70,5 +72,6 @@ In `web/static/`: plain HTML, CSS and JavaScript, no framework and no build step
 | `common.js` | requests, light and dark, icons, buttons, rows, sheets, questions, forms |
 | `live.js` | the shared state, the polling, and the actions of the player |
 | `playing.js`, `stations.js`, `settings.js`, `status.js`, `network.js`, `updates.js`, `about.js` | one screen each |
+| `setup.js` | the setup, and Settings > Setup and backup |
 | `app.js` | tabs, addresses, mini player, sign-in |
 | `network.html` | the setup page on the hotspot; it uses only `network.js`, `common.js` and `style.css` |

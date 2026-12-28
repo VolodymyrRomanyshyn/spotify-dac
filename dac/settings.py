@@ -4,7 +4,11 @@ This module is the only one that reads and writes that file, for the app and for
 KEY="value" on each line, because systemd and the shell scripts read it too. Which services follow a setting is in
 setup/services.py.
 """
+import hmac
+import json
+import os
 import re
+import secrets
 import socket
 from typing import Callable, NamedTuple
 
@@ -97,7 +101,7 @@ SETTINGS = {
     "POWER_PIN": Setting("3", PIN, "Pin of the power switch", "hardware"),
     "RESET_PIN": Setting("2", PIN, "Pin of the reset button", "hardware"),
     "LED_PIN": Setting("14", PIN, "Pin of the case LED", "hardware"),
-    "POWER_EN_PIN": Setting("4", PIN),
+    "POWER_EN_PIN": Setting("4", PIN, "Pin that keeps the case powered"),
     "HOLD_SECONDS": Setting("1", number(0, 60)),
     "SYNC_SECONDS": Setting("3", number(0, 60)),
     "ENABLE_RESET": Setting("yes", YES_NO),
@@ -168,6 +172,14 @@ def usable(found):
         found = {**found, "DEVICE_NAME": found["DEVICE_NAME"].encode("utf-8")[:NAME_BYTES].decode("utf-8", "ignore")}
     wrong = {key: value for key, value in found.items() if key in SETTINGS and value and not_allowed(key, value)}
     return {key: value for key, value in found.items() if key not in wrong}, wrong
+
+
+def moved_pins(values, hostname):
+    """{key: pin} for the pins that a sound card on the pins has taken: they get the free ones that are usual then."""
+    if values["AUDIO_OUTPUT"] != "hat":
+        return {}
+    free = defaults(hostname, hat=True)
+    return {key: free[key] for key in ("POWER_PIN", "RESET_PIN", "FAN_PIN") if values[key].isdigit() and int(values[key]) in HAT_PINS}
 
 
 def pins_in_use(values):
@@ -295,11 +307,78 @@ def hotspot_password():
 
 
 def write_api_key(key):
-    write_secret(paths.API_KEY, f'SOLOIST_API_KEY="{key}"\n')
+    _write_typed(paths.API_KEY, "SOLOIST_API_KEY", key)
 
 
 def write_hotspot_password(password):
-    write_secret(paths.HOTSPOT, f'HOTSPOT_PASSWORD="{password}"\n')
+    _write_typed(paths.HOTSPOT, "HOTSPOT_PASSWORD", password)
+
+
+def _write_typed(path, key, value):
+    with files.settings_lock():
+        write_secret(path, f'{key}="{value}"\n')
+        note_secrets(typed={key: value})
+
+
+# ---------- the secrets that a downloaded backup leaves out ----------
+# On a box without a password of the app anybody can set one, and must not find the secrets of the owner in a downloaded backup then. So the box
+# notes each secret that was there before, and each that comes out of a backup on the box. It notes the value, as a hash: whatever is put back
+# later, and in whatever order, is still noted. Only who types that same value takes it off the list, and knows it already.
+
+def secrets_now():
+    return {"SOLOIST_API_KEY": api_key(), "HOTSPOT_PASSWORD": hotspot_password()}
+
+
+def _noted():
+    """(salt, hashes), or None when the file is damaged: then nothing is known, and every secret is left out."""
+    text = files.read(paths.NOT_FOR_A_FILE)
+    if text is None:
+        return secrets.token_hex(16), set()
+    try:
+        found = json.loads(text)
+        bytes.fromhex(found["salt"])
+        return found["salt"], {str(entry) for entry in found["hashes"]}
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def _hash(salt, key, value):
+    return hmac.new(bytes.fromhex(salt), f"{key}={value}".encode("utf-8"), "sha256").hexdigest()
+
+
+def for_a_file(key, value):
+    """Whether a downloaded backup may have this secret. Read the secret first: the note is always there before the secret is."""
+    noted = _noted()
+    return noted is not None and _hash(noted[0], key, value) not in noted[1]
+
+
+def _closes(text):
+    """Whether this web.json asks for a password. A damaged one lets nobody in."""
+    try:
+        return text is not None and json.loads(text)["use_password"] is not False
+    except (ValueError, TypeError, KeyError):
+        return True
+
+
+def put_back_secret(path, text):
+    """After a run that failed. While the box was open somebody may have typed a secret: it must not be closed again without a note of that.
+    Whoever calls this holds files.settings_lock()."""
+    if path == paths.PASSWORD and _closes(text) and not _closes(files.read(path)):
+        note_secrets(secrets_now())
+        os.sync()
+    write_secret(path, text)
+
+
+def note_secrets(add=(), typed=()):
+    """Both {key: value}. Whoever calls this holds files.settings_lock()."""
+    noted = _noted()
+    salt, before = noted or (secrets.token_hex(16), set())
+    if noted is None:
+        add = {**secrets_now(), **dict(add)}
+    hashes = before | {_hash(salt, key, value) for key, value in dict(add).items() if value}
+    hashes -= {_hash(salt, key, value) for key, value in dict(typed).items()}
+    if noted is None or hashes != before:
+        write_secret(paths.NOT_FOR_A_FILE, json.dumps({"salt": salt, "hashes": sorted(hashes)}) + "\n")
 
 
 FOR_THE_APP = 0o640  # root writes, and the user that runs Soloist and the web interface can read

@@ -1,5 +1,6 @@
 # The answers for your music box. Fill in what you want between the quotes, save, and put the card into the Pi.
 # Everything may stay empty. The box reads this file at its first start only, and deletes it then.
+# The app asks the same questions when you open it the first time. A password here protects it already before that.
 # User, Wi-Fi and computer name are not asked here: Raspberry Pi Imager does that.
 
 # The name in the Spotify app and in AirPlay. Empty: the computer name.
@@ -9,7 +10,7 @@ DEVICE_NAME=""
 # or hifiberry-digi (also PiFi Digi+). Empty: a USB DAC.
 AUDIO_HAT_OVERLAY=""
 
-# Your Soloist API key, from https://developer.spotify.com/dashboard. With a key, Spotify is turned on.
+# Your Soloist API key, from https://developer.spotify.com/dashboard/soloist. With a key, Spotify is turned on.
 SOLOIST_API_KEY=""
 
 # The password of the app. Empty: everybody in your network can open the app and change the settings.

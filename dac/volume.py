@@ -80,21 +80,24 @@ class Level:
 
 
 # When playback comes to this device, Spotify sends a level of its own about 0.1 s later (56% was seen while 25% was
-# in use). Nobody chose that level now, so for START_SECONDS every other level is answered with the saved one.
+# in use). When it comes paused, that level comes only with the first sound: 100% was seen 0.9 s after somebody pressed Play,
+# and 8 s after playback had come here. So the first sound begins these seconds again. Nobody chose that level now, so for
+# START_SECONDS every other level is answered with the saved one.
 # Soloist does not say who changed the level: a change in the Spotify app in these seconds is undone too.
 START_SECONDS = 3
 START_TRIES = 10  # answers in one start, so two sides that disagree do not go on for ever
 
 
 class StartGuard:
-    """Follows Soloist's events, and knows whether playback has just come to this device."""
+    """Follows Soloist's events, and knows whether playback has just come to this device, or is heard there for the first time since."""
 
     def __init__(self, clock=time.monotonic):
         self._clock = clock
-        self._active = False
+        self._active = self._playing = False
+        self._heard = False  # since playback has come to this device
         self._until = None
         self._tries = 0
-        self.starts = 0  # how often playback has come to this device
+        self.starts = 0  # how often these seconds have begun
 
     def starting(self):
         until = self._until
@@ -106,8 +109,16 @@ class StartGuard:
         if kind in ("auth_state", "device_changed"):
             active = event.get("is_active") is True
             if active and not self._active:
-                self._until, self._tries, self.starts = self._clock() + START_SECONDS, 0, self.starts + 1
+                self._heard = self._playing
+                self._begin()
             self._active = active
+        elif kind in ("playback_state", "playback_changed"):
+            self._playing = event.get("status") == "playing"
+            if not self._playing and self.starting():
+                self._heard = False  # the "playing" before was of another device, or only for a moment: the first sound is still to come
+            if self._playing and self._active and not self._heard:
+                self._heard = True
+                self._begin()
         elif kind == "volume_changed" and self.starting() and self._tries < START_TRIES:
             level = saved()
             if event.get("volume") != level:
@@ -115,6 +126,9 @@ class StartGuard:
                 return level
         return None
 
+    def _begin(self):
+        self._until, self._tries, self.starts = self._clock() + START_SECONDS, 0, self.starts + 1
+
     def lost(self):
         """Soloist is gone (a restart): it is not the active device any more."""
-        self._active = False
+        self._active = self._playing = False

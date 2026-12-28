@@ -9,15 +9,16 @@
 The installer is the same program: sudo bash install.sh [--config my.conf]
 """
 import argparse
+import json
 import os
 import signal
 import sys
 import time
 from pathlib import Path
 
-from . import files, paths, server, settings  # noqa: F401  (server: a version whose web interface cannot be loaded must not start here either)
+from . import files, paths, server, settings, stations  # noqa: F401  (server: a version whose web interface cannot be loaded must not start here either)
 from .setup import box as setup
-from .setup import questions, record, source, versions
+from .setup import questions, record, source, state, versions
 from .setup.engine import SetupError
 
 HERE = Path(__file__).resolve().parents[1]
@@ -35,6 +36,7 @@ def main():
     commands.add_parser("status")
     commands.add_parser("uninstall").add_argument("--purge", action="store_true", help="the settings and the Spotify login too")
     commands.add_parser("finish")
+    commands.add_parser("setup")  # from the setup page of the app, see wizard.py
     args = parser.parse_args()
     if str(paths.ROOT) == "/" and os.geteuid() != 0:
         sys.exit(f"Run it with sudo: sudo {'bash install.sh' if args.command == 'install' else 'dac ' + args.command}")
@@ -56,9 +58,13 @@ def main():
 
 def run(args):
     """The lock is taken after the questions: the power switch waits for it."""
+    asked = take_answers() if args.command == "setup" else None  # first of all: they must not stay, whatever comes
     if unfinished():  # from a power cut, and the start of the box did not finish it
         with record.take():
-            done = setup.finish(setup.Box())
+            box = setup.Box()
+            done = setup.finish(box)
+        if args.command == "finish" and box.kind and record.needs_restart(record.read()):
+            box.commands.run("systemctl", "reboot")  # the boot settings from before are back, and the box runs with the others
         if args.command == "finish" or not done:
             return done
     if args.command == "update":
@@ -66,6 +72,8 @@ def run(args):
             return setup.update(setup.Box(), lock)
     if args.command == "rollback":
         return rollback(args)
+    if args.command == "setup":
+        return set_up(asked)
     if args.command == "uninstall":
         if input("Uninstall Spotify DAC" + (", with its settings and the Spotify login" if args.purge else "") + "? Type yes: ").strip() != "yes":
             sys.exit("Nothing was changed.")
@@ -73,6 +81,36 @@ def run(args):
             setup.uninstall(setup.Box(), args.purge)
         return True
     return install(args)
+
+
+def not_started(err):
+    """Nobody reads the terminal: the app has to tell it."""
+    record.write({"from": None, "to": None, **(record.read() or {}), "state": "failed", "stage": None,
+                  "reason": f"{err}.".replace("..", "."), "at": int(time.time())})
+
+
+def take_answers():
+    text = files.read(paths.ANSWERS)
+    files.remove(paths.ANSWERS)
+    return json.loads(text) if text else None
+
+
+def set_up(asked):
+    """With the answers of the setup page, or the settings of a backup. The box restarts by itself when that is needed."""
+    if asked is None:
+        raise SetupError("There are no answers.", "This command is for the app. To change the settings here: sudo dac settings")
+    try:
+        box = setup.Box(HERE, asked["answers"])
+        box.kind, box.password_file, box.stations, box.typed = asked["kind"], asked.get("password"), asked.get("stations"), not asked.get("from_the_box")
+        box.check_settings()
+    except (SetupError, settings.SettingError) as err:
+        not_started(err)
+        raise
+    with record.take():
+        done = setup.install(box)
+    if done and record.needs_restart(record.read()):
+        box.commands.run("systemctl", "reboot")
+    return done
 
 
 def unfinished():
@@ -97,8 +135,7 @@ def install(args):
             box.check_settings()
     except (SetupError, settings.SettingError) as err:
         if args.command == "install" and args.update:  # nobody reads the terminal: the app has to tell it
-            record.write({"from": None, "to": None, **(record.read() or {}), "state": "failed", "stage": None,
-                          "reason": f"{err}.".replace("..", "."), "at": int(time.time())})
+            not_started(err)
         raise
     for key in sorted(set(given) - set(settings.SETTINGS) - settings.ANSWERS):
         box.warn(f"The answers file has {key}, which is not a setting.")
@@ -110,6 +147,8 @@ def install(args):
     box.check_settings()
     with record.take():
         done = setup.install(box)
+    if done and ask and (args.command == "settings" or not box.was_installed):
+        state.write(None)  # somebody has answered the questions here: the app need not ask them
     report(box, done, ask)
     return done
 

@@ -68,14 +68,18 @@ they run at boot, because there is no switch that could start them; a case that 
 ## Case and pins
 
 - **Case:** RetroFlag NESPi Case+, or none. With the case: the pins of the power switch, the reset button and the LED.
-  Power enable is shown only; the installer sets it.
+  Power enable is shown only; the setup sets it.
 - **Fan** on a GPIO pin: on or off, and its pin.
 - Both can be turned on at any time: their programs are on every box.
 - Pins are 0-27, each used once, and not one of the pins of the sound card. They are saved together with **Save**, because
   they are checked against each other. The services that use them restart. When one does not start, for example because
   something else uses the pin, the settings from before come back and the screen says so.
 - **No case:** the program of the case goes on until the box is switched off, because it holds the pin that keeps the case powered.
-- The sound card is changed with the installer.
+- The sound card is changed in **Setup and backup**, or with `sudo dac settings`.
+
+## Setup and backup
+
+The questions of a new box again, **Save a backup now**, and the list of all backups. A tap on one shows what is in it, with **Go back**, **Rename** and **Delete**. **Download a backup** and **Restore a file** are for a new card: [setup.md](setup.md).
 
 ## About
 

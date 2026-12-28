@@ -56,10 +56,10 @@ const setupScreen = (function () {
     answers.card = card;
     if (before !== onPins()) answers.pins = {};  // a card on the pins takes some of them
   }
-  // What the box gets, up to one of the steps: a page that was not open yet has no answers.
-  function given(last) {
-    const upTo = editing || !last ? STEPS.length : STEPS.indexOf(last) + 1, body = {};
-    function add(step, values) { if (STEPS.indexOf(step) < upTo) Object.assign(body, values); }
+  // The answers of these steps, as the box takes them.
+  function given(steps) {
+    const body = {};
+    function add(step, values) { if (steps.includes(step)) Object.assign(body, values); }
     add("name", { DEVICE_NAME: answers.DEVICE_NAME.trim() });
     add("sound", { AUDIO_OUTPUT: answers.card === "usb" ? "usb" : "hat", AUDIO_HAT_OVERLAY: onPins() ? answers.card : "" });
     add("sources", { SPOTIFY_ENABLED: answers.SPOTIFY_ENABLED, RADIO_ENABLED: answers.RADIO_ENABLED, AIRPLAY_ENABLED: answers.AIRPLAY_ENABLED });
@@ -72,6 +72,9 @@ const setupScreen = (function () {
     [...(answers.CASE === "nespi" ? CASE_PINS : []), ...(isOn("FAN_ENABLED") ? [FAN_PIN] : [])].forEach(function (pin) { add("extras", { [pin[0]]: pinOf(pin[0]) }); });
     return body;
   }
+  // What the box checks before the next page: the pages so far. When one answer is changed, only that page: what is wrong on another one is
+  // said by the last page, where it can be corrected. The pins depend on the card.
+  function toCheck(step) { return editing ? (step === "extras" ? ["sound", step] : [step]) : STEPS.slice(0, STEPS.indexOf(step) + 1); }
   // The box needs a restart for another card on the pins, and when such a card goes.
   function restarts() {
     const now = info.answers.AUDIO_OUTPUT === "hat" ? info.answers.AUDIO_HAT_OVERLAY : "usb";
@@ -183,7 +186,7 @@ const setupScreen = (function () {
       next: editing ? "Done" : "Next",
       async onNext() {
         const mine = turn;
-        await api("/api/setup/check", { body: { answers: given(step) }, timeout: ANSWER_MS });
+        await api("/api/setup/check", { body: { answers: given(toCheck(step)) }, timeout: ANSWER_MS });
         if (mine !== turn) return;
         if (editing) goBack("check"); else goTo(STEPS[at + 1] || "check");
       } }, options));
@@ -349,7 +352,7 @@ const setupScreen = (function () {
   // ---- the box works ----
   async function start() {
     const restart = restarts(), spotify = isOn("SPOTIFY_ENABLED");
-    await api("/api/setup/start", { body: { answers: given(), state: info.state }, timeout: 20000 });
+    await api("/api/setup/start", { body: { answers: given(STEPS), state: info.state }, timeout: 20000 });
     keep({ step: "work", restart, spotify });
     goTo("work");
   }

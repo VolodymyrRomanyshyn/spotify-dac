@@ -147,7 +147,7 @@ on the box it was made on. System packages are not part of it.
 Open `http://<hostname>.local` on a phone or computer in the same network. It leads to the full address,
 `https://<hostname>.local:8443` (`WEB_PORT`), which works too, also when another program on the box has taken port 80.
 The browser warns about the certificate once, because the box has made it itself. A name that is not found: use the
-IP address of the box instead. A screen at the box shows the address above the login line, and says when something is wrong. With `WEB_USE_PASSWORD=yes` (default) the installer asks for a password,
+IP address of the box instead. A screen at the box shows the address above the login line, and says when the app cannot start or there is no network. With `WEB_USE_PASSWORD=yes` (default) the installer asks for a password,
 stored as a salted hash. Pages: **Home** (sources, volume, AirPlay on/off, radio), **Radio**
 (station list), **Status** (services, CPU, temperature, last update) and **Settings**.
 

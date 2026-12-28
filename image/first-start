@@ -122,6 +122,7 @@ def forget_card():
 def set_up():
     if DONE.exists():  # the power went off, or the card could not be written, before the answers were gone
         forget_card()
+        console.set_up()
         return 0
     console.setting_up()
     wait_for_cloud_init()

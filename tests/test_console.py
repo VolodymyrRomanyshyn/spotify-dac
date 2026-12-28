@@ -28,7 +28,8 @@ class Screen(unittest.TestCase):
         self.numbers, self.name, self.reloads, self.app = ["192.168.1.20"], "kitchen", 0, ""
         for place, name, value in ((console, "ISSUE", self.issue), (console, "STATE", state), (console, "SETUP", state / "setup"),
                                    (console, "app_problem", lambda: self.app), (console, "numbers", lambda: self.numbers), (console, "_reload", self.reload),
-                                   (console.settings, "current", lambda: SETTINGS), (console.socket, "gethostname", lambda: self.name)):
+                                   (console.settings, "current", lambda: SETTINGS), (console.socket, "gethostname", lambda: self.name),
+                                   (console, "hotspot_name", lambda: "Kitchen of before")):
             patch = unittest.mock.patch.object(place, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -77,7 +78,7 @@ class Screen(unittest.TestCase):
         self.assertNotIn("https://", self.shown())
         self.numbers = [captive.HOTSPOT_ADDRESS]
         console.look_again()
-        self.assertIn('"Living room"', self.shown())
+        self.assertIn('"Kitchen of before"', self.shown())  # the one on the air, not the one in the settings
         self.assertIn("http://10.42.0.1", self.shown())
         self.assertEqual(console.HOTSPOT_ADDRESS, captive.HOTSPOT_ADDRESS)
 

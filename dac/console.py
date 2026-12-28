@@ -4,6 +4,7 @@ agetty, the program behind the login line, shows the file ISSUE. It is in memory
 after a restart of the box it is written anew. The program dac-console looks how things are, and changes the text when it is not right:
 - after each start of the app, also one that did not succeed (spotify-dac-console.service);
 - when the network or the name of the box has changed (files/networkmanager/dispatcher).
+Nothing starts it when an app that was ready ends later: the text is then from before, until one of these happens.
 The first start of a box from the image (image/first-start) says itself how far it is.
 
 Everybody in the room can read it: no passwords and no keys, and no text that may hold one.
@@ -13,7 +14,7 @@ import socket
 import subprocess
 import textwrap
 
-from . import files, paths, settings
+from . import files, network, paths, settings
 
 PRODUCT = "Spotify DAC"
 UNIT = "/etc/systemd/system/spotify-dac-console.service"
@@ -85,6 +86,10 @@ def numbers():
     return [number for number in found if "." in number]
 
 
+def hotspot_name():
+    return network.NmcliWifi().look().hotspot_on_air or network.hotspot_name()
+
+
 def app_problem():
     """"" when the app answers, None when it has not been started yet."""
     try:
@@ -122,8 +127,7 @@ def where(found, ready):
     if ready and not at_home:
         if HOTSPOT_ADDRESS not in found:
             return ["The box has no network. Check its cable or its Wi-Fi."]
-        name = settings.current()["DEVICE_NAME"]
-        return wrap(f'The box has no network, so it has a Wi-Fi of its own: "{name}". Join it with a phone and open http://{HOTSPOT_ADDRESS}')
+        return wrap(f'The box has no network, so it has a Wi-Fi of its own: "{hotspot_name()}". Join it with a phone and open http://{HOTSPOT_ADDRESS}')
     port = settings.current()["WEB_PORT"]
     name = socket.gethostname().partition(".")[0]
     return ["Open this address on a phone or computer in the same network:" if ready else "The address of the app, when it runs:",

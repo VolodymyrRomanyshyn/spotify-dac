@@ -11,6 +11,7 @@ bin/                        the programs of the box; /usr/local/sbin has links t
   dac-backup                backup and restore of the whole box
   dac-status                how the box is doing, in the terminal
   dac-helper                the service that is root for the web server
+  dac-console               writes the text for a connected screen
   nespi-power, nespi-fan    the case
 dac/                        the backend, one Python package
   paths.py                  every path of an installed box
@@ -58,6 +59,8 @@ On a box:
 /var/lib/spotify-dac/app/             state of the web server: the volume
 /run/spotify-dac/                     the same until the box restarts: what plays, the level Soloist starts with
 /run/spotify-dac-helper/socket        where the web server asks the helper
+/run/issue.d/spotify-dac.issue        the text for a connected screen; /run/spotify-dac-console/ has its lock and how far the first start is
+/etc/NetworkManager/dispatcher.d/90-spotify-dac   looks at this text again when the network changes
 /var/lib/spotify-dac-setup/           only during a download or a switch: what to do, so that it can be repaired or finished after a power cut
 /var/lib/soloist/                     the Spotify login
 /var/backups/spotify-dac/             backups

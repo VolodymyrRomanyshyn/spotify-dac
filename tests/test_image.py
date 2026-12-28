@@ -62,6 +62,14 @@ class FirstStart(test_setup.FakeBox):
     def config(self):
         return settings.parse_answers((self.root / "etc/spotify-dac/config").read_text())
 
+    def test_the_screen_of_a_box_that_was_set_up_just_before_the_power_went_off(self):
+        self.first_start()
+        state = self.root / "run/spotify-dac-console/setup"
+        state.write_text("a problem of an earlier try")
+        self.first_start()
+        self.assertFalse(state.exists())
+        self.assertNotIn("not set up", self.issue.read_text())
+
     def test_an_empty_card_gives_a_box_with_radio_and_airplay(self):
         self.first_start()
         config = self.config()

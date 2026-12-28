@@ -29,7 +29,7 @@ It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are re
 - Visible in every mode, from the menu on every page.
 - **Connection:** the current network, Ethernet, hotspot, or nothing.
 - **Saved networks:** priority order, Up, Down, Connect, Forget.
-- **Nearby networks:** signal bars, secured or open, and a Save button. Save asks for the password on secured networks, checks it by connecting, and keeps the network if it is accepted. A refused password leaves the Pi where it was: a new network is forgotten again, and a saved one keeps the password it had.
+- **Nearby networks:** signal bars, secured or open, and a Save button. The box's own hotspot is left out while it is on. Save asks for the password on secured networks, checks it by connecting, and keeps the network if it is accepted. A refused password leaves the Pi where it was: a new network is forgotten again, and a saved one keeps the password it had.
 - Passwords are 8 to 63 characters (WPA2 minimum is 8). Open networks need no password.
 
 ## Hotspot card (Wi-Fi page)

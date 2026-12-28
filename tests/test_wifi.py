@@ -239,13 +239,15 @@ class ForgetAndStateTests(unittest.TestCase):
 
 
     def test_the_own_hotspot_is_not_a_network_nearby(self):
-        """While the hotspot is on, the scan of the box finds itself."""
+        """While the hotspot is on, the scan of the box finds itself. When it is off, it is a router with the name of the box."""
         own = {"name": "my-box", "signal": 100, "secure": True}
         svc = wifi.WifiService(wifi.FakeWifi(nearby=[own, *NEARBY]), store=FakeStore())
         others = [n["name"] for n in NEARBY]
         with unittest.mock.patch.object(wifi, "hotspot_name", lambda: "my-box"):
-            self.assertEqual([n["name"] for n in svc.everything()["nearby"]], others)
-            self.assertEqual([n["name"] for n in svc.nearby()], others)
+            for on, wanted in ((True, others), (False, ["my-box", *others])):
+                svc.backend.hotspot = on
+                self.assertEqual([n["name"] for n in svc.everything()["nearby"]], wanted, on)
+                self.assertEqual([n["name"] for n in svc.nearby()], wanted, on)
 
 
 class FakeStore:
@@ -526,6 +528,17 @@ class HotspotOnThePiTests(unittest.TestCase):
         with unittest.mock.patch.object(wifi, "hotspot_name", lambda: "a-new-name"):
             self.assertEqual(service.state()["saved"], ["Home"])
 
+    def test_after_a_new_name_the_running_hotspot_has_the_old_one(self):
+        """It gets the new name at its next start. Until then the old one is what a phone sees, and what the box finds."""
+        backend, service, _ = self.make()
+        backend.start_hotspot()
+        backend.scan = lambda rescan=True: [{"name": name, "signal": 50, "secure": True} for name in ("my-box", "a-new-name")]
+        with unittest.mock.patch.object(wifi, "hotspot_name", lambda: "a-new-name"):
+            self.assertEqual(service.state()["hotspot"]["name"], "my-box")
+            self.assertEqual([[n["name"] for n in nearby] for nearby in (service.everything()["nearby"], service.nearby())], [["a-new-name"]] * 2)
+            backend.stop_hotspot()
+            self.assertEqual(service.state()["hotspot"]["name"], "a-new-name")
+
     def test_a_restarted_watcher_still_looks_for_the_saved_networks(self):
         backend, service, _ = self.make(reachable=["home-profile"])
         backend.start_hotspot()
@@ -737,6 +750,14 @@ class CaptiveRoutingTests(unittest.TestCase):
             self.short(port=port, host="0.0.0.0")
             self.assertEqual(self.answer(("127.0.0.2", port))[1], "http://127.0.0.2/network.html")
             self.assertEqual(self.answer(("127.0.0.1", port))[1], "https://127.0.0.1:8443/")
+
+    def test_the_start_of_both_servers(self):
+        made, done = [], threading.Event()
+        with unittest.mock.patch.object(self.captive, "CaptiveServer", lambda: made.append("hotspot")), \
+                unittest.mock.patch.object(self.captive, "ShortAddressServer", lambda port: (made.append(port), done.set())):
+            self.captive.start(9443)
+            self.assertTrue(done.wait(5))
+        self.assertEqual(made, ["hotspot", 9443])
 
     def test_a_port_that_is_taken_stops_nothing(self):
         """The hotspot first; each of them waits until the port is free, and the app does not wait for them."""

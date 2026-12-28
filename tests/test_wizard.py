@@ -209,8 +209,11 @@ class SetupPage(test_setup.FakeBox):
         self.said = done.stderr
         return json.loads(done.stdout.splitlines()[-1])
 
-    def set_up(self, answers, seen="new", ok=True):
-        self.assertEqual(self.ask("start", answers, seen), {"started": True})
+    def mark(self):
+        return self.ask("look")["mark"]
+
+    def set_up(self, answers, ok=True):
+        self.assertEqual(self.ask("start", answers, self.mark()), {"started": True})
         self.assertIn("started setup", self.said)
         self.dac("setup", ok=ok)
 
@@ -241,7 +244,7 @@ class SetupPage(test_setup.FakeBox):
 
     def test_the_secrets_are_nowhere_else(self):
         self.assertEqual(self.ask("start", {"SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY, "HOTSPOT_ENABLED": "yes", "HOTSPOT_PASSWORD": "hotspot-secret"},
-                                  "new"), {"started": True})
+                                  self.mark()), {"started": True})
         self.assertNotRegex(self.said, KEY)
         self.assertEqual(self.given.stat().st_mode & 0o777, 0o600)
         self.dac("setup")
@@ -252,17 +255,49 @@ class SetupPage(test_setup.FakeBox):
         self.assertNotRegex(self.output, f"{KEY}|hotspot-secret")
 
     def test_the_second_phone(self):
-        """Its page is from before the first one has set up the box."""
+        """Its page is from before the first one has set up the box: a new one, and one that was set up already."""
+        for state, name in (("new", "Kitchen"), (None, "Bathroom")):
+            self.assertEqual(self.state(), state)
+            old = self.mark()
+            self.set_up({"DEVICE_NAME": name})
+            self.ask("done")
+            late = self.ask("start", {"DEVICE_NAME": "Bedroom", "WEB_USE_PASSWORD": "no"}, old)
+            self.assertEqual(late["status"], 409)
+            self.assertIn("meanwhile", late["error"])
+            self.assertFalse(self.given.exists())
+            self.assertEqual(self.config()["DEVICE_NAME"], name)
+            self.assertIsNone(self.state())  # on a box that was set up already no other phone is asked anything
+
+    def test_a_service_that_was_broken_before(self):
+        """The page is there "when something does not work": what this run does not touch is not its fault."""
+        self.set_up({"FAN_ENABLED": "yes"})
+        (self.fake / "active/nespi-fan").unlink()
+        (self.fake / "fail").write_text("systemctl restart nespi-fan\nsystemctl start nespi-fan\n")
         self.set_up({"DEVICE_NAME": "Kitchen"})
-        late = self.ask("start", {"DEVICE_NAME": "Bedroom", "WEB_USE_PASSWORD": "no"}, "new")
-        self.assertEqual(late["status"], 409)
-        self.assertIn("meanwhile", late["error"])
-        self.assertFalse(self.given.exists())
+        self.assertEqual((self.config()["DEVICE_NAME"], self.ask("look")["run"]["state"]), ("Kitchen", "installed"))
+        self.set_up({"DEVICE_NAME": "Bedroom", "FAN_PIN": "20"}, ok=False)  # now it is what was asked for
+        reason = self.ask("look")["run"]["reason"]
+        self.assertIn("The fan of the case does not start.", reason)
+        self.assertIn("The box went back to the settings before", reason)
         self.assertEqual(self.config()["DEVICE_NAME"], "Kitchen")
 
+    def test_a_wrong_key_does_not_stop_the_rest(self):
+        """With and without a power cut in the middle."""
+        for cut in (False, True):
+            self.set_state("new")
+            (self.root / "opt/spotify-dac/current/bin/BROKEN").write_text("soloist\n")
+            if cut:
+                (self.fake / "cut").write_text("systemctl restart spotify-dac-web\n")
+            name = "Kitchen" if cut else "Bedroom"
+            self.set_up({"DEVICE_NAME": name, "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY + str(cut), **(HAT if cut else {})}, ok=not cut)
+            (self.fake / "cut").unlink(missing_ok=True)
+            self.boot()
+            look = self.ask("look")
+            self.assertEqual((look["state"], look["run"]["state"], self.config()["DEVICE_NAME"]), ("listen", "installed", name), look["run"])
+
     def test_while_one_runs_no_other_starts(self):
-        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen"}, "new"), {"started": True})
-        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Bedroom"}, "new")["status"], 409)
+        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen"}, self.mark()), {"started": True})
+        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Bedroom"}, self.mark())["status"], 409)
         self.assertIn("Kitchen", self.given.read_text())  # the second one has not touched them
         look = self.ask("look")
         self.assertEqual((look["busy"], look["run"]["state"], look["run"]["stage"]), (True, "running", "system"))
@@ -293,7 +328,7 @@ class SetupPage(test_setup.FakeBox):
 
     def test_a_power_cut_before_the_switch(self):
         (self.fake / "cut").write_text("dac-update\n")
-        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen", **HAT, "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY}, "new"), {"started": True})
+        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen", **HAT, "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY}, self.mark()), {"started": True})
         self.dac("setup", ok=False)
         self.assertEqual(self.config()["DEVICE_NAME"], "Kitchen")
         self.assertIn("dtoverlay", (self.root / "boot/firmware/config.txt").read_text())
@@ -303,10 +338,39 @@ class SetupPage(test_setup.FakeBox):
         self.assertIn("as it was before", look["run"]["reason"])
         self.assertNotEqual(self.config()["DEVICE_NAME"], "Kitchen")
         self.assertNotIn("dtoverlay", (self.root / "boot/firmware/config.txt").read_text())
+        self.assertIn("systemctl reboot", self.calls())  # the box has started with the new ones
+        self.assertTrue(look["run"]["restart"])
+
+    def test_the_box_has_started_and_does_not_finish_yet(self):
+        """The app runs before "dac finish": this must not be a failure for the page, however long the power was off."""
+        for number, file in enumerate(self.unfinished()[:2]):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("{}")
+            record = {"state": "running", "stage": "switch", "reason": None, "from": None, "to": None, "at": 1000, "kind": "setup"}
+            (self.root / "var/lib/spotify-dac/code.update").write_text(json.dumps(record))
+            uptime = self.root / "proc/uptime"
+            uptime.parent.mkdir(exist_ok=True)
+            uptime.write_text("40.5 100.0\n")
+            self.assertEqual(self.ask("look")["run"]["state"], "running")
+            uptime.write_text("4000.5 100.0\n")
+            run = self.ask("look")["run"]
+            self.assertEqual((run["state"], run["reason"]), ("failed", "It stopped in the middle. Restart the box to finish it."))
+            file.unlink()
+
+    def test_the_answers_never_stay(self):
+        """Also not when something from before has to be finished first, and that does not work."""
+        (self.fake / "cut").write_text("systemctl restart spotify-dac-web\n")
+        self.set_up({"DEVICE_NAME": "Kitchen", **HAT}, ok=False)
+        self.assertTrue(self.unfinished()[0].exists())
+        (self.root / "opt/spotify-dac/current/bin/BROKEN").write_text("spotify-dac-web\n")
+        self.given.write_text(json.dumps({"kind": "setup", "answers": {"DEVICE_NAME": "Bedroom"}}))
+        self.dac("setup", ok=False)
+        self.assertNotEqual(self.config()["DEVICE_NAME"], "Bedroom")
+        self.assertFalse(self.given.exists())
 
     def test_a_power_cut_in_the_switch(self):
         (self.fake / "cut").write_text("systemctl restart spotify-dac-web\n")
-        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen", **HAT}, "new"), {"started": True})
+        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen", **HAT}, self.mark()), {"started": True})
         self.dac("setup", ok=False)
         self.assertEqual(self.state(), "new")
         self.boot()
@@ -325,6 +389,11 @@ class SetupPage(test_setup.FakeBox):
     def test_the_settings_in_a_terminal_are_a_setup_too(self):
         self.install()  # with an answers file nobody was asked
         self.assertEqual(self.state(), "new")
+        code = ("import sys\nfrom dac import cli\ncli.terminal = lambda: True\ncli.with_questions = lambda box, always: box.set_answers({'DEVICE_NAME': 'Kitchen'})\n"
+                "cli.report = lambda *more: None\nsys.argv[1:] = ['settings']\nsys.exit(cli.main())")
+        done = subprocess.run([sys.executable, "-B", "-c", code], env=self.env, capture_output=True, text=True, cwd=self.root / "opt/spotify-dac/current", check=False)
+        self.assertEqual(self.config()["DEVICE_NAME"], "Kitchen", done.stdout + done.stderr)
+        self.assertIsNone(self.state())
 
     def test_the_command_alone_does_nothing(self):
         before = self.snapshot()

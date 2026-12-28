@@ -58,9 +58,13 @@ def main():
 
 def run(args):
     """The lock is taken after the questions: the power switch waits for it."""
+    asked = take_answers() if args.command == "setup" else None  # first of all: they must not stay, whatever comes
     if unfinished():  # from a power cut, and the start of the box did not finish it
         with record.take():
-            done = setup.finish(setup.Box())
+            box = setup.Box()
+            done = setup.finish(box)
+        if args.command == "finish" and box.kind and record.needs_restart(record.read()):
+            box.commands.run("systemctl", "reboot")  # the boot settings from before are back, and the box runs with the others
         if args.command == "finish" or not done:
             return done
     if args.command == "update":
@@ -69,7 +73,7 @@ def run(args):
     if args.command == "rollback":
         return rollback(args)
     if args.command == "setup":
-        return set_up()
+        return set_up(asked)
     if args.command == "uninstall":
         if input("Uninstall Spotify DAC" + (", with its settings and the Spotify login" if args.purge else "") + "? Type yes: ").strip() != "yes":
             sys.exit("Nothing was changed.")
@@ -85,13 +89,16 @@ def not_started(err):
                   "reason": f"{err}.".replace("..", "."), "at": int(time.time())})
 
 
-def set_up():
-    """With the answers of the setup page, or the settings of a backup. The box restarts by itself when that is needed."""
+def take_answers():
     text = files.read(paths.ANSWERS)
     files.remove(paths.ANSWERS)
-    if text is None:
+    return json.loads(text) if text else None
+
+
+def set_up(asked):
+    """With the answers of the setup page, or the settings of a backup. The box restarts by itself when that is needed."""
+    if asked is None:
         raise SetupError("There are no answers.", "This command is for the app. To change the settings here: sudo dac settings")
-    asked = json.loads(text)
     try:
         box = setup.Box(HERE, asked["answers"])
         box.kind, box.password_file = asked["kind"], asked.get("password")

@@ -119,15 +119,24 @@ class Box:
     def note_active(self):
         self.active_before = set(services.working(self))
 
-    def must_work(self):
-        """The services whose failure means that this version is no good. One that did not run before is only told."""
+    def asked_for(self, undo):
+        """The services that this run has turned on, or whose settings it has changed. undo: these settings as they were before."""
+        now, changed = settings.current(), settings_in(undo)
+        before = services.wanted(settings.complete({**settings.stored(), **undo.get("settings", {})}, self.hostname))[1]
+        return {name for name in services.wanted(now)[1] if name not in before or changed & set(services.USES[name][1])}
+
+    def must_work(self, undo=None):
+        """The services whose failure means that this version is no good. One that did not run before is only told.
+        undo: for a setup from the app, what it has changed; not on the way back."""
         # a service that is newer than the version the box went back to has no unit file any more
         running = [name for name in services.wanted(settings.current())[1]
                    if not (name == "soloist" and self.reboot) and (paths.UNITS / f"{name}.service").exists()]
         if not self.was_installed:
             return running
-        # in the app nobody reads a warning, and wrong pins must not stay. A wrong key must not stop the rest: the app tells it
-        needed = {name for name in running if name in self.active_before or name in APP or self.kind and name != "soloist"}
+        needed = {name for name in running if name in self.active_before or name in APP}
+        if self.kind and undo is not None:
+            # in the app nobody reads a warning, and wrong pins must not stay. A wrong key must not stop the rest: the app tells it
+            needed = (needed | self.asked_for(undo) & set(running)) - {"soloist"}
         for name in running:
             if name not in needed and services.not_working(self, [name]):
                 self.warn(f"{services.NAMES[name]} does not run, and it did not run before. See: sudo journalctl -b -u {name}")
@@ -205,7 +214,7 @@ def install(box):
 
 def is_set_up(box):
     """Before the switch counts as finished: after a power cut here, finish() comes back to it."""
-    if box.kind == "setup":
+    if state.read() == state.NEW and box.kind:  # on a box that was set up already, only the page that did it asks
         state.write(state.LISTEN)
         console.look_again()
 
@@ -360,11 +369,11 @@ def finish(box):
     new, old = source.read_version(versions.folder(plan["to"])), source.read_version(versions.folder(plan["from"] or "-"))
     run = Run(box, before.get("from") or (old.commit if old else None), new.commit if new else None, "switch")
     box.switching = True
-    box.active_before = set(services.wanted(settings.current())[1])
+    box.active_before = set(services.working(box) if box.kind else services.wanted(settings.current())[1])
     box.log.line(f"==== finishing the switch to {plan['to']}")
     try:
         versions.switch(box, plan)
-        services.check(box, box.must_work())
+        services.check(box, box.must_work(None if plan["back"] else plan["undo"]))
     except Exception as err:
         err.step = (10, "Finish the switch after a power cut")
         failed(box, run, err)

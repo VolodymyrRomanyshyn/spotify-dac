@@ -39,6 +39,7 @@ NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore|-auto)?\.tar\.gz"
 SETTINGS = ("config", "soloist.env", "hotspot.env", "web.json")  # the files in etc/spotify-dac that --settings prints
 MAX_SETTINGS = 100_000
 MANIFEST = "manifest.json"
+UPDATE = "update"  # this one has no kind in its name: a version from before the kinds must find it, after going back to that version
 MAX_FILE = 300_000_000  # the biggest one that we have is Soloist with some 30 MB
 MAX_NAME = 800          # with the folder that a backup is unpacked in, Linux allows 4096
 CHANGED = (errno.ELOOP, errno.ENXIO, errno.EAGAIN, errno.ENOTDIR)  # a file that has just become a link or a socket, or is locked
@@ -152,8 +153,10 @@ def unit_states():
     return {unit: [run("systemctl", "is-enabled", unit), run("systemctl", "is-active", unit)] for unit in UNITS}
 
 
-def make_backup(kind="", before=""):
-    """before: what is going to change, for the list in the app."""
+def make_backup(auto=False, before="", kind=""):
+    """auto: the box makes it by itself. before: what is going to change, for the list in the app."""
+    if auto and before != UPDATE:
+        kind = "-auto"
     store = ROOT / STORE
     store.mkdir(parents=True, exist_ok=True)
     store.chmod(0o700)
@@ -162,7 +165,7 @@ def make_backup(kind="", before=""):
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     taken = [int(NAME.fullmatch(p.name).group(3) or 1) for p in store.glob(stamp + "*.tar.gz") if NAME.fullmatch(p.name)]
     target = store / f"{stamp}{f'-{max(taken) + 1}' if taken else ''}{kind}.tar.gz"
-    manifest = {"version": 1, "host": socket.gethostname(), "at": int(time.time()), "before": before,
+    manifest = {"version": 1, "host": socket.gethostname(), "at": int(time.time()), "before": before, "auto": auto,
                 "absent": [name for name in FILES if not there(name)],
                 "units": unit_states()}
     new = target.with_name(target.name + ".new")
@@ -210,7 +213,8 @@ def unfinished():
 def remove_old(*needed):
     """The needed ones stay in any case: after a wrong clock the newest backup may have the oldest name."""
     needed += (unfinished(),)
-    for old in [path for kind, most in KEEP.items() for path in backups(kind)[most:]]:
+    kinds = [(kind_of(path), path) for path in backups(*KEEP)]
+    for old in [path for kind, most in KEEP.items() for path in [path for found, path in kinds if found == kind][most:]]:
         if old not in needed:
             old.unlink()
 
@@ -251,11 +255,17 @@ def about(path):
         with tarfile.open(path, "r:gz") as tar:
             first = tar.next()
             manifest = json.load(tar.extractfile(first)) if first and first.name == MANIFEST and first.isreg() else {}
-        kind = NAME.fullmatch(path.name).group(4) or ("-by-hand" if "before" in manifest else "-older")  # it did not say then who made it
+        kind = NAME.fullmatch(path.name).group(4) or ("-auto" if manifest.get("auto") else "-by-hand" if "before" in manifest else "-older")
         return {"name": path.name, "at": int(manifest["at"]), "kind": kind[1:],
                 "before": str(manifest.get("before", ""))}
     except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, tarfile.TarError, zlib.error):
         return None
+
+
+def kind_of(path):
+    """Its place in KEEP. One that cannot be read counts as one of a person."""
+    kind = "-" + (about(path) or {"kind": ""})["kind"]
+    return kind if kind in KEEP else ""
 
 
 def settings_of(path):
@@ -495,7 +505,7 @@ def main():
         if chosen:
             restore_command(args, *chosen)
         else:
-            path = make_backup("-auto" if args.auto else "", args.before)
+            path = make_backup(args.auto, args.before)
             remove_old(path)
             say(f"Saved: {path} ({path.stat().st_size / 1e6:.1f} MB)")
 
@@ -526,7 +536,7 @@ def restore_command(args, path, manifest):
     # a closed terminal does not stop a restore, and a stop from outside still starts the services
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, end_on_signal)
-    before = make_backup("-before-restore")
+    before = make_backup(kind="-before-restore")
     say(f"The present state is saved first: {before.name}")
     undo = f"sudo dac-backup --restore {(unfinished() or before).name}" + (" --wifi" if args.wifi else "")
     try:

@@ -421,6 +421,18 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(len([path for path in store.iterdir() if path.name.endswith("-auto.tar.gz")]), 5)
         self.assertFalse(mine.exists())
 
+    def test_the_one_before_an_update_is_found_by_the_version_before(self):
+        """That version knows names without a kind only. It still counts as one of the box."""
+        self.tool()
+        mine = self.stored()[0]
+        for number in range(7):
+            self.tool("--auto", "--before", "update")
+        self.assertTrue(mine.exists())
+        names = [path.name for path in self.stored()]
+        self.assertEqual((len(names), [name for name in names if "auto" in name]), (6, []))
+        found = json.loads(self.tool("--list", "--json"))
+        self.assertEqual([entry["kind"] for entry in found], ["auto"] * 5 + ["by-hand"])
+
     def test_the_list_for_the_app(self):
         self.tool()
         self.tool("--auto", "--before", "sound card, name")

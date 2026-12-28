@@ -379,7 +379,7 @@ class Check(Step):
     id, name, always = "check", "Check that everything works", True
 
     def do(self, box):
-        names = box.must_work()
+        names = box.must_work(box.undo)
         services.check(box, names, after_change=box.switching)
         if not box.reboot and not services.sees_the_dac(box):
             box.warn("The DAC was not found. Is it switched on? It is used as soon as it is there.")

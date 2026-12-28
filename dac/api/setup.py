@@ -56,7 +56,7 @@ def post_check(req):
 
 
 def post_start(req):
-    return 202, helper.call("setup_start", answers=_answers(req), seen=req.json().get("state"))
+    return 202, helper.call("setup_start", answers=_answers(req), seen=req.json().get("mark"))
 
 
 def post_sound(req):

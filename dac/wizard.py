@@ -3,6 +3,7 @@
 The work is done by dac/setup, in a service of its own, as for an update. The answers go to it in a file that only root can read, never
 in a command: everybody on the box can see those. The page may be open on several phones: only one of them starts something.
 """
+import hashlib
 import json
 import re
 import socket
@@ -100,9 +101,16 @@ def look():
     """How far the box is: whether it is set up, and the setup that runs or was the last one."""
     last, busy = record.read(), record.running()
     ours = last if last and last.get("kind") else {}
-    return {"state": state.read(), "busy": busy,
+    return {"state": state.read(), "mark": mark(last), "busy": busy,
             "run": {"kind": ours["kind"], "state": "running" if busy else ours["state"], "stage": ours.get("stage"), "reason": ours.get("reason"),
                     "at": ours["at"], "restart": record.needs_restart(ours)} if ours else None}
+
+
+def mark(last):
+    """Another one after each setup, update and change of a setting: so a page can tell whether its answers are still about this box."""
+    values = settings.current()
+    seen = [state.read(), last and last["at"], has_password(), [values[key] for key in KEYS]]
+    return hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:16]
 
 
 def check_answers(answers):
@@ -114,10 +122,10 @@ def check_answers(answers):
 
 
 def start(answers, seen):
-    """seen: the state of the box when the page was opened. When somebody else was faster, this must not go over it."""
+    """seen: the mark of the box when the page asked for it. When somebody else was faster, this must not go over it."""
     def still_the_same():
-        if state.read() != seen:
-            raise ApiError(409, "Somebody has set up this box meanwhile. Load the page again.")
+        if mark(record.read()) != seen:
+            raise ApiError(409, "The settings of the box have changed meanwhile. Load the page again.")
     still_the_same()
     try:
         given = check(answers)

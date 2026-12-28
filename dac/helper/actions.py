@@ -75,7 +75,7 @@ def throttled():
 # ---------- the setup page ----------
 
 def setup_start(answers, seen):
-    return wizard.start(answers, None if seen is None else text(seen, "seen"))
+    return wizard.start(answers, text(seen, "mark"))
 
 
 def setup_go_back(name):

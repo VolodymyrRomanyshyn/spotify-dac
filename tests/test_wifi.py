@@ -238,6 +238,16 @@ class ForgetAndStateTests(unittest.TestCase):
         self.assertFalse(marks["Home-WiFi"])
 
 
+    def test_the_own_hotspot_is_not_a_network_nearby(self):
+        """While the hotspot is on, the scan of the box finds itself."""
+        own = {"name": "my-box", "signal": 100, "secure": True}
+        svc = wifi.WifiService(wifi.FakeWifi(nearby=[own, *NEARBY]), store=FakeStore())
+        others = [n["name"] for n in NEARBY]
+        with unittest.mock.patch.object(wifi, "hotspot_name", lambda: "my-box"):
+            self.assertEqual([n["name"] for n in svc.everything()["nearby"]], others)
+            self.assertEqual([n["name"] for n in svc.nearby()], others)
+
+
 class FakeStore:
     def __init__(self, allowed=True, password="stored-pass1"):
         self.allowed = allowed

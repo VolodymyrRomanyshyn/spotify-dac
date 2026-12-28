@@ -460,11 +460,16 @@ class WifiService:
     def everything(self):
         """For the first look of the page. It uses the last scan; "Scan again" makes a new one."""
         state, scan = self.state(), self.backend.scan(rescan=False)
-        return dict(state, nearby=[dict(n, saved=n["name"] in state["saved"]) for n in scan])
+        return dict(state, nearby=self._to_join(scan, state["saved"]))
 
     def nearby(self, rescan=True):
         saved = set(self.backend.saved)
-        return [dict(n, saved=n["name"] in saved) for n in self.backend.scan(rescan=rescan)]
+        return self._to_join(self.backend.scan(rescan=rescan), saved)
+
+    @staticmethod
+    def _to_join(scan, saved):
+        own_name = hotspot_name()  # while the hotspot is on, the box finds itself
+        return [dict(n, saved=n["name"] in saved) for n in scan if n["name"] != own_name]
 
     def save(self, name, password):
         """Test the password by connecting. Success: keep the network and stop the hotspot.

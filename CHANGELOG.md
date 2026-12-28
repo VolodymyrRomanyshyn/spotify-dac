@@ -6,6 +6,7 @@ The app shows these notes in Settings > Updates. How to write them and how to ra
 
 - A shorter address: type http:// and the name of the box with .local behind it, and the app opens. The full address still works.
 - A screen connected to the box shows the address of the app above the login line, and says when something is wrong.
+- While the hotspot is on, the box no longer lists its own hotspot under the networks nearby.
 
 ## 1.0.0 (2026-12-27)
 

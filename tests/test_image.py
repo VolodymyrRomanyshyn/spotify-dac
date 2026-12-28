@@ -178,7 +178,7 @@ class FirstStart(test_setup.FakeBox):
             self.card.write_text(left)
             self.first_start()
             self.assertFalse(self.card.exists())
-            self.assertEqual(self.calls(), "")
+            self.assertRegex(self.calls(), r"\A(systemctl show .* spotify-dac-web\.service\n|agetty --reload\n)*\Z")  # only for the screen
             self.assertEqual(self.snapshot(), before)
 
     @unittest.skipIf(os.geteuid() == 0, "root can write everything")

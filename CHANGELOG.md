@@ -11,6 +11,7 @@ The app shows these notes in Settings > Updates. How to write them and how to ra
 - You can save a backup in the app at any time and give it a name, see which settings are in it, and delete one that you do not need.
 - You can download your settings and stations as a file, locked with a password. A new SD card becomes your old box again with it.
 - The form for the Spotify key has a link to the page where you get the key.
+- Spotify no longer jumps to full volume at the first Play, when a song came to the box paused.
 
 ## 1.1.0 (2026-12-28)
 

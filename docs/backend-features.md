@@ -100,7 +100,8 @@ A source that is not installed is not offered.
   - Every **boot** starts at the default level. A restart of the web service or of Soloist keeps the level in use.
   - Soloist starts at the right level itself (`--initial-volume`), not at its own 40%.
   - **Start guard:** when playback comes to this device, Spotify sends an old level about 0.1 s later. For 3 seconds every other
-    level is answered with the saved one, at most 10 times. The app's own slider works all the time.
+    level is answered with the saved one, at most 10 times. The app's own slider works all the time. When playback comes paused, Spotify
+    sends its level only with the first sound (100% was seen): so the first Play after that begins the 3 seconds again.
   - After that a change from the phone wins at once, and is saved.
   - A refused level is sent again up to 5 times, and again after Soloist comes back.
   - An iPhone that connects over AirPlay is moved to the level of the box, in steps of 6.25%. After that its volume keys change the level.

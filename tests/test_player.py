@@ -393,6 +393,17 @@ class LevelTests(PlayerCase):
         self.phone.change(volume=70)  # later the phone may change it
         self.is_soon(lambda: self.p.level.percent == 70)
 
+    def test_spotify_comes_paused_and_is_loud_at_the_first_play(self):
+        self.phone.change(status="paused", active=True)
+        time.sleep(0.45)
+        self.assertFalse(self.p.guard.starting())
+        self.phone.change(status="playing")
+        self.phone.change(volume=100)
+        self.is_soon(lambda: self.phone.volume == 25)
+        self.stays(lambda: self.p.level.percent == 25, 0.5)
+        self.phone.change(volume=70)  # later the phone may change it
+        self.is_soon(lambda: self.p.level.percent == 70)
+
     def test_the_app_can_change_it_while_spotify_starts(self):
         self.phone.level_at_start = 56
         self.phone.change(status="playing", active=True)

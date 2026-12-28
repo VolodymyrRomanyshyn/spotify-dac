@@ -677,7 +677,7 @@ class CaptiveRoutingTests(unittest.TestCase):
         call.assert_not_called()
 
     def short(self, **options):
-        server = self.captive.ShortAddressServer(8443, host="127.0.0.1", **{"port": 0, **options})
+        server = self.captive.ShortAddressServer(8443, **{"port": 0, "host": "127.0.0.1", **options})
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return server.server_address

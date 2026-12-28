@@ -408,6 +408,43 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(len(names), 5)
         self.assertEqual(sorted(line.split()[0] for line in self.tool("--list").splitlines()), names)
 
+    def test_its_own_backups_do_not_push_out_those_of_a_person(self):
+        store = self.root / "var/backups/spotify-dac"
+        self.tool()
+        mine = self.stored()[0]
+        for number in range(7):
+            self.tool("--auto", "--before", f"change {number}")
+        self.assertTrue(mine.exists())
+        self.assertEqual(len([path for path in store.iterdir() if path.name.endswith("-auto.tar.gz")]), 5)
+        for _ in range(6):
+            self.tool()
+        self.assertEqual(len([path for path in store.iterdir() if path.name.endswith("-auto.tar.gz")]), 5)
+        self.assertFalse(mine.exists())
+
+    def test_the_list_for_the_app(self):
+        self.tool()
+        self.tool("--auto", "--before", "sound card, name")
+        broken = self.root / "var/backups/spotify-dac/20200101-000000.tar.gz"
+        broken.write_bytes(b"x")
+        found = json.loads(self.tool("--list", "--json"))
+        self.assertEqual([(entry["kind"], entry["before"]) for entry in found], [("auto", "sound card, name"), ("by-hand", "")])
+        self.assertIn("-auto.tar.gz", found[0]["name"])
+        self.assertIn(found[0]["name"], self.tool("--list"))
+
+    def test_only_the_settings_of_a_backup(self):
+        self.write("etc/spotify-dac/web.json", '{"use_password": false}')
+        self.tool("--auto")
+        self.write("etc/spotify-dac/config", "later")
+        name = self.stored()[0].name
+        self.assertEqual(json.loads(self.tool("--settings", name)), {"config": 'DEVICE_NAME="Kitchen"\n', "web.json": '{"use_password": false}'})
+        self.assertIn("no such backup", self.tool("--settings", "../../etc/hostname", code=1))
+
+    def test_one_of_its_own_can_be_put_back(self):
+        self.tool("--auto")
+        self.write("etc/spotify-dac/config", "later")
+        self.tool("--restore", "latest", "--yes")
+        self.assertEqual(self.read("etc/spotify-dac/config"), 'DEVICE_NAME="Kitchen"\n')
+
     def test_the_second_backup_of_a_second_is_the_newer_one(self):
         store = self.root / "var/backups/spotify-dac"
         store.mkdir(parents=True)

@@ -7,8 +7,9 @@
   sudo dac-backup --restore latest --wifi  the Wi-Fi networks too
 
 The backups are in /var/backups/spotify-dac, readable by root only: they hold the API key and the Wi-Fi passwords.
-The newest 5 are kept. Before a restore the present state is saved as well, as "...-before-restore", so that a restore
-can be undone; "latest" never means one of those. The time in the names is UTC.
+The newest 5 are kept, and the newest 5 that the box has made by itself before a change ("...-auto"). Before a restore
+the present state is saved as well, as "...-before-restore", so that a restore can be undone; "latest" never means one of
+those. The time in the names is UTC.
 """
 import argparse
 import contextlib
@@ -33,8 +34,10 @@ from pathlib import Path
 ROOT = Path(os.environ.get("SPOTIFY_DAC_ROOT", "/"))  # another folder in the tests
 PROGRAM = Path(__file__).resolve()
 STORE = "var/backups/spotify-dac"
-KEEP, KEEP_BEFORE_RESTORE = 5, 2
-NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore)?\.tar\.gz")
+KEEP = {"": 5, "-auto": 5, "-before-restore": 2}  # of each kind: one that the box makes by itself never pushes out one that somebody has made
+NAME = re.compile(r"(\d{8})-(\d{6})(?:-(\d+))?(-before-restore|-auto)?\.tar\.gz")
+SETTINGS = ("config", "soloist.env", "hotspot.env", "web.json")  # the files in etc/spotify-dac that --settings prints
+MAX_SETTINGS = 100_000
 MANIFEST = "manifest.json"
 MAX_FILE = 300_000_000  # the biggest one that we have is Soloist with some 30 MB
 MAX_NAME = 800          # with the folder that a backup is unpacked in, Linux allows 4096
@@ -149,7 +152,8 @@ def unit_states():
     return {unit: [run("systemctl", "is-enabled", unit), run("systemctl", "is-active", unit)] for unit in UNITS}
 
 
-def make_backup(kind=""):
+def make_backup(kind="", before=""):
+    """before: what is going to change, for the list in the app."""
     store = ROOT / STORE
     store.mkdir(parents=True, exist_ok=True)
     store.chmod(0o700)
@@ -158,7 +162,7 @@ def make_backup(kind=""):
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     taken = [int(NAME.fullmatch(p.name).group(3) or 1) for p in store.glob(stamp + "*.tar.gz") if NAME.fullmatch(p.name)]
     target = store / f"{stamp}{f'-{max(taken) + 1}' if taken else ''}{kind}.tar.gz"
-    manifest = {"version": 1, "host": socket.gethostname(), "at": int(time.time()),
+    manifest = {"version": 1, "host": socket.gethostname(), "at": int(time.time()), "before": before,
                 "absent": [name for name in FILES if not there(name)],
                 "units": unit_states()}
     new = target.with_name(target.name + ".new")
@@ -185,11 +189,11 @@ def make_backup(kind=""):
     return target
 
 
-def backups(before_restore=False):
-    """The backups that were asked for, or those made before a restore. The newest first."""
+def backups(*kinds):
+    """The backups of these kinds (see KEEP); without one, all but those made before a restore. The newest first."""
     store = ROOT / STORE
     found = [(NAME.fullmatch(p.name), p) for p in (store.glob("*.tar.gz") if store.is_dir() else [])]
-    found = [(m.group(1), m.group(2), int(m.group(3) or 1), p) for m, p in found if m and bool(m.group(4)) == before_restore]
+    found = [(m.group(1), m.group(2), int(m.group(3) or 1), p) for m, p in found if m and (m.group(4) or "") in (kinds or ("", "-auto"))]
     return [entry[-1] for entry in sorted(found, reverse=True)]
 
 
@@ -206,7 +210,7 @@ def unfinished():
 def remove_old(*needed):
     """The needed ones stay in any case: after a wrong clock the newest backup may have the oldest name."""
     needed += (unfinished(),)
-    for old in backups()[KEEP:] + backups(before_restore=True)[KEEP_BEFORE_RESTORE:]:
+    for old in [path for kind, most in KEEP.items() for path in backups(kind)[most:]]:
         if old not in needed:
             old.unlink()
 
@@ -239,6 +243,31 @@ def read_backup(path):
     if not manifest or manifest.get("version") != 1:
         raise ValueError("this is not a backup of dac-backup")
     return manifest
+
+
+def about(path):
+    """What the app shows of a backup, or None when it cannot be read. Its first file says it, so this is quick."""
+    try:
+        with tarfile.open(path, "r:gz") as tar:
+            first = tar.next()
+            manifest = json.load(tar.extractfile(first)) if first and first.name == MANIFEST and first.isreg() else {}
+        kind = NAME.fullmatch(path.name).group(4) or ("-by-hand" if "before" in manifest else "-older")  # it did not say then who made it
+        return {"name": path.name, "at": int(manifest["at"]), "kind": kind[1:],
+                "before": str(manifest.get("before", ""))}
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, tarfile.TarError, zlib.error):
+        return None
+
+
+def settings_of(path):
+    """{name: text} of the settings in a backup."""
+    read_backup(path)
+    found = {}
+    with tarfile.open(path, "r:gz") as tar:
+        for member in tar:
+            folder, _, name = member.name.rpartition("/")
+            if folder == FOLDERS[0] and name in SETTINGS and member.isreg() and member.size <= MAX_SETTINGS:
+                found[name] = tar.extractfile(member).read().decode("utf-8")
+    return found
 
 
 def replace_folder(new, target):
@@ -420,13 +449,28 @@ def main():
     parser.add_argument("--restore", metavar="NAME", help='the name of a backup, or "latest"')
     parser.add_argument("--wifi", action="store_true", help="with --restore: the Wi-Fi networks too")
     parser.add_argument("--yes", action="store_true", help="with --restore: do not ask")
+    # for the setup and for the app
+    parser.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)    # the box makes this one by itself
+    parser.add_argument("--before", default="", help=argparse.SUPPRESS)           # what is going to change
+    parser.add_argument("--json", action="store_true", help=argparse.SUPPRESS)    # with --list
+    parser.add_argument("--settings", metavar="NAME", help=argparse.SUPPRESS)     # prints the settings of a backup, with their secrets
     parser.add_argument("--finish", action="store_true", help=argparse.SUPPRESS)  # after a power cut
     args = parser.parse_args()
     if str(ROOT) == "/" and os.geteuid() != 0:
         sys.exit("Run with sudo: sudo dac-backup")
 
+    if args.list and args.json:
+        print(json.dumps(sorted(filter(None, map(about, backups(*KEEP))), key=lambda entry: entry["at"], reverse=True)))
+        return
+    if args.settings:
+        path = find(args.settings)
+        try:
+            print(json.dumps(settings_of(path)))
+        except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as err:
+            sys.exit(f"The backup cannot be read: {type(err).__name__}")
+        return
     if args.list:
-        for path in backups() + backups(before_restore=True):
+        for path in backups() + backups("-before-restore"):
             info = path.stat()
             print(f"{path.name}  {info.st_size / 1e6:.1f} MB  {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.st_mtime))}")
         return
@@ -451,18 +495,22 @@ def main():
         if chosen:
             restore_command(args, *chosen)
         else:
-            path = make_backup()
+            path = make_backup("-auto" if args.auto else "", args.before)
             remove_old(path)
             say(f"Saved: {path} ({path.stat().st_size / 1e6:.1f} MB)")
 
 
-def choose(args):
-    """The backup and its manifest, after the question."""
+def find(name):
     found = backups()
-    path = (found[0] if found else None) if args.restore == "latest" else next(
-        (p for p in found + backups(before_restore=True) if p.name == args.restore), None)
+    path = (found[0] if found else None) if name == "latest" else next((p for p in backups(*KEEP) if p.name == name), None)
     if path is None:
         sys.exit("There is no such backup. See: sudo dac-backup --list")
+    return path
+
+
+def choose(args):
+    """The backup and its manifest, after the question."""
+    path = find(args.restore)
     try:
         manifest = read_backup(path)
     except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error) as err:

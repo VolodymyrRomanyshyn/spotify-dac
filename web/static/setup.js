@@ -541,7 +541,7 @@ const setupScreen = (function () {
 
 // Settings > Setup and backup
 const backupScreen = (function () {
-  let host = null;
+  let host = null, saved = null;  // saved: where the list is
   const pad = function (number) { return String(number).padStart(2, "0"); };
   function when(at) {
     const time = new Date(at * 1000), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at * 1000).setHours(0, 0, 0, 0)) / 86400000);
@@ -559,24 +559,44 @@ const backupScreen = (function () {
       if (!await confirmAction("Go back to these settings?", "Name, sound card, sources and passwords become as they were then. The stations stay. If the sound card is another one, the box restarts.", "Go back")) return;
       button.disabled = true;
       try { await api("/api/setup/backups", { body: { name: backup.name, confirm: true }, timeout: 60000 }); app.go("setup/work"); } catch (err) { toast(err.message, "bad"); button.disabled = false; }
-    }, "btn small"));
+    }, "btn small"), iconButton("trash", "Delete the backup of " + when(backup.at), async function (event) {
+      const button = event.currentTarget;
+      if (!await confirmAction("Delete this backup?", when(backup.at) + ". It cannot be brought back. The box itself stays as it is.", "Delete", true)) return;
+      button.disabled = true;
+      try { list(await api("/api/setup/backups/delete", { body: { name: backup.name, confirm: true }, timeout: 60000 })); toast("Deleted"); } catch (err) { toast(err.message, "bad"); button.disabled = false; }
+    }));
     return line;
+  }
+  function saveRow() {
+    const line = el("div", "row"), button = textButton("Save now", async function () {
+      button.disabled = true;
+      button.textContent = "Saving ...";
+      try { list(await api("/api/setup/backups/save", { method: "POST", timeout: 180000 })); toast("Saved"); } catch (err) { toast(err.message, "bad"); }
+      button.disabled = false;
+      button.textContent = "Save now";
+    }, "btn small");
+    line.append(rowText("Save a backup", "Settings, passwords, stations and logins"), button);
+    return line;
+  }
+  function list(found) {
+    if (!saved) return;
+    saved.replaceChildren(group("Saved on the box", found.backups.length ? found.backups.map(row) : [el("p", "empty", "Nothing is saved yet.")],
+      "The box also saves itself before every change of the setup and before every update. It keeps the newest five of these, and the newest five of yours."));
   }
   return {
     title: "Setup and backup",
     show(box) {
       host = box;
-      const again = el("a", "row link"), saved = el("div");
+      const again = el("a", "row link");
+      saved = el("div");
       again.href = "#/setup";
       again.append(icon("settings", 24), rowText("Set up again", "The same questions, with your answers filled in"), icon("chevron", 18));
-      box.replaceChildren(group("Setup", [again], "For a new DAC, or when something does not work."), saved);
+      box.replaceChildren(group("Setup", [again], "For a new DAC, or when something does not work."), group("Backup", [saveRow()]), saved);
       api("/api/setup/backups").then(function (found) {
-        if (host !== box) return;
-        saved.replaceChildren(group("Saved on the box", found.backups.length ? found.backups.map(row) : [el("p", "empty", "Nothing is saved yet.")],
-          "The box saves its settings by itself before every change of the setup and before every update. It keeps the last five."));
+        if (host === box) list(found);
       }).catch(function (err) { if (host === box) saved.replaceChildren(el("p", "empty", "Cannot read the saved settings: " + err.message)); });
     },
-    hide() { host = null; },
+    hide() { host = null; saved = null; },
     when, what,
   };
 })();

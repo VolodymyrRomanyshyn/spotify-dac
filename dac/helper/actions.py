@@ -82,6 +82,10 @@ def setup_go_back(name):
     return wizard.go_back(text(name, "The name of the backup"))
 
 
+def backup_delete(name):
+    return wizard.delete(text(name, "The name of the backup"))
+
+
 # ---------- the network ----------
 
 def setup_page_used():
@@ -133,6 +137,8 @@ ACTIONS = {
     "setup_done": wizard.done,
     "setup_backups": wizard.backups,
     "setup_go_back": setup_go_back,
+    "backup_save": wizard.save,
+    "backup_delete": backup_delete,
     "soloist_check": soloist.check,
     "soloist_update": soloist.update,
 }

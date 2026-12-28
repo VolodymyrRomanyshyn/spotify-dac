@@ -443,6 +443,25 @@ class BackupTests(unittest.TestCase):
         self.assertIn("-auto.tar.gz", found[0]["name"])
         self.assertIn(found[0]["name"], self.tool("--list"))
 
+    def test_one_is_deleted(self):
+        self.tool()
+        self.tool("--auto", "--before", "name")
+        kept, gone = self.stored()[0].name, next(path.name for path in self.stored() if "-auto" in path.name)
+        for name in ("latest", "../../../etc/spotify-dac/config", "20200101-000000.tar.gz"):
+            self.tool("--delete", name, code=1)
+        self.assertEqual(len(self.stored()), 2)
+        self.tool("--delete", gone)
+        self.assertEqual([path.name for path in self.stored()], [kept])
+
+    def test_the_one_that_a_cut_off_restore_needs_is_not_deleted(self):
+        self.tool()
+        name, store = self.stored()[0].name, self.root / "var/backups/spotify-dac"
+        for file in (".unfinished", ".restoring"):
+            (store / file).write_text(name)
+            self.assertIn("still needs this backup", self.tool("--delete", name, code=1))
+            self.assertTrue((store / name).exists())
+            (store / file).unlink()
+
     def test_only_the_settings_of_a_backup(self):
         self.write("etc/spotify-dac/web.json", '{"use_password": false}')
         self.tool("--auto")

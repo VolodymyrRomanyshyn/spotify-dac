@@ -156,17 +156,42 @@ def done():
 
 # ---------- the backups ----------
 
-def _backup(*args):
+def _backup(*args, failed="The backups cannot be read. See: sudo dac-backup --list"):
     code, out, err = run([sys.executable, "-B", str(BACKUP), *args], timeout=BACKUP_SECONDS)
     if code != 0:
         print(f"setup: dac-backup: {err.strip()}", flush=True)  # what it prints may be a password: only its errors
-        raise ApiError(502, "The backups cannot be read. See: sudo dac-backup --list")
-    return json.loads(out)
+        raise ApiError(502, failed)
+    return out
+
+
+def _saved():
+    return json.loads(_backup("--list", "--json"))
 
 
 def backups():
     """[{name, at, kind, before}], the newest first."""
-    return {"backups": _backup("--list", "--json")}
+    return {"backups": _saved()}
+
+
+def _not_while_it_works():
+    """What is saved then is a mixture, and what is deleted may be the way back."""
+    if record.running():
+        raise ApiError(409, "The box is being set up or updated. Try again when it is done.")
+
+
+def save():
+    """A backup of a person, as "sudo dac-backup" makes it: of everything, not only of the settings."""
+    _not_while_it_works()
+    _backup(failed="The backup did not work. Check the free disk space of the box.")
+    return backups()
+
+
+def delete(name):
+    if name not in [entry["name"] for entry in _saved()]:
+        raise ApiError(404, "There is no such backup")
+    _not_while_it_works()
+    _backup("--delete", name, failed="This backup was not deleted. The box may still need it: restart the box and try again.")
+    return backups()
 
 
 def _password_of(text):
@@ -184,9 +209,9 @@ def _password_of(text):
 
 def go_back(name):
     """To the settings of a backup: name, sound card, sources and passwords. The programs, the stations and the Spotify login stay."""
-    if name not in [entry["name"] for entry in _backup("--list", "--json")]:
+    if name not in [entry["name"] for entry in _saved()]:
         raise ApiError(404, "There is no such backup")
-    found = _backup("--settings", name)
+    found = json.loads(_backup("--settings", name))
     values = settings.complete(settings.usable(settings.parse(found.get("config", "")))[0], socket.gethostname())
     given = {key: value for key, value in values.items() if key not in NOT_FROM_A_BACKUP}
     for file, key in (("soloist.env", "SOLOIST_API_KEY"), ("hotspot.env", "HOTSPOT_PASSWORD")):

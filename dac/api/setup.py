@@ -80,6 +80,16 @@ def post_backup(req):
     return 202, helper.call("setup_go_back", name=req.json().get("name"))
 
 
+def post_backup_save(req):
+    return 200, helper.call("backup_save")
+
+
+def post_backup_delete(req):
+    if req.json().get("confirm") is not True:
+        raise ApiError(400, "confirm must be true to delete a backup")
+    return 200, helper.call("backup_delete", name=req.json().get("name"))
+
+
 ROUTES = {
     ("GET", "/api/setup"): get_setup,
     ("POST", "/api/setup/check"): post_check,
@@ -88,4 +98,6 @@ ROUTES = {
     ("POST", "/api/setup/done"): post_done,
     ("GET", "/api/setup/backups"): get_backups,
     ("POST", "/api/setup/backups"): post_backup,
+    ("POST", "/api/setup/backups/save"): post_backup_save,
+    ("POST", "/api/setup/backups/delete"): post_backup_delete,
 }

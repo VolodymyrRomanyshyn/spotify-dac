@@ -79,7 +79,7 @@ they run at boot, because there is no switch that could start them; a case that 
 
 ## Setup and backup
 
-The questions of a new box again, and the settings that the box has saved by itself: [setup.md](setup.md).
+The questions of a new box again, **Save now** for a backup, and the list of all backups with **Go back** and a bin: [setup.md](setup.md).
 
 ## About
 

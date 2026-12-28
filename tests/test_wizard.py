@@ -431,6 +431,25 @@ class SetupPage(test_setup.FakeBox):
     def test_only_a_backup_of_the_list(self):
         for name in ("../../etc/passwd", "latest", "20200101-000000.tar.gz", "--restore"):
             self.assertEqual(self.ask("go_back", name)["status"], 404, name)
+            self.assertEqual(self.ask("delete", name)["status"], 404, name)
+
+    def test_a_backup_without_the_setup(self):
+        """Settings > Setup and backup: Save now, and the bin. Nothing of the box changes, and nothing restarts."""
+        self.set_state(None)
+        before = self.config()
+        saved = self.ask("save")["backups"]
+        self.assertEqual([(entry["kind"], entry["before"]) for entry in saved], [("by-hand", "")])
+        self.assertEqual((self.config(), self.record()["kind"]), (before, None))
+        self.set_up({"DEVICE_NAME": "Kitchen"})
+        self.assertEqual([entry["kind"] for entry in self.ask("backups")["backups"]], ["auto", "by-hand"])
+        self.assertEqual([entry["kind"] for entry in self.ask("delete", saved[0]["name"])["backups"]], ["auto"])
+        self.assertEqual(self.ask("delete", saved[0]["name"])["status"], 404)
+
+    def test_no_backup_is_saved_or_deleted_while_the_box_works(self):
+        saved = self.ask("save")["backups"]
+        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen"}, self.mark()), {"started": True})
+        self.assertEqual((self.ask("save")["status"], self.ask("delete", saved[0]["name"])["status"]), (409, 409))
+        self.assertEqual(self.ask("backups")["backups"], saved)
 
     def test_a_password_that_is_none(self):
         for text in ("{", "[]", "{}", '{"use_password": true}', '{"use_password": true, "password": "x"}', '{"use_password": "no"}'):

@@ -5,6 +5,7 @@
   sudo dac-backup --list                   show the backups
   sudo dac-backup --restore latest         put everything back (or the name of a backup); asks first
   sudo dac-backup --restore latest --wifi  the Wi-Fi networks too
+  sudo dac-backup --delete NAME            delete one backup for good
 
 The backups are in /var/backups/spotify-dac, readable by root only: they hold the API key and the Wi-Fi passwords.
 The newest 5 are kept, and the newest 5 that the box has made by itself before a change ("...-auto"). Before a restore
@@ -458,6 +459,7 @@ def main():
     parser.add_argument("--list", action="store_true", help="show the backups")
     parser.add_argument("--restore", metavar="NAME", help='the name of a backup, or "latest"')
     parser.add_argument("--wifi", action="store_true", help="with --restore: the Wi-Fi networks too")
+    parser.add_argument("--delete", metavar="NAME", help="delete this backup for good")
     parser.add_argument("--yes", action="store_true", help="with --restore: do not ask")
     # for the setup and for the app
     parser.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)    # the box makes this one by itself
@@ -483,6 +485,12 @@ def main():
         for path in backups() + backups("-before-restore"):
             info = path.stat()
             print(f"{path.name}  {info.st_size / 1e6:.1f} MB  {time.strftime('%Y-%m-%d %H:%M', time.localtime(info.st_mtime))}")
+        return
+    if args.delete:
+        # both locks, as for a restore: one that is being put back must stay
+        with take_lock("spotify-dac-setup.lock", "An installation is running, waiting for its end"), \
+                take_lock("spotify-dac-backup.lock", "Another backup or restore is running, waiting for its end"):
+            delete(args.delete)
         return
     if args.finish:
         try:
@@ -516,6 +524,16 @@ def find(name):
     if path is None:
         sys.exit("There is no such backup. See: sudo dac-backup --list")
     return path
+
+
+def delete(name):
+    path = next((path for path in backups(*KEEP) if path.name == name), None)  # "latest" is not enough to delete something
+    if path is None:
+        sys.exit("There is no such backup. See: sudo dac-backup --list")
+    if path == unfinished() or (ROOT / STORE / RESTORING).exists():
+        sys.exit("A restore was cut off, and the box still needs this backup. Restart the box, or restore a backup first.")
+    path.unlink()
+    say(f"Deleted: {path.name}")
 
 
 def choose(args):

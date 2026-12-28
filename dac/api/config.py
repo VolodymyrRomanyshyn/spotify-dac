@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .. import helper, settings
 from ..player import player
+from ..setup import state
 from . import auth
 from .common import FEATURE_KEYS, ApiError, as_text, feature_on, installed
 
@@ -40,12 +41,13 @@ FILES_VERSION = _files_version()
 
 
 def get_device(req):
-    """The name and the colours of the app, whether it uses a password, and the version of its files.
+    """The name and the colours of the app, whether it uses a password, whether it is set up, and the version of its files.
     An app that stays open for days reloads itself when the version changes."""
     values = settings.current()
     light, dark = settings.ACCENTS[values["ACCENT_COLOR"]]
     return 200, {"name": values["DEVICE_NAME"], "accent_light": light, "accent_dark": dark,
-                 "password": bool(auth.settings().get("use_password")), "version": FILES_VERSION}
+                 "password": bool(auth.settings().get("use_password")), "version": FILES_VERSION,
+                 "setup": state.read()}
 
 
 def post_config(req):

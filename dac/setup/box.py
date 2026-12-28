@@ -9,7 +9,7 @@ import time
 import traceback
 
 from .. import console, files, paths, settings, updater
-from . import record, services, source, versions
+from . import record, services, source, state, versions
 from .engine import Commands, Log, Screen, SetupError, Step, run_steps
 from .steps import STEPS, BootConfig, Check, Packages, Soloist, check_free_space
 
@@ -42,6 +42,9 @@ class Box:
         self.reboot = self.switching = False
         self.by_hand = False  # the user goes back to the version before
         self.changed_settings = set()
+        # "setup": the setup page of the app has started this. "restore": it goes back to saved settings. None: something else
+        self.kind = None
+        self.password_file = None  # the whole web.json, from a backup
 
     def set_answers(self, given):
         self.answers = {key: value for key, value in given.items() if key in settings.ANSWERS}
@@ -123,10 +126,12 @@ class Box:
                    if not (name == "soloist" and self.reboot) and (paths.UNITS / f"{name}.service").exists()]
         if not self.was_installed:
             return running
+        # in the app nobody reads a warning, and wrong pins must not stay. A wrong key must not stop the rest: the app tells it
+        needed = {name for name in running if name in self.active_before or name in APP or self.kind and name != "soloist"}
         for name in running:
-            if name not in self.active_before and name not in APP and services.not_working(self, [name]):
+            if name not in needed and services.not_working(self, [name]):
                 self.warn(f"{services.NAMES[name]} does not run, and it did not run before. See: sudo journalctl -b -u {name}")
-        return [name for name in running if name in self.active_before or name in APP]
+        return [name for name in running if name in needed]
 
     def remember(self, **before):
         """What was before a change, on the disk before the change: after a power cut the next start puts it back."""
@@ -148,7 +153,8 @@ class Run:
     """Writes the record of this run."""
 
     def __init__(self, box, old, new, stage):
-        self.data = {"state": "running", "stage": stage, "reason": None, "from": old, "to": new, "at": int(time.time())}
+        self.data = {"state": "running", "stage": stage, "reason": None, "from": old, "to": new, "at": int(time.time()),
+                     "kind": box.kind}
         self.box = box
         before = record.read()
         self.restart = before["restart_box"] if record.needs_restart(before) else None  # still needed, whatever this run changes
@@ -190,10 +196,18 @@ def install(box):
         failed(box, run, err)
         return False
     versions.clean_up()
+    is_set_up(box)
     run.write(state="installed", stage=None)
     versions.settled()
     box.log.line("==== done")
     return True
+
+
+def is_set_up(box):
+    """Before the switch counts as finished: after a power cut here, finish() comes back to it."""
+    if box.kind == "setup":
+        state.write(state.LISTEN)
+        console.look_again()
 
 
 def failed(box, run, err):
@@ -278,6 +292,9 @@ def go_back(box, plan, reason):
         return False
     changed_settings = settings_in(undo)
     undo_settings(box, undo)
+    if "CASE" in undo.get("settings", ()) and "nespi-power" not in box.active_before and settings.current()["CASE"] == "none":
+        # systemd would try to start it again and again. It has never held the pin that keeps the case powered
+        box.commands.run("systemctl", "stop", "nespi-power.service")
     old_files = versions.saved_system_files(old)
     if old == bad:
         versions.save_system_files(old, versions.system_files(versions.folder(old), box.uid(), settings.current()))
@@ -339,6 +356,7 @@ def finish(box):
         undo_after_a_cut(box)
         return True
     before = record.read() or {}
+    box.kind = before.get("kind")
     new, old = source.read_version(versions.folder(plan["to"])), source.read_version(versions.folder(plan["from"] or "-"))
     run = Run(box, before.get("from") or (old.commit if old else None), new.commit if new else None, "switch")
     box.switching = True
@@ -355,6 +373,7 @@ def finish(box):
         run.write(state="failed", works=True, stage=None, reason=f"{plan['back']} The box went back, and everything works again.")
     else:
         versions.clean_up()
+        is_set_up(box)
         run.write(state="installed", stage=None)
     versions.switch_done()
     return True
@@ -363,6 +382,7 @@ def finish(box):
 def undo_after_a_cut(box):
     """The switch had not begun: only settings, passwords and boot settings can be new."""
     undo, now, old = json.loads(files.read(paths.UNDO)), versions.linked(paths.CURRENT), source.installed()
+    box.kind = (record.read() or {}).get("kind")
     run = Run(box, old.commit if old else None, None, "settings")
     undo_settings(box, undo)
     if now:  # they are running already, with the new settings

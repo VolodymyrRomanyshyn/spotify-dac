@@ -1,5 +1,4 @@
 """Status page: services, Soloist, DAC, power, heat, system and the last update."""
-import glob
 import os
 import re
 import threading
@@ -7,15 +6,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .. import helper, paths, settings
+from .. import helper, paths, settings, soundcard
 from ..player import player
 from ..system import ApiError, in_session, run
 
 SERVICES = ["soloist", "spotify-dac-radio", "nespi-power", "nespi-fan", "spotify-dac-web", "spotify-dac-helper"]
 UPDATE_LOG = Path("/var/log/spotify-dac-update.log")
 THERMAL = Path("/sys/class/thermal/thermal_zone0/temp")
-HAT = Path("/proc/device-tree/hat")
-
 
 # PipeWire and WirePlumber run in the soloist user's session, not as system services
 SESSION_SERVICES = ["pipewire", "pipewire-pulse", "wireplumber"]
@@ -70,43 +67,24 @@ def _soloist():
     return {"version": _soloist_version(), "api": soloist_api()}
 
 
-def _hat():
-    """What a sound card on the pins says about itself: (product, maker). Not every one has the chip for that."""
-    def read(name):
-        try:
-            return (HAT / name).read_text(encoding="utf-8", errors="replace").strip("\0 \n") or None
-        except OSError:
-            return None
-    return read("product"), read("vendor")
-
-
 def card():
     """Sound cards (index, name, driver, and the name for people) and the playback streams that are open."""
-    cards = []
-    try:
-        for line in Path("/proc/asound/cards").read_text(encoding="utf-8").splitlines():
-            match = re.match(r"^\s*(\d+) \[(.*?)\s*\]: (\S+)", line)
-            if match:
-                cards.append({"index": int(match.group(1)), "name": match.group(2), "driver": match.group(3), "title": match.group(2)})
-            elif cards and line.strip():  # the second line of a card: "Topping E30 at usb-0000:01:00.0-1.3, high speed"
-                cards[-1]["title"] = line.strip().partition(" at usb-")[0]
-    except OSError:
-        pass
+    cards = soundcard.cards()
     names = {card["index"]: card["name"] for card in cards}
     streams = []
-    for path in glob.glob("/proc/asound/card*/pcm*p/sub*/status"):
+    for path in sorted(paths.real("/proc/asound").glob("card*/pcm*p/sub*/status")):
         try:
-            text = Path(path).read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        card_index = int(re.search(r"card(\d+)", path).group(1))
+        card_index = int(re.search(r"card(\d+)/pcm", str(path)).group(1))
         state = re.search(r"state: (\w+)", text)
         if state is None and text.strip().startswith("closed"):
             state_name = "closed"
         else:
             state_name = state.group(1) if state else None
         try:
-            hw = Path(path).with_name("hw_params").read_text(encoding="utf-8")
+            hw = path.with_name("hw_params").read_text(encoding="utf-8")
         except OSError:
             hw = ""
         rate, channels, form = (re.search(pattern, hw, re.MULTILINE) for pattern in (r"^rate: (\d+)", r"^channels: (\d+)", r"^format: (\w+)"))
@@ -117,7 +95,7 @@ def card():
     for stream in streams:
         if stream["state"] == "RUNNING" and playing is False:
             stream["state"] = "idle"
-    product, maker = _hat()
+    product, maker = soundcard.hat()
     return {"cards": cards, "streams": streams, "hat": {"product": product, "maker": maker}}
 
 

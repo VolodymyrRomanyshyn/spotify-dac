@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
-from dac import updates  # noqa: E402
+from dac import paths, updates  # noqa: E402
 from dac.api import status  # noqa: E402
 from test_live_page import ENGINE  # noqa: E402
 
@@ -46,16 +46,14 @@ class CardTests(unittest.TestCase):
     def setUp(self):
         self.box = Path(tempfile.mkdtemp(prefix="about-"))
         self.addCleanup(shutil.rmtree, self.box)
-        real = status.glob.glob
-        for name, value in {"Path": lambda name: Path(str(name).replace("/proc", str(self.box), 1)), "HAT": self.box / "hat",
-                            "glob": unittest.mock.Mock(glob=lambda pattern: real(pattern.replace("/proc", str(self.box), 1)))}.items():
-            patch = unittest.mock.patch.object(status, name, value)
-            patch.start()
-            self.addCleanup(patch.stop)
+        patch = unittest.mock.patch.object(paths, "ROOT", self.box)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def write(self, name, text):
-        (self.box / name).parent.mkdir(parents=True, exist_ok=True)
-        (self.box / name).write_text(text, encoding="utf-8")
+        path = self.box / "proc" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
     def test_a_usb_card(self):
         self.write("asound/cards", USB)
@@ -74,8 +72,8 @@ class CardTests(unittest.TestCase):
         self.assertEqual(status.card()["streams"], [{"card": "E30", "state": "closed", "rate": None, "channels": None, "format": None}])
 
     def test_a_card_on_the_pins_says_its_name(self):
-        self.write("hat/product", "Pi-DAC PRO\0")
-        self.write("hat/vendor", "\0")
+        self.write("device-tree/hat/product", "Pi-DAC PRO\0")
+        self.write("device-tree/hat/vendor", "\0")
         self.assertEqual(status.card()["hat"], {"product": "Pi-DAC PRO", "maker": None})
 
 

@@ -6,7 +6,7 @@ import inspect
 import threading
 import time
 
-from .. import apply, network, settings, soloist, stations, updates
+from .. import apply, network, settings, soloist, stations, updates, wizard
 from ..system import ApiError, run, systemctl
 
 SCREENS = {"save_settings": ("config",), "save_hardware": ("hardware",)}
@@ -72,6 +72,16 @@ def throttled():
     return out.strip() if rc == 0 else ""
 
 
+# ---------- the setup page ----------
+
+def setup_start(answers, seen):
+    return wizard.start(answers, None if seen is None else text(seen, "seen"))
+
+
+def setup_go_back(name):
+    return wizard.go_back(text(name, "The name of the backup"))
+
+
 # ---------- the network ----------
 
 def setup_page_used():
@@ -117,6 +127,12 @@ ACTIONS = {
     "update_look": updates.look,
     "update": updates.update,
     "rollback": updates.rollback,
+    "setup_look": wizard.look,
+    "setup_check": wizard.check_answers,
+    "setup_start": setup_start,
+    "setup_done": wizard.done,
+    "setup_backups": wizard.backups,
+    "setup_go_back": setup_go_back,
     "soloist_check": soloist.check,
     "soloist_update": soloist.update,
 }

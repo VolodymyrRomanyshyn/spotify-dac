@@ -15,6 +15,7 @@ import subprocess
 import textwrap
 
 from . import files, network, paths, settings
+from .setup import state
 
 PRODUCT = "Spotify DAC"
 UNIT = "/etc/systemd/system/spotify-dac-console.service"
@@ -115,6 +116,8 @@ def text():
         lines = ["starting"]
     elif app:
         lines = ["the app does not run", *wrap(app)]
+    elif state.read() == state.NEW:
+        lines = ["waiting for you", "Open the app and answer a few questions. Then the box is ready."]
     else:
         lines = ["ready"]
     lines[0] = f"{PRODUCT}: {lines[0]}"

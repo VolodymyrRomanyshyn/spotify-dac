@@ -97,7 +97,7 @@ SETTINGS = {
     "POWER_PIN": Setting("3", PIN, "Pin of the power switch", "hardware"),
     "RESET_PIN": Setting("2", PIN, "Pin of the reset button", "hardware"),
     "LED_PIN": Setting("14", PIN, "Pin of the case LED", "hardware"),
-    "POWER_EN_PIN": Setting("4", PIN),
+    "POWER_EN_PIN": Setting("4", PIN, "Pin that keeps the case powered"),
     "HOLD_SECONDS": Setting("1", number(0, 60)),
     "SYNC_SECONDS": Setting("3", number(0, 60)),
     "ENABLE_RESET": Setting("yes", YES_NO),
@@ -168,6 +168,14 @@ def usable(found):
         found = {**found, "DEVICE_NAME": found["DEVICE_NAME"].encode("utf-8")[:NAME_BYTES].decode("utf-8", "ignore")}
     wrong = {key: value for key, value in found.items() if key in SETTINGS and value and not_allowed(key, value)}
     return {key: value for key, value in found.items() if key not in wrong}, wrong
+
+
+def moved_pins(values, hostname):
+    """{key: pin} for the pins that a sound card on the pins has taken: they get the free ones that are usual then."""
+    if values["AUDIO_OUTPUT"] != "hat":
+        return {}
+    free = defaults(hostname, hat=True)
+    return {key: free[key] for key in ("POWER_PIN", "RESET_PIN", "FAN_PIN") if values[key].isdigit() and int(values[key]) in HAT_PINS}
 
 
 def pins_in_use(values):

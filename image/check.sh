@@ -5,7 +5,7 @@ ROOT="${1:?the folder of the image}"
 bad=0
 wrong() { echo "::error title=The image is not clean::$*"; bad=1; }
 
-for path in etc/spotify-dac opt/spotify-dac var/lib/spotify-dac var/lib/soloist usr/local/bin/soloist etc/resolv.conf.image \
+for path in etc/spotify-dac opt/spotify-dac var/lib/spotify-dac var/lib/spotify-dac-setup var/lib/soloist usr/local/bin/soloist etc/resolv.conf.image \
             usr/sbin/policy-rc.d var/lib/NetworkManager/secret_key var/lib/systemd/random-seed var/lib/systemd/credential.secret \
             var/lib/spotify-dac-image root/.bash_history root/.git-credentials root/.gitconfig; do
   if [ -e "$ROOT/$path" ] || [ -L "$ROOT/$path" ]; then wrong "/$path is there"; fi

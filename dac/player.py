@@ -103,6 +103,13 @@ class Player:
     def stop_radio(self):
         return self.radio.stop()
 
+    def quiet(self):
+        """Stops what plays, for the melody of the setup page."""
+        with self._switch():
+            self.radio.stop()
+            self._stop_airplay()
+            self.spotify.pause()
+
     def turn_airplay(self, on):
         if not on:
             self.airplay.stop()

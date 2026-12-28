@@ -24,6 +24,14 @@ def streams(text):
     return found
 
 
+def sink():
+    """The name that PipeWire has for the DAC of the settings, or None when it is not there."""
+    rc, out, _ = run(in_session("pactl", "list", "short", "sinks"))
+    pattern = settings.current()["DAC_SINK_PATTERN"]
+    names = [line.split("\t")[1] for line in out.splitlines() if "\t" in line] if rc == 0 else []
+    return next((name for name in names if name.startswith(pattern)), None)
+
+
 class Sound:
     def __init__(self, changed=lambda: None):
         """changed(): when a stream has started or stopped to play, or has another level."""
@@ -57,15 +65,11 @@ class Sound:
 
     def set_up_dac(self):
         """PipeWire starts a card at 40%. The level is for the sources to set, so the card itself stays at 100%."""
-        rc, out, _ = run(in_session("pactl", "list", "short", "sinks"))
-        pattern = settings.current()["DAC_SINK_PATTERN"]
-        for line in out.splitlines() if rc == 0 else []:
-            name = line.split("\t")[1] if "\t" in line else ""
-            if name.startswith(pattern):
-                run(in_session("pactl", "set-default-sink", name))
-                run(in_session("pactl", "set-sink-volume", name, "100%"))
-                print(f"sound: {name} is the output, at 100%", flush=True)
-                return
+        name = sink()
+        if name:
+            run(in_session("pactl", "set-default-sink", name))
+            run(in_session("pactl", "set-sink-volume", name, "100%"))
+            print(f"sound: {name} is the output, at 100%", flush=True)
 
     def follow(self):
         """Until close(). Each error is printed once."""

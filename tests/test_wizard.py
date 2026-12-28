@@ -1,0 +1,372 @@
+"""The setup page of the app, on the side of the box: the answers, the sound card, the melody, a whole run of the setup, and the
+saved settings. No Pi needed: python3 -m unittest discover -s tests -p test_wizard.py
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
+
+import test_setup  # noqa: E402
+from dac import paths, settings, soundcard, system, wizard  # noqa: E402
+
+KEY = "soloist-key-1234"
+HASH = f"scrypt${'0a' * 16}${'0b' * 32}"  # this Mac may have no scrypt
+HAT = {"AUDIO_OUTPUT": "hat", "AUDIO_HAT_OVERLAY": "iqaudio-dacplus"}
+CARDS = """ 0 [Headphones     ]: bcm2835_headpho - bcm2835 Headphones
+                      bcm2835 Headphones
+ 1 [Mic            ]: USB-Audio - Mic
+                      A Microphone at usb-0000:01:00.0-1.1, full speed
+ 2 [E30            ]: USB-Audio - E30
+                      Topping E30 at usb-0000:01:00.0-1.3, high speed
+"""
+
+
+class BoxFolder(unittest.TestCase):
+    """A folder that is the disk of a box, for the functions that run in this program."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        inside = {name: self.root / str(value).split("root-for-tests/", 1)[-1] for name, value in vars(paths).items()
+                  if isinstance(value, Path) and "root-for-tests/" in str(value)}
+        for name, value in {**inside, "ROOT": self.root}.items():
+            patch = unittest.mock.patch.object(paths, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def write(self, name, text=""):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+@unittest.skipIf(paths.ROOT == Path("/"), "only without a real box")
+class AnswerTests(BoxFolder):
+    def setUp(self):
+        super().setUp()
+        self.write("etc/spotify-dac/config", 'DEVICE_NAME="Box"\nSPOTIFY_ENABLED="no"\nRADIO_ENABLED="yes"\nAUDIO_OUTPUT="usb"\n'
+                   'CASE="none"\nUPDATE_TRIGGER="boot"\nPOWER_PIN="3"\nRESET_PIN="2"\nFAN_PIN="21"\n')
+        self.write("opt/spotify-dac/current/version.json")  # it is installed
+        self.password = unittest.mock.patch.object(wizard.auth, "AUTH_FILE", self.root / "etc/spotify-dac/web.json")
+        self.password.start()
+        self.addCleanup(self.password.stop)
+
+    def refused(self, **answers):
+        with self.assertRaises(settings.SettingError) as error:
+            wizard.check(answers)
+        return str(error.exception)
+
+    def test_only_what_the_page_asks(self):
+        for key in ("SOURCE_DIR", "WEB_PORT", "GPIO_CHIP", "SOLOIST_WS_PORT", "UPDATE_TRIGGER", "DAC_SINK_PATTERN", "PATH", ""):
+            self.assertIn("nobody has asked", self.refused(**{key: "/tmp/x"}), key)
+
+    def test_values_that_cannot_be_used(self):
+        for key, value in (("DEVICE_NAME", ""), ("DEVICE_NAME", "x" * 33), ("DEVICE_NAME", 'a"b'), ("DEVICE_NAME", "$(reboot)"), ("DEVICE_NAME", "two\nlines"),
+                           ("DEVICE_NAME", "half \ud83d"), ("DEVICE_NAME", None), ("DEVICE_NAME", ["a"]), ("RADIO_ENABLED", True), ("ACCENT_COLOR", "pink"),
+                           ("AUDIO_OUTPUT", "hdmi"), ("AUDIO_HAT_OVERLAY", "vc4-kms-v3d"), ("AUDIO_HAT_OVERLAY", "iqaudio-dacplus\ndtparam=x"),
+                           ("POWER_PIN", "28"), ("POWER_PIN", "-1"), ("FAN_PIN", "x"), ("WEB_USE_PASSWORD", "maybe"), ("WEB_PASSWORD", "a\0b")):
+            text = self.refused(**{key: value})
+            self.assertNotIn("_", text)  # the texts are for people
+        self.assertIn("Device name", self.refused(DEVICE_NAME=""))
+        self.assertIn("object", self.assertRaises(settings.SettingError, wizard.check, ["a"]) or "object")
+
+    def test_a_sound_card_on_the_pins(self):
+        self.assertEqual(self.refused(AUDIO_OUTPUT="hat"), "Choose the sound card.")
+        given = wizard.check({**HAT, "CASE": "nespi", "FAN_ENABLED": "yes"})
+        self.assertEqual([given[key] for key in ("POWER_PIN", "RESET_PIN", "FAN_PIN")], ["17", "27", "22"])
+        self.assertIn("GPIO 3 is used by the sound card", self.refused(**HAT, CASE="nespi", POWER_PIN="3"))
+        self.assertIn("GPIO 14 is used for both", self.refused(CASE="nespi", RESET_PIN="14"))
+        self.assertNotIn("AUDIO_HAT_OVERLAY", wizard.check({"AUDIO_OUTPUT": "usb", "AUDIO_HAT_OVERLAY": "iqaudio-dacplus"}))
+
+    def test_a_new_case_updates_at_power_off(self):
+        self.assertEqual(wizard.check({"CASE": "nespi"})["UPDATE_TRIGGER"], "poweroff")
+        self.write("etc/spotify-dac/config", 'CASE="nespi"\nUPDATE_TRIGGER="none"\n')
+        self.assertNotIn("UPDATE_TRIGGER", wizard.check({"CASE": "nespi"}))
+
+    def test_something_must_play(self):
+        self.assertIn("at least one", self.refused(SPOTIFY_ENABLED="no", RADIO_ENABLED="no", AIRPLAY_ENABLED="no"))
+
+    def test_the_key(self):
+        self.assertIn("Paste the key", self.refused(SPOTIFY_ENABLED="yes"))
+        self.assertIn("Paste the key", self.refused(SPOTIFY_ENABLED="yes", SOLOIST_API_KEY="  "))
+        text = self.refused(SPOTIFY_ENABLED="yes", SOLOIST_API_KEY='secret"part')
+        self.assertNotIn("secret", text)
+        self.assertEqual(wizard.check({"SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": f" {KEY} "})["SOLOIST_API_KEY"], KEY)
+        self.assertNotIn("SOLOIST_API_KEY", wizard.check({"SPOTIFY_ENABLED": "no", "SOLOIST_API_KEY": "x"}))
+        self.write("etc/spotify-dac/soloist.env", f'SOLOIST_API_KEY="{KEY}"\n')
+        self.assertNotIn("SOLOIST_API_KEY", wizard.check({"SPOTIFY_ENABLED": "yes"}))  # the stored one stays
+
+    def test_the_password_of_the_app(self):
+        for typed in ({}, {"WEB_PASSWORD": ""}, {"WEB_PASSWORD": "1234567"}):
+            self.assertIn("at least 8", self.refused(WEB_USE_PASSWORD="yes", **typed))
+        self.assertEqual(wizard.check({"WEB_USE_PASSWORD": "yes", "WEB_PASSWORD": "12345678"})["WEB_PASSWORD"], "12345678")
+        self.assertEqual(wizard.check({"WEB_USE_PASSWORD": "no", "WEB_PASSWORD": "12345678"}), {"WEB_USE_PASSWORD": "no"})
+        self.write("etc/spotify-dac/web.json", json.dumps({"use_password": True, "password": HASH}))
+        self.assertEqual(wizard.check({"WEB_USE_PASSWORD": "yes"}), {"WEB_USE_PASSWORD": "yes"})
+        self.assertIn("at least 8", self.refused(WEB_USE_PASSWORD="yes", WEB_PASSWORD="short"))
+        self.write("etc/spotify-dac/web.json", "{")  # nobody can sign in with that one
+        self.assertIn("at least 8", self.refused(WEB_USE_PASSWORD="yes"))
+
+    def test_the_password_of_the_hotspot(self):
+        self.assertIn("8 to 63", self.refused(HOTSPOT_ENABLED="yes"))
+        self.assertIn("8 to 63", self.refused(HOTSPOT_ENABLED="yes", HOTSPOT_PASSWORD="short"))
+        self.assertNotIn("HOTSPOT_PASSWORD", wizard.check({"HOTSPOT_ENABLED": "no", "HOTSPOT_PASSWORD": "short"}))
+        self.write("etc/spotify-dac/hotspot.env", 'HOTSPOT_PASSWORD="12345678"\n')
+        self.assertEqual(wizard.check({"HOTSPOT_ENABLED": "yes", "HOTSPOT_PASSWORD": ""}), {"HOTSPOT_ENABLED": "yes"})
+
+
+@unittest.skipIf(paths.ROOT == Path("/"), "only without a real box")
+class SoundCardTests(BoxFolder):
+    def test_a_usb_card_that_can_play(self):
+        self.assertEqual(soundcard.found(), [])
+        self.write("proc/asound/cards", CARDS)
+        self.write("proc/asound/card0/pcm0p/info")
+        self.write("proc/asound/card1/usbid", "1234:5678")
+        self.write("proc/asound/card1/pcm0c/info")
+        self.assertEqual(soundcard.found(), [])  # the headphone jack of the Pi, and a microphone
+        self.write("proc/asound/card2/usbid", "152a:8750")
+        self.write("proc/asound/card2/pcm0p/info")
+        self.assertEqual(soundcard.found(), [{"id": "usb", "title": "Topping E30"}])
+
+    def test_a_card_on_the_pins_comes_first(self):
+        self.test_a_usb_card_that_can_play()
+        self.write("proc/device-tree/hat/vendor", "IQaudIO Limited www.iqaudio.com\0")
+        self.write("proc/device-tree/hat/product", "Pi-DAC PRO\0")
+        self.assertEqual(soundcard.found(), [{"id": "iqaudio-dacplus", "title": "IQaudIO Pi-DAC PRO"}, {"id": "usb", "title": "Topping E30"}])
+
+    def test_only_a_sure_name_is_a_card(self):
+        for product, maker, overlay in (("Pi-DAC+", "IQaudIO Limited", "iqaudio-dacplus"), ("Raspberry Pi DAC Pro", "Raspberry Pi Ltd.", "iqaudio-dacplus"),
+                                        ("HiFiBerry DAC+", "HiFiBerry", "hifiberry-dacplus"), ("Digi+", "HiFiBerry", "hifiberry-digi"),
+                                        ("Pi-DigiAMP+", "IQaudIO Limited", None), ("Sense HAT", "Raspberry Pi", None), ("DAC+ DSP", "HiFiBerry", None),
+                                        ("Pi-DAC PRO", None, None), (None, "HiFiBerry", None), (None, None, None)):
+            self.assertEqual(soundcard.overlay_of(product, maker), overlay, product)
+        self.assertLessEqual({overlay for _, _, overlay in soundcard.KNOWN}, {overlay for overlay, _ in soundcard.HATS})
+
+    def test_the_melody(self):
+        data = soundcard.melody()
+        self.assertEqual(len(data), 4 * int(soundcard.RATE * soundcard.SECONDS))
+        self.assertLess(max(data[-4:]), 5)  # the end is silent
+        calls = []
+
+        def pacat(command, input, **more):
+            calls.append((command, len(input)))
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+        with unittest.mock.patch.object(soundcard.audio, "sink", lambda: "alsa_output.usb-E30"), unittest.mock.patch.object(soundcard.subprocess, "run", pacat), \
+                unittest.mock.patch.object(soundcard, "in_session", lambda *command: list(command)):
+            for level in (0, 25, 100):
+                soundcard.play(level)
+        self.assertEqual([re.search(r"--volume=(\d+)", " ".join(command)).group(1) for command, _ in calls], ["9830", "16384", "26214"])
+        self.assertIn("--device=alsa_output.usb-E30", calls[0][0])
+
+    def test_no_melody_without_a_card(self):
+        with unittest.mock.patch.object(soundcard.audio, "sink", lambda: None), self.assertRaises(system.ApiError) as error:
+            soundcard.play(25)
+        self.assertEqual(error.exception.status, 409)
+        self.assertTrue(soundcard._plays.acquire(blocking=False))  # the next try may play
+        soundcard._plays.release()
+
+
+class SetupPage(test_setup.FakeBox):
+    """What the helper and the program that it starts do, on a box that is new from the image."""
+
+    def setUp(self):
+        super().setUp()
+        self.answers.write_text('RADIO_ENABLED="yes"\nAIRPLAY_ENABLED="yes"\nSPOTIFY_ENABLED="no"\nAUDIO_OUTPUT="usb"\nWEB_USE_PASSWORD="no"\n')
+        self.install()
+        self.boot()
+        self.wizard = self.root / "var/lib/spotify-dac-setup/wizard.json"
+        self.set_state("new")
+        self.given = self.root / "run/spotify-dac-setup-answers.json"
+
+    def set_state(self, state):
+        self.wizard.parent.mkdir(parents=True, exist_ok=True)
+        self.wizard.write_text(json.dumps({"state": state}))
+
+    def state(self):
+        return json.loads(self.wizard.read_text())["state"] if self.wizard.exists() else None
+
+    def ask(self, what, *values):
+        """Runs a function of dac/wizard.py in the installed version, as the helper does. systemd-run only notes what it is to start."""
+        code = ("import json, sys\nfrom dac import updates, wizard\nfrom dac.system import ApiError\n"
+                "updates._start = lambda command: print('started', *command, file=sys.stderr)\n"
+                "try:\n    print(json.dumps(getattr(wizard, sys.argv[1])(*json.loads(sys.argv[2]))))\n"
+                "except ApiError as err:\n    print(json.dumps({'status': err.status, 'error': err.message}))")
+        done = subprocess.run([sys.executable, "-B", "-c", code, what, json.dumps(values)], env=self.env, capture_output=True, text=True,
+                              cwd=self.root / "opt/spotify-dac/current", check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.said = done.stderr
+        return json.loads(done.stdout.splitlines()[-1])
+
+    def set_up(self, answers, seen="new", ok=True):
+        self.assertEqual(self.ask("start", answers, seen), {"started": True})
+        self.assertIn("started setup", self.said)
+        self.dac("setup", ok=ok)
+
+    def config(self):
+        return settings.parse((self.root / "etc/spotify-dac/config").read_text())
+
+    def test_a_usb_card_needs_no_restart(self):
+        self.set_up({"DEVICE_NAME": "Kitchen", "AUDIO_OUTPUT": "usb", "RADIO_ENABLED": "yes", "AIRPLAY_ENABLED": "no", "SPOTIFY_ENABLED": "no",
+                     "ACCENT_COLOR": "green", "WEB_USE_PASSWORD": "no"})
+        self.assertEqual((self.config()["DEVICE_NAME"], self.config()["ACCENT_COLOR"]), ("Kitchen", "green"))
+        self.assertNotIn("systemctl reboot", self.calls())
+        self.assertEqual(self.state(), "listen")
+        look = self.ask("look")
+        self.assertEqual((look["state"], look["busy"], look["run"]["state"], look["run"]["kind"], look["run"]["restart"]), ("listen", False, "installed", "setup", False))
+        self.assertIn("name, sources, colour", self.ask("backups")["backups"][0]["before"])
+        self.assertEqual(self.ask("done"), {})
+        self.assertIsNone(self.state())
+
+    def test_a_card_on_the_pins_restarts_the_box(self):
+        self.set_up({**HAT, "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY, "HOTSPOT_ENABLED": "yes", "HOTSPOT_PASSWORD": "hotspot-secret"})
+        self.assertIn("systemctl reboot", self.calls())
+        self.assertIn("dtoverlay=iqaudio-dacplus", (self.root / "boot/firmware/config.txt").read_text())
+        self.assertIn(KEY, (self.root / "etc/spotify-dac/soloist.env").read_text())
+        self.assertTrue(self.ask("look")["run"]["restart"])
+        self.boot()
+        look = self.ask("look")
+        self.assertEqual((look["state"], look["run"]["state"], look["run"]["restart"]), ("listen", "installed", False))
+
+    def test_the_secrets_are_nowhere_else(self):
+        self.assertEqual(self.ask("start", {"SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY, "HOTSPOT_ENABLED": "yes", "HOTSPOT_PASSWORD": "hotspot-secret"},
+                                  "new"), {"started": True})
+        self.assertNotRegex(self.said, KEY)
+        self.assertEqual(self.given.stat().st_mode & 0o777, 0o600)
+        self.dac("setup")
+        self.assertFalse(self.given.exists())
+        for path in self.root.rglob("*"):
+            if path.is_file() and not path.is_symlink() and path.name not in ("soloist.env", "hotspot.env"):
+                self.assertNotRegex(path.read_bytes().decode("utf-8", "replace"), f"{KEY}|hotspot-secret", path)
+        self.assertNotRegex(self.output, f"{KEY}|hotspot-secret")
+
+    def test_the_second_phone(self):
+        """Its page is from before the first one has set up the box."""
+        self.set_up({"DEVICE_NAME": "Kitchen"})
+        late = self.ask("start", {"DEVICE_NAME": "Bedroom", "WEB_USE_PASSWORD": "no"}, "new")
+        self.assertEqual(late["status"], 409)
+        self.assertIn("meanwhile", late["error"])
+        self.assertFalse(self.given.exists())
+        self.assertEqual(self.config()["DEVICE_NAME"], "Kitchen")
+
+    def test_while_one_runs_no_other_starts(self):
+        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen"}, "new"), {"started": True})
+        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Bedroom"}, "new")["status"], 409)
+        self.assertIn("Kitchen", self.given.read_text())  # the second one has not touched them
+        look = self.ask("look")
+        self.assertEqual((look["busy"], look["run"]["state"], look["run"]["stage"]), (True, "running", "system"))
+
+    def test_a_failure_puts_everything_back(self):
+        before = self.snapshot()
+        (self.fake / "fail").write_text("systemctl restart spotify-dac-web\nsystemctl restart nespi-power\n")
+        self.set_up({"DEVICE_NAME": "Kitchen", "CASE": "nespi", "POWER_PIN": "5"}, ok=False)
+        (self.fake / "fail").unlink()
+        look = self.ask("look")
+        self.assertEqual((look["state"], look["run"]["state"]), ("new", "failed"))
+        self.assertIn("The power switch of the case does not start.", look["run"]["reason"])
+        self.assertIn("systemctl stop nespi-power.service", self.calls())  # systemd would try it again and again
+        after = self.snapshot()
+        config = "etc/spotify-dac/config"
+        self.assertEqual(settings.parse(before[config].decode()), settings.parse(after[config].decode()))
+        self.assertLessEqual({"spotify-dac-web", "spotify-dac-helper"}, self.services())
+        self.set_up({"DEVICE_NAME": "Kitchen"})  # and the next try can work
+        self.assertEqual(self.state(), "listen")
+
+    def test_without_internet_for_spotify(self):
+        (self.root / "usr/local/bin/soloist").unlink(missing_ok=True)
+        (self.fake / "fail").write_text("curl -sS\n")
+        self.set_up({"DEVICE_NAME": "Kitchen", "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY}, ok=False)
+        self.assertIn("no internet", self.ask("look")["run"]["reason"])
+        self.assertNotEqual(self.config()["DEVICE_NAME"], "Kitchen")
+        self.assertEqual(self.state(), "new")
+
+    def test_a_power_cut_before_the_switch(self):
+        (self.fake / "cut").write_text("dac-update\n")
+        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen", **HAT, "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY}, "new"), {"started": True})
+        self.dac("setup", ok=False)
+        self.assertEqual(self.config()["DEVICE_NAME"], "Kitchen")
+        self.assertIn("dtoverlay", (self.root / "boot/firmware/config.txt").read_text())
+        self.boot()
+        look = self.ask("look")
+        self.assertEqual((look["state"], look["run"]["state"], look["run"]["kind"]), ("new", "failed", "setup"))
+        self.assertIn("as it was before", look["run"]["reason"])
+        self.assertNotEqual(self.config()["DEVICE_NAME"], "Kitchen")
+        self.assertNotIn("dtoverlay", (self.root / "boot/firmware/config.txt").read_text())
+
+    def test_a_power_cut_in_the_switch(self):
+        (self.fake / "cut").write_text("systemctl restart spotify-dac-web\n")
+        self.assertEqual(self.ask("start", {"DEVICE_NAME": "Kitchen", **HAT}, "new"), {"started": True})
+        self.dac("setup", ok=False)
+        self.assertEqual(self.state(), "new")
+        self.boot()
+        look = self.ask("look")
+        self.assertEqual((look["state"], look["run"]["state"], look["run"]["kind"]), ("listen", "installed", "setup"))
+        self.assertEqual(self.config()["DEVICE_NAME"], "Kitchen")
+
+    def test_an_update_does_not_lead_into_the_setup(self):
+        self.set_state("listen")
+        self.ask("done")
+        self.publish()
+        self.dac("update")
+        self.assertIsNone(self.state())
+        self.assertIsNone(self.ask("look")["run"])  # an update is not a run of this page
+
+    def test_the_settings_in_a_terminal_are_a_setup_too(self):
+        self.install()  # with an answers file nobody was asked
+        self.assertEqual(self.state(), "new")
+
+    def test_the_command_alone_does_nothing(self):
+        before = self.snapshot()
+        self.assertIn("sudo dac settings", self.dac("setup", ok=False))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_answers_that_became_wrong_are_told_in_the_app(self):
+        self.given.write_text(json.dumps({"kind": "setup", "answers": {"POWER_PIN": "99", "CASE": "nespi"}}))
+        self.dac("setup", ok=False)
+        self.assertIn("POWER_PIN", self.record()["reason"])
+
+    # ---------- the saved settings ----------
+
+    def test_back_to_the_settings_before(self):
+        web, clone = self.root / "etc/spotify-dac/web.json", self.config()["SOURCE_DIR"]
+        web.write_text(json.dumps({"use_password": True, "password": HASH}) + "\n")
+        self.set_up({"DEVICE_NAME": "Kitchen", **HAT, "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY, "WEB_USE_PASSWORD": "no"})
+        self.boot()
+        self.ask("done")
+        saved = self.ask("backups")["backups"]
+        self.assertEqual([entry["kind"] for entry in saved], ["auto"])
+        self.assertEqual(saved[0]["before"], "name, sound card, sources, password")
+        self.assertEqual(self.ask("go_back", saved[0]["name"]), {"started": True})
+        self.dac("setup")
+        self.assertIn("systemctl reboot", self.calls())
+        config = self.config()
+        self.assertNotEqual(config["DEVICE_NAME"], "Kitchen")
+        self.assertEqual((config["AUDIO_OUTPUT"], config["SPOTIFY_ENABLED"], config["SOURCE_DIR"]), ("usb", "no", clone))
+        self.assertEqual(json.loads(web.read_text())["password"], HASH)
+        self.assertNotIn("dtoverlay=iqaudio", (self.root / "boot/firmware/config.txt").read_text())
+        self.assertIsNone(self.state())
+        self.assertEqual(self.ask("backups")["backups"][0]["before"], "going back")
+        self.assertEqual(self.ask("look")["run"]["kind"], "restore")
+
+    def test_only_a_backup_of_the_list(self):
+        for name in ("../../etc/passwd", "latest", "20200101-000000.tar.gz", "--restore"):
+            self.assertEqual(self.ask("go_back", name)["status"], 404, name)
+
+    def test_a_password_that_is_none(self):
+        for text in ("{", "[]", "{}", '{"use_password": true}', '{"use_password": true, "password": "x"}', '{"use_password": "no"}'):
+            with self.assertRaises(system.ApiError):
+                wizard._password_of(text)
+        self.assertEqual(json.loads(wizard._password_of('{"use_password": false, "more": 1}')), {"use_password": False})
+
+
+if __name__ == "__main__":
+    unittest.main()

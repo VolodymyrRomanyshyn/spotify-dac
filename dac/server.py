@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # so that this file can be started by its name
 
-from dac.api import auth, captive, config, events, hardware, leaving, playing, soloist, status, update, wifi  # noqa: E402
+from dac.api import auth, captive, config, events, hardware, leaving, playing, setup, soloist, status, update, wifi  # noqa: E402
 from dac.api.common import MAX_BODY, MAX_STATIONS_BODY, ApiError, Request, check_host, check_origin, feature_on, length_of  # noqa: E402
 from dac.player import player  # noqa: E402
 
@@ -37,6 +37,7 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 ROUTES = {
     **wifi.ROUTES,
+    **setup.ROUTES,
     ("POST", "/api/login"): auth.login,
     ("POST", "/api/logout"): auth.logout,
     ("GET", "/api/status"): status.get_status,

@@ -9,6 +9,11 @@ from ..api import auth
 from . import record, services, source, versions
 from .engine import SetupError, Step
 
+# how the list of the backups calls what a run changes
+PARTS = {"DEVICE_NAME": "name", "AUDIO_OUTPUT": "sound card", "AUDIO_HAT_OVERLAY": "sound card", "SPOTIFY_ENABLED": "sources",
+         "RADIO_ENABLED": "sources", "AIRPLAY_ENABLED": "sources", "WEB_PASSWORD": "password", "ACCENT_COLOR": "colour",
+         "HOTSPOT_ENABLED": "hotspot", "CASE": "case", "FAN_ENABLED": "fan", "POWER_PIN": "pins", "RESET_PIN": "pins", "LED_PIN": "pins",
+         "POWER_EN_PIN": "pins", "FAN_PIN": "pins"}
 FREE_MB = 700  # packages, Soloist and a backup need much less
 
 
@@ -42,7 +47,26 @@ class Backup(Step):
         return ["save the present state"] if box.was_installed and box.changes_something(without=self) else []
 
     def do(self, box):
-        box.commands.must("The backup could not be made.", sys.executable, "-B", box.origin / "bin/dac-backup", timeout=900)
+        box.commands.must("The backup could not be made.", sys.executable, "-B", box.origin / "bin/dac-backup", "--auto", "--before", self.before(box),
+                          timeout=900)
+
+    @staticmethod
+    def before(box):
+        """What this run changes, for the list of the backups in the app. Never a value."""
+        if versions.linked(paths.CURRENT) != box.version.id:
+            return "update"
+        if box.kind == "restore":
+            return "going back"
+        parts = {part for key, part in PARTS.items() if key in box.given}
+        if not settings.pins_in_use(box.values):
+            parts.discard("pins")
+        if box.answers.get("SOLOIST_API_KEY", "") not in ("", box.old_key):
+            parts.add("sources")
+        if Settings.hotspot_text(box) not in (None, files.read(paths.HOTSPOT)):
+            parts.add("hotspot")
+        if Settings.password_text(box) is not None:
+            parts.add("password")
+        return ", ".join(part for part in dict.fromkeys(PARTS.values()) if part in parts) or "settings"
 
 
 class Packages(Step):
@@ -150,6 +174,8 @@ class Settings(Step):
     @staticmethod
     def password_text(box):
         """What web.json is to be; None when it stays."""
+        if box.password_file is not None:
+            return None if box.password_file == files.read(paths.PASSWORD) else box.password_file
         use, password = box.answers.get("WEB_USE_PASSWORD"), box.answers.get("WEB_PASSWORD")
         stored = auth.settings() if paths.PASSWORD.exists() else {}
         if use == "yes" and not password and stored.get("broken"):

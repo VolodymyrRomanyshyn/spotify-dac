@@ -33,6 +33,7 @@ class FirstStart(test_setup.FakeBox):
         self.problem = self.root / "boot/firmware/spotify-dac-problem.txt"
         self.done = self.root / "var/lib/spotify-dac-image/done"
         self.issue = self.root / "run/issue.d/spotify-dac.issue"
+        self.wizard = self.root / "var/lib/spotify-dac-setup/wizard.json"
         shutil.copy(IMAGE / "card.answers", self.card)
         (self.fake / "packages").write_text("\n".join(("curl ca-certificates git openssl alsa-utils pipewire pipewire-pulse wireplumber dbus-user-session "
                                                        "pulseaudio-utils libpulse0 python3-libgpiod mpv shairport-sync avahi-daemon").split()) + "\n")
@@ -84,7 +85,22 @@ class FirstStart(test_setup.FakeBox):
         self.hook("cloud-init", "(root / 'fake/screen-1').write_text((root / 'run/issue.d/spotify-dac.issue').read_text())")
         self.first_start()
         self.assertIn(": being set up", (self.fake / "screen-1").read_text())
-        self.assertIn(": ready", self.issue.read_text())
+        self.assertIn(": waiting for you", self.issue.read_text())
+
+    def test_the_app_opens_with_its_questions(self):
+        self.hook("cloud-init", "assert not (root / 'var/lib/spotify-dac-setup/wizard.json').exists()")
+        self.first_start()
+        self.assertEqual(json.loads(self.wizard.read_text()), {"state": "new"})
+        self.wizard.unlink()  # they are answered
+        self.first_start()
+        self.assertFalse(self.wizard.exists())
+
+    def test_also_after_a_first_try_that_did_not_succeed(self):
+        (self.fake / "fail").write_text("openssl req\n")
+        self.first_start(code=1)
+        (self.fake / "fail").unlink()
+        self.first_start()
+        self.assertTrue(self.wizard.exists())
 
     def test_a_restart_belongs_to_the_setup(self):
         self.fill_in(AUDIO_HAT_OVERLAY="iqaudio-dacplus")

@@ -11,7 +11,7 @@ import json
 import os
 import shutil
 
-from .. import files, paths, settings
+from .. import console, files, paths, settings
 from . import services, source
 from .engine import SetupError
 
@@ -72,6 +72,8 @@ def system_files(origin, uid, values):
         templates["/etc/NetworkManager/conf.d/99-spotify-dac-wifi.conf"] = origin / "files/networkmanager/99-spotify-dac-wifi.conf"
     for path, template in templates.items():
         found[path] = {"text": template.read_text(encoding="utf-8").replace("@UID@", str(uid)), "mode": 0o644}
+    program = (origin / "files/networkmanager/dispatcher").read_text(encoding="utf-8")
+    found["/etc/NetworkManager/dispatcher.d/90-spotify-dac"] = {"text": program, "mode": 0o755}
     return found
 
 
@@ -163,6 +165,8 @@ def switch(box, plan):
         if path.startswith("/etc/systemd/system/"):
             box.commands.run("systemctl", "disable", "--now", path.rpartition("/")[2])
         files.remove(paths.real(path))
+    if console.UNIT in plan["remove"]:  # this version does not have it, so nobody would change the text any more
+        console.remove()
     os.sync()
     services.apply(box, set(plan["restart"]))
     start_noted(box, target)

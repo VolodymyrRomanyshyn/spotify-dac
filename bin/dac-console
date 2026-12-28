@@ -1,0 +1,9 @@
+#!/usr/bin/python3 -B
+"""The text for a screen at the box: see dac/console.py."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the version this program belongs to
+from dac.console import main  # noqa: E402
+
+main()

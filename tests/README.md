@@ -29,6 +29,8 @@ stands for the socket; the fake box has the real one.
 `test_setup.py` runs the real installer into a temporary folder, with the system programs of `fakeroot/`: first and second
 installation, update, errors in each step, power cuts, going back, updating from a version before the numbers with its own old programs, putting a backup back, and uninstalling. It takes some minutes; one part alone: `-p test_setup.py -k PowerCut`.
 
+`test_console.py` checks what a connected screen shows, and who writes it. `test_wifi.py` has the two servers of port 80.
+
 **Checks on a Pi** (changes the device name and volume briefly, and puts them back; needs the Pi's sudo password once):
 
     DAC_HOST=rpi-2 tests/run_on_pi.sh

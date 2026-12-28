@@ -24,8 +24,8 @@ if grep -q '@' "$ROOT/usr/local/src/spotify-dac/.git/config"; then wrong "the ad
 
 # and what must be there
 for path in etc/systemd/system/timers.target.wants/spotify-dac-first-start.timer usr/local/lib/spotify-dac-image/first-start \
-            usr/local/lib/spotify-dac-image/box.answers boot/firmware/spotify-dac.conf usr/local/src/spotify-dac/install.sh usr/bin/mpv \
-            usr/bin/shairport-sync usr/bin/wireplumber; do
+            usr/local/lib/spotify-dac-image/box.answers boot/firmware/spotify-dac.conf boot/firmware/OPEN-ME.txt \
+            usr/local/src/spotify-dac/install.sh usr/local/src/spotify-dac/dac/console.py usr/bin/mpv usr/bin/shairport-sync usr/bin/wireplumber; do
   if [ ! -e "$ROOT/$path" ] && [ ! -L "$ROOT/$path" ]; then wrong "/$path is missing"; fi
 done
 grep -q '^dtparam=audio=off' "$ROOT/boot/firmware/config.txt" || wrong "the boot settings are not ours"

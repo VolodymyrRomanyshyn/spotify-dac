@@ -81,6 +81,7 @@ for name in first-start box.answers; do install -D -m 644 "$HERE/$name" "$ROOT/u
 for name in service timer; do install -m 644 "$HERE/spotify-dac-first-start.$name" "$ROOT/etc/systemd/system/"; done
 in_image systemctl enable spotify-dac-first-start.timer
 cp "$HERE/card.answers" "$ROOT/boot/firmware/spotify-dac.conf"
+cp "$HERE/open-me.txt" "$ROOT/boot/firmware/OPEN-ME.txt"
 # the boot settings for a USB DAC are there from the start: then the first start needs no restart
 SPOTIFY_DAC_ROOT="$ROOT" project '
 from types import SimpleNamespace

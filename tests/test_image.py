@@ -32,6 +32,7 @@ class FirstStart(test_setup.FakeBox):
         self.card = self.root / "boot/firmware/spotify-dac.conf"
         self.problem = self.root / "boot/firmware/spotify-dac-problem.txt"
         self.done = self.root / "var/lib/spotify-dac-image/done"
+        self.issue = self.root / "run/issue.d/spotify-dac.issue"
         shutil.copy(IMAGE / "card.answers", self.card)
         (self.fake / "packages").write_text("\n".join(("curl ca-certificates git openssl alsa-utils pipewire pipewire-pulse wireplumber dbus-user-session "
                                                        "pulseaudio-utils libpulse0 python3-libgpiod mpv shairport-sync avahi-daemon").split()) + "\n")
@@ -61,6 +62,14 @@ class FirstStart(test_setup.FakeBox):
     def config(self):
         return settings.parse_answers((self.root / "etc/spotify-dac/config").read_text())
 
+    def test_the_screen_of_a_box_that_was_set_up_just_before_the_power_went_off(self):
+        self.first_start()
+        state = self.root / "run/spotify-dac-console/setup"
+        state.write_text("a problem of an earlier try")
+        self.first_start()
+        self.assertFalse(state.exists())
+        self.assertNotIn("not set up", self.issue.read_text())
+
     def test_an_empty_card_gives_a_box_with_radio_and_airplay(self):
         self.first_start()
         config = self.config()
@@ -69,7 +78,45 @@ class FirstStart(test_setup.FakeBox):
         self.assertIsNotNone(self.version())
         self.assertFalse(self.card.exists() or self.problem.exists())
         self.assertNotRegex(self.calls(), r"(?m)^(apt-get|systemctl reboot)")  # works without internet, and needs no restart
-        self.assertTrue(self.calls().startswith("cloud-init status --wait\n"), self.calls())
+        self.assertTrue(re.match(r"(systemctl show .*\n|agetty --reload\n)*cloud-init status --wait\n", self.calls()), self.calls())
+
+    def test_a_connected_screen_says_how_far_it_is(self):
+        self.hook("cloud-init", "(root / 'fake/screen-1').write_text((root / 'run/issue.d/spotify-dac.issue').read_text())")
+        self.first_start()
+        self.assertIn(": being set up", (self.fake / "screen-1").read_text())
+        self.assertIn(": ready", self.issue.read_text())
+
+    def test_a_restart_belongs_to_the_setup(self):
+        self.fill_in(AUDIO_HAT_OVERLAY="iqaudio-dacplus")
+        self.first_start()
+        self.assertIn("systemctl reboot", self.calls())
+        self.assertIn(": being set up", self.issue.read_text())
+
+    def test_a_connected_screen_says_what_is_wrong_but_no_values(self):
+        self.card.write_text(f'WEB_PORT="{KEY}"\n')
+        self.first_start(code=2)
+        self.assertIn(KEY, self.problem.read_text())
+        shown = " ".join(self.issue.read_text().split())
+        self.assertIn("not set up yet", shown)
+        self.assertIn("WEB_PORT must be", shown)
+        self.assertNotIn(KEY, shown)
+
+    def test_a_key_in_the_wrong_place_is_not_on_the_screen(self):
+        self.card.write_text("ABCD2345===\n")
+        self.first_start(code=2)
+        self.assertIn("ABCD2345", self.problem.read_text())
+        self.assertIn("not a setting", self.issue.read_text())
+        self.assertNotIn("ABCD2345", self.issue.read_text())
+
+    def test_a_new_try_does_not_hide_the_problem(self):
+        (self.fake / "fail").write_text("useradd\n")
+        self.first_start(code=1)
+        self.assertIn("The user could not be created", self.issue.read_text())
+        self.hook("cloud-init", "(root / 'fake/screen-2').write_text((root / 'run/issue.d/spotify-dac.issue').read_text())")
+        (self.fake / "fail").unlink()
+        self.first_start()
+        self.assertIn("The user could not be created", (self.fake / "screen-2").read_text())
+        self.assertNotIn("The user could not be created", self.issue.read_text())
 
     def test_the_answers_on_the_card_turn_things_on(self):
         self.fill_in(DEVICE_NAME="Kitchen", AUDIO_HAT_OVERLAY="iqaudio-dacplus", SOLOIST_API_KEY=KEY, HOTSPOT_PASSWORD="hotspot-secret")
@@ -131,7 +178,7 @@ class FirstStart(test_setup.FakeBox):
             self.card.write_text(left)
             self.first_start()
             self.assertFalse(self.card.exists())
-            self.assertEqual(self.calls(), "")
+            self.assertRegex(self.calls(), r"\A(systemctl show .* spotify-dac-web\.service\n|agetty --reload\n)*\Z")  # only for the screen
             self.assertEqual(self.snapshot(), before)
 
     @unittest.skipIf(os.geteuid() == 0, "root can write everything")
@@ -147,6 +194,8 @@ class FirstStart(test_setup.FakeBox):
         self.first_start(code=1)
         self.assertIn("not set up yet", self.problem.read_text())
         self.assertTrue(self.card.exists())
+        self.assertRegex(self.issue.read_text(), r"Unexpected error: \w+\.\n")
+        self.assertNotIn(str(self.dir), self.issue.read_text())
 
     def test_the_same_problem_is_written_once(self):
         (self.fake / "fail").write_text("useradd\n")
@@ -174,6 +223,15 @@ class Files(unittest.TestCase):
         for name, _ in questions.HATS:
             self.assertIn(name, (IMAGE / "card.answers").read_text())
 
+    def test_the_note_on_the_card(self):
+        """Every computer can show it: simple letters, short lines. And what it says is still so."""
+        note = (IMAGE / "open-me.txt").read_text(encoding="ascii")
+        self.assertLessEqual(max(map(len, note.splitlines())), 80)
+        self.assertIn(f"https://kitchen.local:{settings.SETTINGS['WEB_PORT'].default}", note)
+        self.assertIn('"spotify-dac-problem.txt"', note)
+        self.assertIn('"$ROOT/boot/firmware/OPEN-ME.txt"', (IMAGE / "build.sh").read_text())
+        self.assertNotIn("Spotify", note)  # the public name will be another one
+
     def test_wrong_answers_are_not_tried_again(self):
         code = re.search(r"^WRONG_ANSWERS = (\d+)", (IMAGE / "first-start").read_text(), re.M).group(1)
         self.assertIn(f"RestartPreventExitStatus={code}\n", (IMAGE / "spotify-dac-first-start.service").read_text())
@@ -186,7 +244,8 @@ class Check(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="image-"))
         self.addCleanup(shutil.rmtree, self.root)
         for name in ("etc/systemd/system/timers.target.wants/spotify-dac-first-start.timer", "usr/local/lib/spotify-dac-image/first-start",
-                     "usr/local/lib/spotify-dac-image/box.answers", "boot/firmware/spotify-dac.conf", "usr/local/src/spotify-dac/install.sh",
+                     "usr/local/lib/spotify-dac-image/box.answers", "boot/firmware/spotify-dac.conf", "boot/firmware/OPEN-ME.txt",
+                     "usr/local/src/spotify-dac/install.sh", "usr/local/src/spotify-dac/dac/console.py",
                      "usr/bin/mpv", "usr/bin/shairport-sync", "usr/bin/wireplumber"):
             self.put(name)
         self.put("etc/machine-id", "uninitialized\n")

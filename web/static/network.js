@@ -1,5 +1,9 @@
 // Wi-Fi and hotspot. A screen of the app (Settings > Wi-Fi), and the whole of network.html, the setup page a phone
 // opens when it joins the hotspot. That page has only common.js and style.css, so nothing else may be used here.
+// Where a guest of the hotspot finds the box. Every name leads there, but its number at home does not.
+function hotspotAddresses(host) {
+  return (/^[\d.]+$/.test(host) ? [] : ["http://" + host]).concat("http://10.42.0.1");
+}
 const networkScreen = (function () {
   // what the Pi reported last
   const state = { mode: null, current: null, hotspot: { on: false, name: "device" }, saved: [], nearby: [] };
@@ -184,7 +188,8 @@ const networkScreen = (function () {
         showInfo("The hotspot is starting", [
           "Wait about 10 seconds, then on your phone join the Wi-Fi network \"" + name + "\".",
           "Use the hotspot password you set on this screen.",
-          "Then open http://10.42.0.1 (or https://" + location.hostname + ":8443).",
+          "The Wi-Fi page of the box opens by itself. If not, open:",
+          ...hotspotAddresses(location.hostname),
         ]);
       } else toast("Hotspot off");
       setTimeout(load, on ? 8000 : 0);

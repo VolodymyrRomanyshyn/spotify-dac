@@ -35,6 +35,7 @@ start() {
 case "$me" in
   systemctl)
     what="$1"; shift
+    [ "$what $1" = "show --property=ActiveState,Result,InactiveEnterTimestampMonotonic" ] && { [ -f "$FAKE/active/$(unit "$2")" ] && echo ActiveState=active || echo ActiveState=inactive; echo Result=success; exit 0; }
     [ "$what" = show ] && { echo "ExecMainStartTimestampMonotonic=$(cat "$FAKE/soloist-start" 2>/dev/null || echo 0)"; echo "ExecMainExitTimestampMonotonic=0"; exit 0; }
     for name in "$@"; do
       name="$(unit "$name")"

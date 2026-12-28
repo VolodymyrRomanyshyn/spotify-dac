@@ -47,6 +47,12 @@ def check_origin(req):
         raise ApiError(403, "This request came from another website")
 
 
+def is_own_name(label):
+    """The first part of a name. Also kitchen-2 for the box "kitchen": that is what it gets when another one is called kitchen too."""
+    own = socket.gethostname().partition(".")[0].lower()
+    return bool(own and re.fullmatch(rf"{re.escape(own)}(-[0-9]+)?", label))
+
+
 def check_host(req):
     """A bad website can give its own name the address of this box, and is then "the app itself" for the browser. So the box
     answers only to its own name, with any ending (kitchen, kitchen.local, kitchen.fritz.box), and to its number."""
@@ -56,8 +62,7 @@ def check_host(req):
         return
     except ValueError:
         pass
-    own = re.escape(socket.gethostname().partition(".")[0].lower())
-    if host != "localhost" and not re.fullmatch(rf"{own}(-[0-9]+)?", host.partition(".")[0]):  # kitchen-2.local: another box is kitchen too
+    if host != "localhost" and not is_own_name(host.partition(".")[0]):
         raise ApiError(403, "Open the app with the name of the box, or with its number (its IP address)")
 
 

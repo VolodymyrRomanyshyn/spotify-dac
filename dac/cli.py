@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import files, paths, server, settings  # noqa: F401  (server: a version whose web interface cannot be loaded must not start here either)
+from . import files, paths, server, settings, stations  # noqa: F401  (server: a version whose web interface cannot be loaded must not start here either)
 from .setup import box as setup
 from .setup import questions, record, source, state, versions
 from .setup.engine import SetupError
@@ -95,6 +95,22 @@ def take_answers():
     return json.loads(text) if text else None
 
 
+def install_with(items, box):
+    """items: the stations of a downloaded backup. They come first, so that a power cut does not lose them, and go again when the rest fails."""
+    if items is None:
+        return setup.install(box)
+    before, done = files.read(paths.STATIONS), False
+    try:
+        stations.save(items)
+        done = setup.install(box)
+    finally:
+        if not done and before is None:
+            files.remove(paths.STATIONS)
+        elif not done:
+            files.write(paths.STATIONS, before)
+    return done
+
+
 def set_up(asked):
     """With the answers of the setup page, or the settings of a backup. The box restarts by itself when that is needed."""
     if asked is None:
@@ -107,7 +123,7 @@ def set_up(asked):
         not_started(err)
         raise
     with record.take():
-        done = setup.install(box)
+        done = install_with(asked.get("stations"), box)
     if done and record.needs_restart(record.read()):
         box.commands.run("systemctl", "reboot")
     return done

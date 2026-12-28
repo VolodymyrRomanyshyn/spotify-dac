@@ -99,6 +99,22 @@ def post_backup_delete(req):
     return 200, helper.call("backup_delete", name=req.json().get("name"))
 
 
+def post_file(req):
+    """The settings of now as a file that only its password opens."""
+    return 200, helper.call("file_make", password=req.json().get("password"))
+
+
+def post_file_look(req):
+    return 200, helper.call("file_look", file=req.json().get("file"), password=req.json().get("password"))
+
+
+def post_file_restore(req):
+    values = req.json()
+    if values.get("confirm") is not True:
+        raise ApiError(400, "confirm must be true to restore a backup")
+    return 202, helper.call("file_restore", file=values.get("file"), password=values.get("password"), seen=values.get("mark"))
+
+
 ROUTES = {
     ("GET", "/api/setup"): get_setup,
     ("POST", "/api/setup/check"): post_check,
@@ -111,4 +127,7 @@ ROUTES = {
     ("POST", "/api/setup/backups/look"): post_backup_look,
     ("POST", "/api/setup/backups/rename"): post_backup_rename,
     ("POST", "/api/setup/backups/delete"): post_backup_delete,
+    ("POST", "/api/setup/file"): post_file,
+    ("POST", "/api/setup/file/look"): post_file_look,
+    ("POST", "/api/setup/file/restore"): post_file_restore,
 }

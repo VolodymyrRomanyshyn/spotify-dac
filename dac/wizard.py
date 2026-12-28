@@ -40,7 +40,7 @@ def _title(key):
     return settings.SETTINGS[key].title if key in KEYS and settings.SETTINGS[key].title else SECRETS.get(key, "The sound card" if key in KEYS else "This")
 
 
-def _check_each(answers):
+def check_each(answers):
     if not isinstance(answers, dict):
         raise SettingError("The answers must be an object")
     for key, value in answers.items():
@@ -60,7 +60,7 @@ def _check_each(answers):
 def check(answers):
     """The answers as the installer takes them, with what follows from them. They may be those of some pages only: for the others the box
     stays as it is. SettingError: the text is for the user, and never has a value."""
-    _check_each(answers)
+    check_each(answers)
     given = dict(answers)
     before = settings.current()
     if given.get("AUDIO_OUTPUT") == "hat" and not given.get("AUDIO_HAT_OVERLAY"):
@@ -122,20 +122,22 @@ def check_answers(answers):
     return {}
 
 
+def still_the_same(seen):
+    if mark(record.read()) != seen:
+        raise ApiError(409, "The settings of the box have changed meanwhile. Load the page again.")
+
+
 def start(answers, seen):
     """seen: the mark of the box when the page asked for it. When somebody else was faster, this must not go over it."""
-    def still_the_same():
-        if mark(record.read()) != seen:
-            raise ApiError(409, "The settings of the box have changed meanwhile. Load the page again.")
-    still_the_same()
+    still_the_same(seen)
     try:
         given = check(answers)
     except SettingError as err:
         raise ApiError(400, str(err))
-    return _begin("setup", {"answers": given}, still_the_same)
+    return begin("setup", {"answers": given}, lambda: still_the_same(seen))
 
 
-def _begin(kind, asked, check_first=lambda: None):
+def begin(kind, asked, check_first=lambda: None):
     def prepare():
         check_first()
         files.write(paths.ANSWERS, json.dumps({"kind": kind, **asked}), 0o600)
@@ -174,7 +176,7 @@ def backups():
     return {"backups": _saved()}
 
 
-def _not_while_it_works():
+def not_while_it_works():
     """What is saved then is a mixture, and what is deleted may be the way back."""
     if record.running():
         raise ApiError(409, "The box is being set up or updated. Try again when it is done.")
@@ -199,7 +201,7 @@ def _title_for(title, others):
 def save(title):
     """A backup of a person, as "sudo dac-backup" makes it: of everything, not only of the settings. One with a title is never deleted
     by itself."""
-    _not_while_it_works()
+    not_while_it_works()
     _backup("--title=" + _title_for(title, _saved()), failed="The backup did not work. Check the free disk space of the box.")
     return backups()
 
@@ -212,12 +214,12 @@ def rename(name, title):
 
 def delete(name):
     _known(name)
-    _not_while_it_works()
+    not_while_it_works()
     _backup("--delete", name, failed="This backup was not deleted. The box may still need it: restart the box and try again.")
     return backups()
 
 
-def _password_of(text):
+def password_of(text):
     """The web.json of a backup, when it is one."""
     try:
         found = json.loads(text)
@@ -246,7 +248,7 @@ def look_into(name):
     def has(file, key):
         return bool(settings.parse(found.get(file, "")).get(key))
     return {"answers": {key: values[key] for key in KEYS}, "card": soundcard.of(values),
-            "password": json.loads(_password_of(found["web.json"]))["use_password"] if "web.json" in found else None,
+            "password": json.loads(password_of(found["web.json"]))["use_password"] if "web.json" in found else None,
             "api_key_set": has("soloist.env", "SOLOIST_API_KEY"), "hotspot_password_set": has("hotspot.env", "HOTSPOT_PASSWORD")}
 
 
@@ -260,9 +262,9 @@ def go_back(name):
             given[key] = value
     asked = {"answers": given}
     if "web.json" in found:
-        asked["password"] = _password_of(found["web.json"])
+        asked["password"] = password_of(found["web.json"])
     try:
         Box(None, given).check_settings()
     except SettingError as err:
         raise ApiError(409, f"These settings cannot be used any more: {err}")
-    return _begin("restore", asked)
+    return begin("restore", asked)

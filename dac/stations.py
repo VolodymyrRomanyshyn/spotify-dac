@@ -94,13 +94,19 @@ def check(item):
             "logo": logo, "fallback": fallback}
 
 
-def save(items):
-    """Saves the whole list. The old file is copied to a backup first."""
+def checked(items):
+    """The whole list as it can be saved, or an ApiError."""
     if not isinstance(items, list) or len(items) > MAX_STATIONS:
         raise ApiError(400, f"body must be a JSON list of at most {MAX_STATIONS} stations")
     cleaned = [check(item) for item in items]
     if len({x["id"] for x in cleaned}) != len(cleaned):
         raise ApiError(400, "station ids must be unique")
+    return cleaned
+
+
+def save(items):
+    """Saves the whole list. The old file is copied to a backup first."""
+    cleaned = checked(items)
     target = paths.STATIONS
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():

@@ -52,6 +52,9 @@ class ContractTests(unittest.TestCase):
     def ask(self, method, path, body=None, **kwargs):
         if isinstance(body, dict) and body.get("mark") == "now":
             body = {**body, "mark": contract.ask(self.address, "GET", "/api/setup")[1].get("data", {}).get("mark", "")}
+        if isinstance(body, dict) and body.get("file") == "now":
+            made = contract.ask(self.address, "POST", "/api/setup/file", {"password": "long enough"})[1].get("data", {})
+            body = {**body, "file": made.get("file", "")}
         return contract.ask(self.address, method, path, body, **kwargs)
 
     def check(self, method, path, body, status, shape):
@@ -166,7 +169,7 @@ class CoverageTests(unittest.TestCase):
         listed = {path.split("?")[0] for path in [*contract.GET, *contract.GET_SLOW, *(change[1] for change in contract.CHANGES)]}
         self.assertEqual(asked, listed | {contract.EVENTS})
         routes = {("GET", path) for path in [*contract.GET, *contract.GET_SLOW]} | {change[:2] for change in contract.CHANGES}
-        self.assertEqual(len(routes), 47)
+        self.assertEqual(len(routes), 50)
 
 
 if __name__ == "__main__":

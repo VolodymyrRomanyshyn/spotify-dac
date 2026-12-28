@@ -6,7 +6,7 @@ import inspect
 import threading
 import time
 
-from .. import apply, network, settings, soloist, stations, updates, wizard
+from .. import apply, backup_file, network, settings, soloist, stations, updates, wizard
 from ..system import ApiError, run, systemctl
 
 SCREENS = {"save_settings": ("config",), "save_hardware": ("hardware",)}
@@ -94,6 +94,18 @@ def backup_look(name):
     return wizard.look_into(text(name, "The name of the backup"))
 
 
+def file_make(password):
+    return backup_file.make(text(password, "The password of the file"))
+
+
+def file_look(file, password):
+    return backup_file.look(text(file, "The file"), text(password, "The password of the file"))
+
+
+def file_restore(file, password, seen):
+    return backup_file.restore(text(file, "The file"), text(password, "The password of the file"), text(seen, "mark"))
+
+
 def backup_delete(name):
     return wizard.delete(text(name, "The name of the backup"))
 
@@ -153,6 +165,9 @@ ACTIONS = {
     "backup_rename": backup_rename,
     "backup_look": backup_look,
     "backup_delete": backup_delete,
+    "file_make": file_make,
+    "file_look": file_look,
+    "file_restore": file_restore,
     "soloist_check": soloist.check,
     "soloist_update": soloist.update,
 }

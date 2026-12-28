@@ -128,6 +128,7 @@ os.environ.update(FAKEBOX=str(BOX), SPOTIFY_DAC_ROOT=str(BOX), PATH=f"{HERE / 'b
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(PROJECT), str(HERE.parent)]
 import fakes  # noqa: E402
+fakes.scrypt_for_a_mac()
 from dac import server  # noqa: E402
 from dac import network, paths, soloist, sources, updates  # noqa: E402
 from dac.api import status  # noqa: E402
@@ -166,7 +167,11 @@ def set_up():
         config.write_api_key(given["SOLOIST_API_KEY"])
     if given.get("HOTSPOT_PASSWORD"):
         config.write_hotspot_password(given["HOTSPOT_PASSWORD"])
-    asking = Settings.password_text(Box(None, given))
+    box = Box(None, given)
+    box.password_file = asked.get("password")
+    if asked.get("stations") is not None:
+        server.setup.stations.save(asked["stations"])
+    asking = Settings.password_text(box)
     if asking:
         paths.PASSWORD.write_text(asking)
     if state.read() == state.NEW:

@@ -1,6 +1,7 @@
 """The setup page of the app, on the side of the box: the answers, the sound card, the melody, a whole run of the setup, and the
 saved settings. No Pi needed: python3 -m unittest discover -s tests -p test_wizard.py
 """
+import base64
 import json
 import os
 import re
@@ -15,11 +16,13 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 os.environ.setdefault("SPOTIFY_DAC_ROOT", "/nonexistent/root-for-tests")
 
+import fakes  # noqa: E402
 import test_setup  # noqa: E402
-from dac import paths, settings, soundcard, system, wizard  # noqa: E402
+from dac import backup_file, paths, sealed, settings, soundcard, system, wizard  # noqa: E402
 from dac.setup import steps  # noqa: E402
 from test_live_page import ENGINE  # noqa: E402
 
+fakes.scrypt_for_a_mac()
 KEY = "soloist-key-1234"
 HASH = f"scrypt${'0a' * 16}${'0b' * 32}"  # this Mac may have no scrypt
 HAT = {"AUDIO_OUTPUT": "hat", "AUDIO_HAT_OVERLAY": "iqaudio-dacplus"}
@@ -199,9 +202,9 @@ class SetupPage(test_setup.FakeBox):
 
     def ask(self, what, *values):
         """Runs a function of dac/wizard.py in the installed version, as the helper does. systemd-run only notes what it is to start."""
-        code = ("import json, sys\nfrom dac import updates, wizard\nfrom dac.system import ApiError\n"
+        code = (f"import json, sys\nsys.path.append({str(HERE)!r})\nimport fakes\nfakes.scrypt_for_a_mac()\nfrom dac import backup_file, updates, wizard\nfrom dac.system import ApiError\n"
                 "updates._start = lambda command: print('started', *command, file=sys.stderr)\n"
-                "try:\n    print(json.dumps(getattr(wizard, sys.argv[1])(*json.loads(sys.argv[2]))))\n"
+                "try:\n    print(json.dumps(getattr(backup_file if sys.argv[1].startswith('file_') else wizard, sys.argv[1].removeprefix('file_'))(*json.loads(sys.argv[2]))))\n"
                 "except ApiError as err:\n    print(json.dumps({'status': err.status, 'error': err.message}))")
         done = subprocess.run([sys.executable, "-B", "-c", code, what, json.dumps(values)], env=self.env, capture_output=True, text=True,
                               cwd=self.root / "opt/spotify-dac/current", check=False)
@@ -494,8 +497,140 @@ class SetupPage(test_setup.FakeBox):
     def test_a_password_that_is_none(self):
         for text in ("{", "[]", "{}", '{"use_password": true}', '{"use_password": true, "password": "x"}', '{"use_password": "no"}'):
             with self.assertRaises(system.ApiError):
-                wizard._password_of(text)
-        self.assertEqual(json.loads(wizard._password_of('{"use_password": false, "more": 1}')), {"use_password": False})
+                wizard.password_of(text)
+        self.assertEqual(json.loads(wizard.password_of('{"use_password": false, "more": 1}')), {"use_password": False})
+
+
+    # ---------- the file for a new card ----------
+
+    def test_a_new_card_becomes_the_old_box(self):
+        web, mine = self.root / "etc/spotify-dac/web.json", [{"id": "mine", "name": "Mine", "url": "http://example.com/a", "genre": "", "logo": "", "fallback": []}]
+        stations_file = self.root / paths.STATIONS.relative_to(paths.ROOT)
+        fresh = self.config()
+        self.set_up({"DEVICE_NAME": "Kitchen", **HAT, "SPOTIFY_ENABLED": "yes", "SOLOIST_API_KEY": KEY, "HOTSPOT_ENABLED": "yes", "HOTSPOT_PASSWORD": "very secret 1",
+                     "ACCENT_COLOR": "teal"})
+        self.boot()
+        web.write_text(json.dumps({"use_password": True, "password": HASH}) + "\n")
+        stations_file.parent.mkdir(parents=True, exist_ok=True)
+        stations_file.write_text(json.dumps(mine))
+        made = self.ask("file_make", "open sesame")
+        self.assertRegex(made["name"], r"^kitchen-\d{4}-\d\d-\d\d\.backup$")
+        for secret in (KEY, HASH, "very secret 1", "Kitchen"):
+            self.assertNotIn(secret.encode(), base64.b64decode(made["file"]))
+        # another card
+        for name in ("soloist.env", "hotspot.env", "web.json"):
+            (self.root / "etc/spotify-dac" / name).unlink()
+        stations_file.unlink()
+        (self.root / "etc/spotify-dac/config").write_text("".join(f'{key}="{value}"\n' for key, value in fresh.items()))
+        self.set_state("new")
+        look = self.ask("file_look", made["file"], "open sesame")
+        self.assertEqual((look["answers"]["DEVICE_NAME"], look["card"], look["password"], look["api_key_set"], look["stations"]), ("Kitchen", "iqaudio-dacplus", True, True, 1))
+        for secret in (KEY, HASH, "very secret 1"):
+            self.assertNotIn(secret, json.dumps(look))
+        self.assertEqual(self.ask("file_restore", made["file"], "open sesame", "old")["status"], 409)
+        self.assertEqual(self.ask("file_restore", made["file"], "open sesame", self.mark()), {"started": True})
+        self.dac("setup")
+        self.boot()
+        config = self.config()
+        self.assertEqual((config["DEVICE_NAME"], config["AUDIO_HAT_OVERLAY"], config["ACCENT_COLOR"], config["SOURCE_DIR"]),
+                         ("Kitchen", "iqaudio-dacplus", "teal", fresh["SOURCE_DIR"]))
+        self.assertIn(KEY, (self.root / "etc/spotify-dac/soloist.env").read_text())
+        self.assertIn("very secret 1", (self.root / "etc/spotify-dac/hotspot.env").read_text())
+        self.assertEqual(json.loads(web.read_text())["password"], HASH)
+        self.assertEqual([station["id"] for station in json.loads(stations_file.read_text())], ["mine"])
+        self.assertEqual((self.state(), self.ask("look")["run"]["kind"]), ("listen", "restore"))
+        self.assertFalse(self.given.exists())
+
+    def test_the_stations_go_back_when_a_file_does_not_work(self):
+        stations_file = self.root / paths.STATIONS.relative_to(paths.ROOT)
+        self.set_up({"FAN_ENABLED": "yes"})
+        made = self.ask("file_make", "open sesame")["file"]
+        self.set_up({"FAN_ENABLED": "no"})
+        for before in (None, "[]\n"):
+            if before is None:
+                stations_file.unlink()
+            else:
+                stations_file.write_text(before)
+            (self.root / "opt/spotify-dac/current/bin/BROKEN").write_text("nespi-fan\n")
+            self.assertEqual(self.ask("file_restore", made, "open sesame", self.mark()), {"started": True})
+            self.dac("setup", ok=False)
+            self.assertEqual(stations_file.read_text() if stations_file.exists() else None, before)
+
+
+@unittest.skipIf(paths.ROOT == Path("/"), "only without a real box")
+class FileTests(BoxFolder):
+    """The downloaded backup comes from outside: nothing in it is believed."""
+    PASSWORD = "open sesame"
+
+    def setUp(self):
+        super().setUp()
+        self.write("etc/spotify-dac/config", 'DEVICE_NAME="Box"\nSPOTIFY_ENABLED="no"\nAUDIO_OUTPUT="usb"\nCASE="none"\n')
+        self.write("opt/spotify-dac/current/version.json")  # it is installed
+        self.good = {"version": 1, "at": 1799582400, "settings": {"DEVICE_NAME": "Kitchen", "AUDIO_OUTPUT": "usb"}, "api_key": KEY, "hotspot_password": "",
+                     "password": None, "stations": []}
+
+    def look(self, content, password=PASSWORD):
+        raw = content if isinstance(content, bytes) else json.dumps(content).encode()
+        return backup_file.look(base64.b64encode(sealed.seal(raw, self.PASSWORD)).decode(), password)
+
+    def test_a_good_one(self):
+        found = self.look(self.good)
+        self.assertEqual((found["at"], found["answers"]["DEVICE_NAME"], found["password"], found["api_key_set"]), (1799582400, "Kitchen", None, True))
+
+    def test_only_its_password_opens_it_and_a_changed_one_is_refused(self):
+        with self.assertRaises(system.ApiError) as error:
+            self.look(self.good, "another one")
+        self.assertEqual(error.exception.message, "Wrong password, or the file is damaged")
+        file = sealed.seal(b"content", self.PASSWORD)
+        self.assertEqual(sealed.unseal(file, self.PASSWORD), b"content")
+        self.assertNotEqual(file, sealed.seal(b"content", self.PASSWORD))
+        for at in (0, len(sealed.HEAD), len(sealed.HEAD) + sealed.SALT, len(file) - 1):
+            with self.assertRaises(sealed.SealedError):
+                sealed.unseal(file[:at] + bytes([file[at] ^ 1]) + file[at + 1:], self.PASSWORD)
+        for short in (b"", sealed.HEAD, file[:-1], file + b"x", file * 20000):
+            with self.assertRaises(sealed.SealedError):
+                sealed.unseal(short, self.PASSWORD)
+
+    def test_what_no_box_has_written(self):
+        def with_settings(**more):
+            return {**self.good, "settings": {**self.good["settings"], **more}}
+        station = {"id": "a", "name": "A", "url": "http://example.com"}
+        bad = [b"{", b"[]", b"\xff", b"[" * 100000, {}, {**self.good, "version": 2}, {**self.good, "settings": []}, {**self.good, "api_key": 5}, {**self.good, "api_key": 'x"\ny'},
+               {**self.good, "password": "{}"}, {**self.good, "password": '{"use_password": true, "password": "x"}'}, {**self.good, "hotspot_password": 'a"; reboot'},
+               {**self.good, "stations": None}, {**self.good, "stations": [5]}, {**self.good, "stations": [station, station]},
+               {**self.good, "stations": [{**station, "url": "file:///etc/passwd"}]}, {**self.good, "stations": [{**station, "url": "http://[x"}]},
+               {**self.good, "stations": [{**station, "fallback": 5}]},
+               with_settings(DEVICE_NAME='x"\nSOURCE_DIR="/tmp'), with_settings(DEVICE_NAME=5), with_settings(POWER_PIN="99"), with_settings(DEFAULT_VOLUME="1000"),
+               with_settings(AUDIO_OUTPUT="hat"), with_settings(AUDIO_OUTPUT="hat", AUDIO_HAT_OVERLAY="evil\ninitramfs x"), with_settings(CASE="nespi", RESET_PIN="3")]
+        for content in bad:
+            with self.subTest(str(content)[:200]), self.assertRaises(system.ApiError) as error:
+                self.look(content)
+            self.assertEqual(error.exception.status, 400)
+            self.assertNotIn(KEY, error.exception.message)
+
+    def test_it_cannot_say_where_updates_come_from(self):
+        asked = backup_file._checked({**self.good, "settings": {**self.good["settings"], "SOURCE_DIR": "/tmp/evil", "WEB_PORT": "1", "GPIO_CHIP": "/dev/sda", "NEW": "x"}})
+        self.assertEqual(set(asked["answers"]), {"DEVICE_NAME", "AUDIO_OUTPUT", "SOLOIST_API_KEY"})
+
+    def test_the_password_of_the_file(self):
+        for password in ("", "short", "x" * 201):
+            with self.assertRaises(system.ApiError) as error:
+                backup_file.make(password)
+            self.assertEqual(error.exception.status, 400)
+
+    def test_openssl_does_not_get_the_key_in_its_words(self):
+        """Everybody on the box can see the words of a command."""
+        real, seen = subprocess.run, []
+
+        def run(command, **more):
+            seen.append((command, more))
+            return real(command, **more)
+        with unittest.mock.patch.object(sealed.subprocess, "run", run):
+            sealed.seal(b"content", self.PASSWORD)
+        key, _ = sealed._keys(self.PASSWORD, b"x" * 16)
+        self.assertEqual(len(seen), 2)  # locks it, and looks whether it opens again
+        self.assertNotIn(self.PASSWORD, " ".join(seen[0][0]))
+        self.assertRegex(" ".join(seen[0][0]), r"-pass fd:\d+$")
 
 
 class PageScriptTests(unittest.TestCase):

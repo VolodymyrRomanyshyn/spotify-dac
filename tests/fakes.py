@@ -11,6 +11,12 @@ import time
 from pathlib import Path
 
 
+def scrypt_for_a_mac():
+    """Its Python may have none; the Pi's has. Good enough to see what the rest does with it."""
+    if not hasattr(hashlib, "scrypt"):
+        hashlib.scrypt = lambda password, *, salt, n, r, p, dklen=64, maxmem=0: hashlib.pbkdf2_hmac("sha256", password, salt, 1000, dklen)
+
+
 def item(number):
     cover = [{"size": "small", "url": "s"}, {"size": "large", "url": f"https://i.scdn.co/image/{number}"}]
     artists = [{"entity": {"decorations": {"identity": {"name": name}}}} for name in ("Artist", "Guest")]

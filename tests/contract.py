@@ -128,6 +128,11 @@ CHANGES = [  # the mark "now" stands for the one of GET /api/setup
      {"answers": SETUP_ANSWERS, "card": str, "password": (bool, None), "api_key_set": bool, "hotspot_password_set": bool}),
     ("POST", "/api/setup/backups/rename", {"name": "20270110-120000-auto.tar.gz", "title": "first"}, 200, SAVED),
     ("POST", "/api/setup/backups/delete", {"name": "20270110-120000-auto.tar.gz", "confirm": True}, 200, SAVED),
+    # the file "now" stands for the one of POST /api/setup/file
+    ("POST", "/api/setup/file", {"password": "long enough"}, 200, {"name": str, "file": str}),
+    ("POST", "/api/setup/file/look", {"file": "now", "password": "long enough"}, 200, {
+        "at": int, "answers": SETUP_ANSWERS, "card": str, "password": (bool, None), "api_key_set": bool, "hotspot_password_set": bool, "stations": int}),
+    ("POST", "/api/setup/file/restore", {"file": "now", "password": "long enough", "mark": "now", "confirm": True}, 202, {"started": bool}),
     ("POST", "/api/code/update", {"confirm": True}, 202, {"started": bool}),
     ("POST", "/api/code/rollback", {"confirm": True}, 202, {"started": bool}),
 ]
@@ -145,6 +150,10 @@ REFUSALS = [
     ("POST", "/api/setup/check", {"answers": {"SOURCE_DIR": "/tmp"}}, 400), ("POST", "/api/setup/start", {"answers": {}, "mark": "old"}, 409),
     ("POST", "/api/setup/start", {"answers": {"WEB_USE_PASSWORD": "yes", "WEB_PASSWORD": "short"}, "mark": "now"}, 400),
     ("POST", "/api/setup/backups", {"name": "../config", "confirm": True}, 404), ("POST", "/api/setup/backups", {"name": "x"}, 400),
+    ("POST", "/api/setup/file", {"password": "short"}, 400), ("POST", "/api/setup/file/look", {"file": "now", "password": "another one"}, 400),
+    ("POST", "/api/setup/file/look", {"file": "bm8=", "password": "long enough"}, 400), ("POST", "/api/setup/file/look", {"file": "?", "password": "long enough"}, 400),
+    ("POST", "/api/setup/file/restore", {"file": "now", "password": "long enough", "mark": "now"}, 400),
+    ("POST", "/api/setup/file/restore", {"file": "now", "password": "long enough", "mark": "old", "confirm": True}, 409),
     ("POST", "/api/setup/backups/save", {"title": 1}, 400), ("POST", "/api/setup/backups/save", {"title": "x" * 41}, 400),
     ("POST", "/api/setup/backups/look", {"name": "../config"}, 404), ("POST", "/api/setup/backups/rename", {"name": "../config", "title": "x"}, 404),
     ("POST", "/api/setup/backups/delete", {"name": "../config", "confirm": True}, 404), ("POST", "/api/setup/backups/delete", {"name": "x"}, 400),

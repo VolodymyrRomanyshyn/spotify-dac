@@ -29,9 +29,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # so that this file can be started by its name
 
 from dac.api import auth, captive, config, events, hardware, leaving, playing, setup, soloist, status, update, wifi  # noqa: E402
-from dac.api.common import MAX_BODY, MAX_STATIONS_BODY, ApiError, Request, check_host, check_origin, feature_on, length_of  # noqa: E402
+from dac.api.common import MAX_BODY, MAX_FILE_BODY, MAX_STATIONS_BODY, ApiError, Request, check_host, check_origin, feature_on, length_of  # noqa: E402
 from dac.player import player  # noqa: E402
 
+BIG_BODIES = {("PUT", "/api/radio/stations"): MAX_STATIONS_BODY, ("POST", "/api/setup/file/look"): MAX_FILE_BODY,
+              ("POST", "/api/setup/file/restore"): MAX_FILE_BODY}
 STATIC = HERE.parent / "web" / "static"
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 
@@ -160,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
                 traceback.print_exc()
 
     def _body(self, method, path):
-        length = length_of(self.headers, MAX_STATIONS_BODY if (method, path) == ("PUT", "/api/radio/stations") else MAX_BODY)
+        length = length_of(self.headers, BIG_BODIES.get((method, path), MAX_BODY))
         body = self.rfile.read(length) if length else b""
         self._unread = False
         return body

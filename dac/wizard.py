@@ -195,6 +195,8 @@ def _title_for(title, others):
     title = title.strip()
     if len(title) > TITLE_LETTERS or not title.isprintable():
         raise ApiError(400, f"A name has at most {TITLE_LETTERS} letters, in one line.")
+    if title == LOST:
+        raise ApiError(400, "Please choose another name.")
     if title and len([entry for entry in others if entry["title"] not in ("", LOST)]) >= MOST_TITLES:
         raise ApiError(409, f"You have {MOST_TITLES} backups with a name, and these always stay. Delete one first.")
     return title

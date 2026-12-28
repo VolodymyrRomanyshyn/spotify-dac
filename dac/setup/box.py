@@ -285,8 +285,9 @@ def undo_settings(box, undo):
         with files.settings_lock():
             settings.write(undo["settings"])
     box.given = {}
-    for name, text in undo.get("secrets", {}).items():
-        settings.write_secret(paths.CONF / name, text)
+    with files.settings_lock():
+        for name, text in undo.get("secrets", {}).items():
+            settings.put_back_secret(paths.CONF / name, text)
     listed = undo.get("stations")
     if listed and files.read(paths.STATIONS) == listed["new"]:  # else somebody has changed the list since
         if listed["old"] is None:

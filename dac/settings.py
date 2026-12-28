@@ -6,6 +6,7 @@ setup/services.py.
 """
 import hmac
 import json
+import os
 import re
 import secrets
 import socket
@@ -349,6 +350,23 @@ def for_a_file(key, value):
     """Whether a downloaded backup may have this secret. Read the secret first: the note is always there before the secret is."""
     noted = _noted()
     return noted is not None and _hash(noted[0], key, value) not in noted[1]
+
+
+def _closes(text):
+    """Whether this web.json asks for a password. A damaged one lets nobody in."""
+    try:
+        return text is not None and json.loads(text)["use_password"] is not False
+    except (ValueError, TypeError, KeyError):
+        return True
+
+
+def put_back_secret(path, text):
+    """After a run that failed. While the box was open somebody may have typed a secret: it must not be closed again without a note of that.
+    Whoever calls this holds files.settings_lock()."""
+    if path == paths.PASSWORD and _closes(text) and not _closes(files.read(path)):
+        note_secrets(secrets_now())
+        os.sync()
+    write_secret(path, text)
 
 
 def note_secrets(add=(), typed=()):

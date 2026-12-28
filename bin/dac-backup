@@ -255,6 +255,8 @@ def check_title(title, name=None):
     """name: of the backup that gets it, when it is there already."""
     if len(title) > MOST_LETTERS or not title.isprintable():
         sys.exit(f"A title has at most {MOST_LETTERS} letters, in one line.")
+    if title == LOST:  # those are not counted
+        refuse("Please choose another name.")
     if title and len([other for other, text in titles().items() if other != name and text != LOST]) >= MOST_TITLES:
         refuse(f"There are {MOST_TITLES} backups with a name, and these are never deleted by themselves. Delete one first.")
 

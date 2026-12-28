@@ -462,6 +462,7 @@ class BackupTests(unittest.TestCase):
     def test_a_title_that_is_none(self):
         self.tool()
         name = self.stored()[0].name
+        self.assertIn("another name", self.tool("--rename", name, "--title", "name lost", code=3))  # those are not counted
         for title in ("x" * 41, "two\nlines"):
             self.tool("--rename", name, "--title", title, code=1)
             self.tool("--title", title, code=1)

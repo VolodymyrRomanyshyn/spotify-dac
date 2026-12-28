@@ -149,7 +149,8 @@ class Handler(BaseHTTPRequestHandler):
             extra = result[2] if len(result) > 2 else {}
             self._json(status_code, {"ok": True, "data": data}, extra)
         except ApiError as err:
-            self._skip(length)
+            if self._unread and length and err.status != 408:  # length: 0 for one that is too long
+                self._skip(length)
             self._json(err.status, {"ok": False, "error": err.message})
         except Exception:  # keep the server up; details go to the journal only
             traceback.print_exc()
@@ -175,28 +176,36 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:  # the answer has begun, so there is no other one
                 traceback.print_exc()
 
-    def _body(self, length):
-        """All of it in BODY_SECONDS: one that sends a byte now and then must not keep a place for hours."""
-        parts, end, wait = [], time.monotonic() + BODY_SECONDS, self.connection.gettimeout()
+    def _parts(self, length):
+        """The body in pieces, all of it in BODY_SECONDS: one that sends a byte now and then must not keep a place for hours."""
+        end, wait = time.monotonic() + BODY_SECONDS, self.connection.gettimeout()
         try:
             while length:
-                self.connection.settimeout(max(0.01, end - time.monotonic()))
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError
+                self.connection.settimeout(left)
                 part = self.rfile.read1(min(length, 65536))
                 if not part:
                     raise ApiError(400, "the body ended too early")
-                parts.append(part)
                 length -= len(part)
+                yield part
+        except TimeoutError:
+            raise ApiError(408, "This took too long. Try again.")
         finally:
             self.connection.settimeout(wait)
         self._unread = False
-        return b"".join(parts)
+
+    def _body(self, length):
+        return b"".join(self._parts(length))
 
     def _skip(self, length):
-        """A body that is refused, without keeping it: a browser that is still sending does not read the answer. length: 0 for one that is too long."""
-        while self._unread and length:
-            part = self.rfile.read(min(length, 65536))
-            length = length - len(part) if part else 0
-            self._unread = bool(length)
+        """A body that is refused, without keeping it: a browser that is still sending does not read the answer."""
+        try:
+            for _ in self._parts(length):
+                pass
+        except ApiError:
+            pass  # the connection is closed after the answer
 
     def _json(self, code, payload, extra_headers=None):
         raw = json.dumps(payload).encode("utf-8")

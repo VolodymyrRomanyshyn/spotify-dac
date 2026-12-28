@@ -22,6 +22,7 @@ import test_setup  # noqa: E402
 from dac import backup_file, paths, sealed, settings, soundcard, system, wizard  # noqa: E402
 from dac.api import auth  # noqa: E402
 from dac.setup import steps  # noqa: E402
+from dac.setup.box import undo_settings  # noqa: E402
 from test_live_page import ENGINE  # noqa: E402
 
 fakes.scrypt_for_a_mac()
@@ -760,6 +761,19 @@ class FileTests(BoxFolder):
         with self.assertRaises(system.ApiError) as error:
             self.make_while(lambda: self.write("etc/spotify-dac/web.json", '{"use_password": false}'))
         self.assertEqual(error.exception.status, 409)
+
+    def test_a_run_that_fails_closes_the_box_with_a_note(self):
+        """It has turned the password off, and the owner has typed the key while the box was open."""
+        closed = json.dumps({"use_password": True, "password": HASH})
+        for text, there in ((closed, KEY), ("{", KEY), ('{"use_password": false}', "")):
+            self.write("etc/spotify-dac/web.json", '{"use_password": false}')
+            settings.write_api_key(KEY)
+            undo_settings(unittest.mock.Mock(), {"secrets": {"web.json": text}})
+            self.assertEqual(paths.PASSWORD.read_text(), text)
+            self.assertEqual(settings.for_a_file("SOLOIST_API_KEY", KEY), not there)
+        self.write("etc/spotify-dac/web.json", closed)
+        undo_settings(unittest.mock.Mock(), {"secrets": {"web.json": closed}})
+        self.assertTrue(settings.for_a_file("SOLOIST_API_KEY", KEY))  # it was closed all the time
 
     def test_a_damaged_list_of_the_secrets_leaves_all_out(self):
         self.write("etc/spotify-dac/web.json", json.dumps({"use_password": True, "password": HASH}))

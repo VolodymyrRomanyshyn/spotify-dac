@@ -102,17 +102,18 @@ class PageTests(unittest.TestCase):
         self.assertEqual(self._post(path, body), 400)
 
     def test_a_slow_body_does_not_keep_its_place(self):
-        with unittest.mock.patch.object(server, "BODY_SECONDS", 0.5), unittest.mock.patch.object(server.traceback, "print_exc"), \
+        with unittest.mock.patch.object(server, "BODY_SECONDS", 0.5), \
                 socket.create_connection(self.httpd.server_address, timeout=5) as link:
             link.sendall(b"POST /api/setup/file/look HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 900000\r\n\r\n")
             start = time.monotonic()
             try:
                 while time.monotonic() - start < 4:
                     link.sendall(b"x")
-                    time.sleep(0.1)
+                    time.sleep(0.002)
             except OSError:
                 pass
             self.assertLess(time.monotonic() - start, 3)
+        self.assertEqual(self._post("/api/setup/file/look", b"x" * 900_000), 400)  # both places are free
 
     def _post(self, path, body):
         connection = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=5)

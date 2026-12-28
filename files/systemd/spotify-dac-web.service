@@ -1,16 +1,17 @@
 [Unit]
 Description=Spotify DAC web interface
 After=network-online.target soloist.service user@@UID@.service spotify-dac-helper.service
-Wants=network-online.target user@@UID@.service spotify-dac-helper.service
+Wants=network-online.target user@@UID@.service spotify-dac-helper.service spotify-dac-console.service
 
 [Service]
-Type=simple
+# it says itself when it answers
+Type=notify
 # not root: the whole network at home can reach it. spotify-dac-helper does what needs root.
 User=soloist
 Group=soloist
 SupplementaryGroups=audio
 NoNewPrivileges=yes
-# for port 80, the setup page of the hotspot
+# for port 80: the setup page of the hotspot, and the short address http://<name>.local
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 # PipeWire runs in the soloist user's (lingering) session

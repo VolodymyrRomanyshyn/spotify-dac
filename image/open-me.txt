@@ -1,0 +1,46 @@
+HOW TO OPEN YOUR MUSIC BOX
+==========================
+
+1. Put this card into the Pi and switch it on.
+2. Wait about 3 minutes: at its first start the box sets itself up.
+   With a sound card on the pins it restarts once: then wait about 5 minutes.
+3. Take a phone or a computer in the SAME network (the same Wi-Fi), open the
+   browser, and type:
+
+      http://COMPUTER-NAME.local
+
+   COMPUTER-NAME is the name that you gave in Raspberry Pi Imager.
+   Example: the name is "kitchen", so you type   http://kitchen.local
+
+   The browser goes on to the full address, which works too:
+
+      https://kitchen.local:8443
+
+4. The browser warns that the connection is not private. This is expected: the
+   box has made its certificate itself, and no company has signed it. When the
+   address is the one of your box, go on:
+      Chrome, Edge:  "Advanced", then "Proceed" or "Continue"
+      Safari:        "Show Details", then "visit this website"
+      Firefox:       "Advanced", then "Accept the Risk and Continue"
+
+
+YOU DO NOT KNOW THE NAME ANY MORE?
+
+   Open the file "user-data" on this card. The name is in the line "hostname:".
+   No such line: try "raspberrypi".
+
+
+NOTHING OPENS?
+
+   - Wait 10 minutes after the first start, then try again.
+   - Type the whole address, with "https://" and ":8443".
+   - Is the phone in the same Wi-Fi? Not in mobile data, not in a guest Wi-Fi.
+   - Some devices do not find names with ".local". Look in your router for the
+     number of the box (its IP address), and type it:
+        https://NUMBER:8443      for example  https://192.168.1.20:8443
+   - Connect a screen to the Pi. Above the login line it shows the address, and
+     what is wrong.
+   - Switch the box off, and put this card into your computer again. The file
+     "spotify-dac-problem.txt" says what is wrong. No such file: perhaps the
+     Wi-Fi name or password from Imager is wrong. Use a network cable, or write
+     the card again.

@@ -57,6 +57,28 @@ keys_after=$(cut -d= -f1 "$CFG" | sort)
 [ -e "$CFG.lock" ] && ok "lock file used" || bad "lock file missing"
 post "{\"DEFAULT_VOLUME\":\"$volume\"}" /api/config >/dev/null
 
+echo "== 4. the short address, and the text for a connected screen"
+box=$(hostname | tr '[:upper:]' '[:lower:]'); port=$(setting WEB_PORT)
+leads() { curl -s --max-time 5 -o /dev/null -w '%{redirect_url}' -H "Host: $1" "http://127.0.0.1$2"; }
+[ "$(leads "$box.local" /)" = "https://$box.local:$port/" ] && ok "http://$box.local leads to the app" || bad "http://$box.local leads to: $(leads "$box.local" /)"
+[ "$(leads bad.example /)" = "https://127.0.0.1:$port/" ] && ok "a foreign name leads nowhere else" || bad "a foreign name leads to: $(leads bad.example /)"
+[ "$(leads "$box.local" /api/network)" = "https://$box.local:$port/" ] && ok "no Wi-Fi route without a login" || bad "port 80 answers a Wi-Fi route"
+[ "$(ss -Hltn 'sport = :80' | awk '{print $4}' | sort | tr '\n' ' ')" = "0.0.0.0:80 10.42.0.1:80 " ] \
+  && ok "both servers of port 80 listen" || bad "port 80: $(ss -Hltn 'sport = :80')"
+if ! ip -4 address show | grep -q 'inet 10\.42\.0\.1/'; then  # the hotspot is off: the box gets its address for a moment, seen by nobody else
+  trap 'ip address del 10.42.0.1/32 dev lo 2>/dev/null' EXIT  # also when somebody stops this script
+  trap 'exit 1' INT TERM HUP
+  ip address add 10.42.0.1/32 dev lo
+  [ "$(curl -s --max-time 5 -o /dev/null -w '%{redirect_url}' http://10.42.0.1/)" = "http://10.42.0.1/network.html" ] \
+    && ok "the hotspot's address has its own server" || bad "the hotspot's address does not lead to the setup page"
+  [ "$(leads "$box.local" /network.html)" = "https://$box.local:$port/" ] && ok "the setup page is only there" || bad "the setup page is at other addresses too"
+  ip address del 10.42.0.1/32 dev lo
+else
+  echo "   the hotspot is on: which server answers at its address was not checked"
+fi
+grep -q ': ready$' /run/issue.d/spotify-dac.issue && grep -qi "https://$box.local:$port" /run/issue.d/spotify-dac.issue \
+  && ok "a connected screen shows the address" || bad "the text for a screen: $(cat /run/issue.d/spotify-dac.issue 2>&1)"
+
 echo
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" = 0 ]

@@ -29,7 +29,7 @@ It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are re
 - Visible in every mode, from the menu on every page.
 - **Connection:** the current network, Ethernet, hotspot, or nothing.
 - **Saved networks:** priority order, Up, Down, Connect, Forget.
-- **Nearby networks:** signal bars, secured or open, and a Save button. Save asks for the password on secured networks, checks it by connecting, and keeps the network if it is accepted. A refused password leaves the Pi where it was: a new network is forgotten again, and a saved one keeps the password it had.
+- **Nearby networks:** signal bars, secured or open, and a Save button. The box's own hotspot is left out while it is on. Save asks for the password on secured networks, checks it by connecting, and keeps the network if it is accepted. A refused password leaves the Pi where it was: a new network is forgotten again, and a saved one keeps the password it had.
 - Passwords are 8 to 63 characters (WPA2 minimum is 8). Open networks need no password.
 
 ## Hotspot card (Wi-Fi page)
@@ -37,15 +37,21 @@ It stops when Ethernet or Wi-Fi comes back. While it runs, saved networks are re
 - **Hotspot functionality** switch: on or off, saved in the config (`HOTSPOT_ENABLED`). Turning it off asks for confirmation, stops the hotspot, and stops the watcher from starting it.
 - While the functionality is off, only the switch is shown.
 - While it is on: **Turn on hotspot / Turn off hotspot** (both ask for confirmation first, because the phone can lose the page), and **Change password**.
-- **Turn on** starts the hotspot within a few seconds and shows a popup with how to join it: the hotspot name, the password you set, and the addresses `http://10.42.0.1` or `https://<device>:8443`.
+- **Turn on** starts the hotspot within a few seconds and shows a popup with how to join it: the hotspot name, the password you set, and the addresses for when the page does not open by itself: the name the app was opened with, such as `http://<name>.local`, or `http://10.42.0.1`.
 - **Change password** opens a dialog that asks for the new password twice. The password applies the next time the hotspot starts; if it is running, it restarts with the new one. A hotspot that came on by itself still ends by itself when a saved network is there.
 - The hotspot name is the device name (`DEVICE_NAME`).
 
-## Setup page on port 80 (hotspot only)
+## Port 80
+
+The setup page, for guests of the hotspot only:
 
 - Serves the Wi-Fi page and every Wi-Fi API route (the same list as on the main web server, `dac/api/wifi.py` ROUTES), without a login. The hotspot password protects the link.
 - Every other address redirects to `http://10.42.0.1/network.html`, so a phone that joins the hotspot opens the page by itself. For this, every name must lead to the box: the start of the hotspot writes `/etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf` for NetworkManager's DNS server.
 - The web server always listens on 10.42.0.1:80, an address the box has only while the hotspot is on. It answers only guests of the hotspot (10.42.0.0/24).
+
+The short address, for everybody else: `http://<name>.local` leads to the app at `https://<name>.local:8443`. It is a server of its own in
+`dac/api/captive.py`, which can only redirect: never the setup page, never a Wi-Fi route. When another program has port 80, both wait, and
+the app runs without them.
 
 ## Reset button
 

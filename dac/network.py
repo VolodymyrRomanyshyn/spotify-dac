@@ -68,6 +68,10 @@ class FakeWifi:
     def networks(self):
         return [{"ssid": name, "psk": password} for name, password in self.saved.items()]
 
+    @property
+    def hotspot_on_air(self):
+        return hotspot_name() if self.hotspot else None
+
     def scan(self, rescan=True):
         self.calls.append("rescan" if rescan else "cached")
         return list(self.nearby)
@@ -210,7 +214,8 @@ class Look:
 
     def __init__(self, connections, profiles):
         self._connections, self._profiles, self._saved = connections, profiles, None
-        self.hotspot = any(c["name"] == HOTSPOT_CON and c["state"] for c in connections)
+        self._hotspots = [c for c in connections if c["name"] == HOTSPOT_CON and c["state"]]
+        self.hotspot = bool(self._hotspots)
         self.ethernet = any(c["type"] == "802-3-ethernet" and c["state"] == "activated" for c in connections)
         # The box's own hotspot is a Wi-Fi connection too, but not a network the box has joined: the watcher took it for
         # one once, and stopped the hotspot 5 seconds after it had started it.
@@ -224,6 +229,11 @@ class Look:
             self._saved = [{**c, "ssid": ssid or c["name"], "psk": psk or None, "key_mgmt": key_mgmt or None}
                            for c, (ssid, psk, key_mgmt) in zip(self._networks, self._profiles(self._networks))]
         return self._saved
+
+    @property
+    def hotspot_on_air(self):
+        """The Wi-Fi name of the hotspot that is on, or None. After the box gets a new name, it keeps the old one until its next start."""
+        return (self._profiles(self._hotspots)[0][0] or hotspot_name()) if self.hotspot else None
 
     @property
     def current(self):
@@ -404,9 +414,11 @@ class WifiService:
         return True if self.store is None else self.store.get_allowed()
 
     def hotspot_status(self, look=None):
+        """"name" is the one to look for on a phone."""
+        look = look or self.backend.look()
         has_password = True if self.store is None else self.store.has_password()
         return {"allowed": self.allowed(), "has_password": has_password,
-                "on": (look or self.backend).hotspot, "name": hotspot_name()}
+                "on": look.hotspot, "name": look.hotspot_on_air or hotspot_name()}
 
     def set_hotspot_allowed(self, on):
         """Allow or forbid the hotspot. Forbidding it also stops it. Allowing it needs a password first."""
@@ -460,11 +472,17 @@ class WifiService:
     def everything(self):
         """For the first look of the page. It uses the last scan; "Scan again" makes a new one."""
         state, scan = self.state(), self.backend.scan(rescan=False)
-        return dict(state, nearby=[dict(n, saved=n["name"] in state["saved"]) for n in scan])
+        return dict(state, nearby=self._to_join(scan, state["saved"], state["hotspot"]["name"] if state["hotspot"]["on"] else None))
 
     def nearby(self, rescan=True):
-        saved = set(self.backend.saved)
-        return [dict(n, saved=n["name"] in saved) for n in self.backend.scan(rescan=rescan)]
+        look = self.backend.look()
+        saved, own = set(look.saved), look.hotspot_on_air
+        return self._to_join(self.backend.scan(rescan=rescan), saved, own)
+
+    @staticmethod
+    def _to_join(scan, saved, own):
+        """own: the hotspot that is on, because the box finds itself. While it is off, that name is a router with the name of the box."""
+        return [dict(n, saved=n["name"] in saved) for n in scan if n["name"] != own]
 
     def save(self, name, password):
         """Test the password by connecting. Success: keep the network and stop the hotspot.

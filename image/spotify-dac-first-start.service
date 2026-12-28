@@ -1,0 +1,17 @@
+[Unit]
+Description=Spotify DAC: set up the box at its first start
+# one of the two: not done yet, or the answers are still on the card
+ConditionPathExists=|!/var/lib/spotify-dac-image/done
+ConditionPathExists=|/boot/firmware/spotify-dac.conf
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /usr/local/lib/spotify-dac-image/first-start
+TimeoutStartSec=60min
+# no internet yet, for example. 2: the answers on the card cannot be used, and only its owner can change that
+Restart=on-failure
+RestartSec=30
+RestartSteps=5
+RestartMaxDelaySec=10min
+RestartPreventExitStatus=2

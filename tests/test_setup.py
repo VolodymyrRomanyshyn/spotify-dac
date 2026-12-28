@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
@@ -19,7 +20,7 @@ PROJECT = HERE.parent
 PARTS = ("bin", "dac", "files", "radio", "web", "install.sh", "uninstall.sh", "config.example", "VERSION", "CHANGELOG.md")
 NUMBER = (PROJECT / "VERSION").read_text().strip()
 PROGRAMS = ("systemctl", "dpkg-query", "dpkg", "apt-get", "id", "useradd", "usermod", "userdel", "loginctl", "uname", "curl", "openssl",
-            "nmcli", "netplan", "runuser")
+            "nmcli", "netplan", "runuser", "agetty")
 CONFIG_TXT = "# the settings of Raspberry Pi OS\ndtparam=audio=on\n\n[all]\nenable_uart=1\n"
 ANSWERS = """
 DEVICE_NAME="Test Box"       # a comment
@@ -738,6 +739,18 @@ class GoingBack(FakeBox):
         self.dac("update")
         self.assertEqual((self.version(), self.version("previous")), (commit[:12], self.first))
 
+    def test_a_version_that_writes_nothing_for_the_screen(self):
+        """The text of the version before must not stay: nobody would change it."""
+        issue = self.root / "run/issue.d/spotify-dac.issue"
+        (self.github / "files/systemd/spotify-dac-console.service").unlink()
+        self.publish()
+        self.start(self.root / "opt/spotify-dac/current/bin/dac-console")
+        self.assertTrue(issue.exists())
+        self.dac("update")
+        self.assertFalse(issue.exists())
+        self.dac("rollback", "--yes")
+        self.assertTrue((self.root / "etc/systemd/system/spotify-dac-console.service").exists())
+
     def test_a_version_before_that_does_not_work_any_more(self):
         commit = self.publish({"files/systemd/soloist.service": "new\n"})
         self.dac("update")
@@ -858,6 +871,36 @@ class Restoring(FakeBox):
         self.backup("--restore", re.search(r"To undo it: sudo dac-backup --restore (\S+)", output).group(1), "--yes")
         self.assertEqual((self.version(), self.snapshot()), (second, new))
 
+    def test_a_version_from_before_the_text_for_the_screen(self):
+        """Its dac-backup refuses a backup with a file that it does not know, and the restore must be possible to undo."""
+        screen = [self.root / name for name in ("etc/systemd/system/spotify-dac-console.service", "etc/NetworkManager/dispatcher.d/90-spotify-dac")]
+        store = self.root / "var/backups/spotify-dac"
+        with tarfile.open(max(store.glob("*.tar.gz"))) as tar:
+            self.assertFalse({str(path.relative_to(self.root)) for path in screen} & set(tar.getnames()))
+        # the version in the backup, as if it did not know them
+        listed = self.root / f"opt/spotify-dac/versions/{self.first}/system.json"
+        listed.write_text(json.dumps({path: entry for path, entry in json.loads(listed.read_text()).items() if self.root / path[1:] not in screen}))
+        program = self.root / f"opt/spotify-dac/versions/{self.first}/bin/dac-backup"
+        text = program.read_text()
+        self.assertEqual(text.count("    write_from_version()\n"), 1)
+        program.write_text(text.replace("    write_from_version()\n", ""))
+        self.dac("rollback", "--yes")
+        self.assertEqual([path.exists() for path in screen], [False, False])
+        self.backup()
+        self.dac("update")
+        self.assertEqual([path.exists() for path in screen], [True, True])
+        self.assertTrue(os.access(screen[1], os.X_OK))
+        issue = self.root / "run/issue.d/spotify-dac.issue"
+        issue.parent.mkdir(exist_ok=True)
+        issue.write_text("old")
+        new = self.version()
+        output = self.backup("--restore", "latest", "--yes")
+        self.assertEqual([path.exists() for path in [*screen, issue]], [False] * 3)
+        self.assertEqual(self.version(), self.first)
+        self.backup("--restore", re.search(r"To undo it: sudo dac-backup --restore (\S+)", output).group(1), "--yes")
+        self.assertEqual([self.version()] + [path.exists() for path in screen], [new, True, True])
+        self.assertTrue((self.root / "usr/local/sbin/dac-backup").is_symlink())
+
     def test_after_a_power_cut_the_next_start_goes_on_with_it(self):
         # among the first files, after the last folder, and when only the services are left
         for call in ("systemctl disable spotify-dac-boot-apt", "netplan generate", "systemctl daemon-reload"):
@@ -885,6 +928,9 @@ class Uninstalling(FakeBox):
         self.install()
         self.boot()
         (self.root / "var/lib/soloist").mkdir()
+        self.start(self.root / "opt/spotify-dac/current/bin/dac-console")  # as systemd and NetworkManager do it
+        issue = self.root / "run/issue.d/spotify-dac.issue"
+        self.assertIn(": ready\n", issue.read_text())
         self.start("bash", self.clone / "uninstall.sh", ok=False, answer="no\n")
         self.assertIn("soloist", self.services())
         self.start("bash", self.clone / "uninstall.sh", answer="yes\n")
@@ -894,6 +940,8 @@ class Uninstalling(FakeBox):
         self.assertEqual((self.root / "boot/firmware/config.txt").read_text(), CONFIG_TXT)
         self.assertEqual(self.services(), {"nespi-power"})  # it keeps the case powered until the box is switched off
         self.assertEqual(self.services("enabled"), set())
+        self.assertFalse(issue.exists() or (self.root / "run/spotify-dac-console").exists())
+        self.assertIn("agetty --reload", self.calls())
         self.install()  # and back again, with the settings that were kept
         self.start("bash", self.clone / "uninstall.sh", "--purge", answer="yes\n")
         left = {name for name in set(self.snapshot()) - clean }

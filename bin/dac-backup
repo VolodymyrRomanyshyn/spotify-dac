@@ -57,6 +57,11 @@ FILES = ["usr/local/bin/soloist", "boot/firmware/config.txt",
          *(f"etc/systemd/system/{unit}.service" for unit in UNITS),
          "etc/pipewire/pipewire.conf.d/50-spotify-dac.conf", "etc/wireplumber/wireplumber.conf.d/50-spotify-dac.conf",
          "etc/NetworkManager/conf.d/99-spotify-dac-wifi.conf", "etc/NetworkManager/dnsmasq-shared.d/dac-captive.conf"]
+# Not in the backup: a version from before them would refuse it, and a restore could not be undone. After a restore they are written
+# from the list of the version that came back. A new system file of a later version belongs here too. A dac-backup from before them that
+# brings this version back leaves them out: the box works, and the screen shows its text again after the next update.
+SCREEN = "etc/systemd/system/spotify-dac-console.service"
+FROM_VERSION = [SCREEN, "etc/NetworkManager/dispatcher.d/90-spotify-dac"]
 # what goes on after a power cut in a restore: put back at the very end, and never removed
 LAST = ("usr/local/sbin/dac-backup", "usr/local/sbin/dac", "etc/systemd/system/spotify-dac-setup.service")
 SETUP = "var/lib/spotify-dac-setup"  # an installation that was cut off; see SWITCHING and UNDO in dac/paths.py
@@ -304,6 +309,7 @@ def put_back(stage, manifest, wifi):
         if (stage / folder).is_dir():
             (ROOT / folder).parent.mkdir(parents=True, exist_ok=True)
             replace_folder(stage / folder, ROOT / folder)
+    write_from_version()
     if wifi:
         for folder in WIFI:
             for new in sorted((stage / folder).glob("*")) if (stage / folder).is_dir() else []:
@@ -319,10 +325,32 @@ def put_back(stage, manifest, wifi):
     return any(name.startswith(NEEDS_REBOOT) for name in changed)
 
 
+def write_from_version():
+    """FROM_VERSION, as the version in opt/spotify-dac wants them. One that does not know them has none."""
+    try:
+        wanted = json.loads((ROOT / "opt/spotify-dac/current/system.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        wanted = {}
+    for name in FROM_VERSION:
+        target, entry = ROOT / name, wanted.get("/" + name)
+        if entry:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            beside = target.with_name(target.name + ".new")
+            beside.write_text(entry["text"], encoding="utf-8")
+            beside.chmod(entry["mode"])
+            os.replace(beside, target)
+        else:
+            target.unlink(missing_ok=True)
+    if not there(SCREEN):  # nobody would change the text on a connected screen any more
+        (ROOT / "run/issue.d/spotify-dac.issue").unlink(missing_ok=True)
+        run("agetty", "--reload")
+
+
 def put_back_file(stage, manifest, name):
     """[name] when it was another one."""
-    # This program stays as it is, unless it is the link of a version: an older one could not undo the restore.
-    if name.endswith("/dac-backup") and not (stage / name).is_symlink():
+    # This program stays as it is, unless it is the link of a version that can undo the restore: an older one could not, or would
+    # leave out FROM_VERSION, which is in its place by now.
+    if name.endswith("/dac-backup") and not ((stage / name).is_symlink() and there(SCREEN)):
         return []
     if os.path.lexists(stage / name):
         put = put_boot_file if name.startswith("boot/") else put_file

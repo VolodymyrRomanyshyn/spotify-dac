@@ -13,8 +13,10 @@ Requests are logged to the journal without their bodies.
 import argparse
 import json
 import mimetypes
+import os
 import re
 import signal
+import socket
 import ssl
 import sys
 import threading
@@ -232,6 +234,19 @@ class WebServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def say_ready():
+    """To systemd (Type=notify): from now on the app answers. Until then its service is "activating"."""
+    address = os.environ.pop("NOTIFY_SOCKET", "")
+    if not address:
+        return  # not started by systemd
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
+            notify.connect("\0" + address[1:] if address.startswith("@") else address)
+            notify.send(b"READY=1")
+    except OSError as err:
+        print(f"systemd was not told that the app is ready: {err}", flush=True)
+
+
 def serve(httpd):
     """Until systemd stops the service."""
     signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(0))  # so that "finally" runs
@@ -240,6 +255,7 @@ def serve(httpd):
     leaving.tell()
     player.start()
     try:
+        say_ready()  # the socket is open already: who comes now is answered in a moment
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
@@ -270,7 +286,7 @@ def main():
             sys.exit(f"cannot load the certificate ({err}); run the installer or use --http for development")
     httpd = WebServer((args.host, args.port), Handler, context)
     if not args.http:
-        captive.start()
+        captive.start(args.port)
     scheme = "http" if args.http else "https"
     print(f"spotify-dac web on {scheme}://{args.host}:{args.port}", flush=True)
     serve(httpd)
